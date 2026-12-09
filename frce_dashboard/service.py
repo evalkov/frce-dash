@@ -1,0 +1,106 @@
+"""Coalesced refreshes and independent, timestamped dashboard sections."""
+
+from concurrent.futures import ThreadPoolExecutor, wait
+from copy import deepcopy
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import threading
+import time
+
+from .collector import atomic_json
+
+
+APP_ID = 'frce-dashboard-v1'
+GROUPS = ('compute', 'beegfs', 'quotas', 'filesystems', 'policy')
+
+
+class Dashboard:
+    def __init__(self, config: dict, cache_path: Path, collect=None, clock=time.monotonic):
+        self.config, self.cache_path, self.clock = config, cache_path, clock
+        self.config_id = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:20]
+        self.collect = collect or (lambda group: dict(data=None, collection_state='unavailable',
+                                                       diagnostics=['Collector is not connected yet.']))
+        self.lock = threading.RLock()
+        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='frce')
+        self.pending, self.attempts = {}, {}
+        self.last_seen = clock()
+        self._snapshot = dict(schema_version=1, app_id=APP_ID, config_id=self.config_id,
+                              account=config['account'], default_partitions=config['default_partitions'],
+                              pool_labels=config['pool_labels'],
+                              capacity_thresholds=config['capacity_thresholds'], sections={})
+        for group in GROUPS:
+            host = config['hosts']['compute' if group in ('compute', 'policy') else 'storage']
+            self._snapshot['sections'][group] = dict(
+                collection_state='unavailable', last_attempt_at=None, last_success_at=None,
+                duration_ms=None, source=host, cadence_seconds=config['cadence'][group],
+                refreshing=False, data=None, diagnostics=[])
+        try:
+            saved = json.loads(cache_path.read_text())
+            if saved.get('config_id') == self.config_id and saved.get('schema_version') == 1:
+                for group in GROUPS:
+                    section = saved.get('sections', {}).get(group)
+                    if isinstance(section, dict) and 'collection_state' in section:
+                        self._snapshot['sections'][group].update(section, refreshing=False)
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return deepcopy(self._snapshot)
+
+    def touch(self) -> None:
+        self.last_seen = self.clock()
+
+    def refresh(self, force: bool = False, groups: list[str] | None = None) -> list[str]:
+        groups = list(GROUPS) if groups is None else groups
+        if not isinstance(force, bool) or not isinstance(groups, list) or any(g not in GROUPS for g in groups):
+            raise ValueError('Unknown collector or invalid refresh request')
+        started = []
+        with self.lock:
+            now = self.clock()
+            for group in groups:
+                section = self._snapshot['sections'][group]
+                age = now - self.attempts.get(group, -float('inf'))
+                if section['refreshing'] or age < (15 if force else self.config['cadence'][group]):
+                    continue
+                self.attempts[group] = now
+                section['refreshing'] = True
+                self.pending[group] = self.executor.submit(self._perform, group)
+                started.append(group)
+        return started
+
+    def _perform(self, group: str) -> None:
+        start = time.monotonic()
+        attempted = datetime.now(timezone.utc).isoformat()
+        try:
+            result = self.collect(group)
+            if result.get('collection_state') not in ('ok', 'partial', 'error', 'unavailable'):
+                raise ValueError('Invalid normalized collector response')
+        except Exception as exc:
+            result = dict(collection_state='error', data=None, diagnostics=[str(exc) or type(exc).__name__])
+        with self.lock:
+            section = self._snapshot['sections'][group]
+            section.update(collection_state=result['collection_state'], last_attempt_at=attempted,
+                           duration_ms=round((time.monotonic() - start) * 1000),
+                           diagnostics=result.get('diagnostics', []), refreshing=False)
+            if result.get('data') is not None:
+                section['data'] = result['data']
+            if result['collection_state'] == 'ok':
+                section['last_success_at'] = datetime.now(timezone.utc).isoformat()
+            try:
+                atomic_json(self.cache_path, self._snapshot)
+                self._snapshot.pop('cache_error', None)
+            except OSError as exc:
+                self._snapshot['cache_error'] = f'Could not save the latest reading: {exc}'
+
+    def wait(self, timeout: float = 60) -> None:
+        with self.lock:
+            futures = list(self.pending.values())
+        _, unfinished = wait(futures, timeout=timeout)
+        if unfinished:
+            raise TimeoutError('Collection did not finish before its deadline')
+
+    def close(self) -> None:
+        self.executor.shutdown(wait=True, cancel_futures=True)

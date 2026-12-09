@@ -1,0 +1,81 @@
+"""Loopback-only HTTP API and static assets. No arbitrary command endpoint."""
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+from pathlib import Path
+import secrets
+from urllib.parse import urlsplit
+
+from .service import Dashboard
+
+
+WEB_ROOT = Path(__file__).resolve().parents[1] / 'web'
+ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'ui.js', 'compute.js', 'storage.js', 'favicon.svg'}
+
+
+def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer:
+    token = secrets.token_urlsafe(32)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def allowed_host(self):
+            port = self.server.server_port
+            return self.headers.get('Host') in (f'127.0.0.1:{port}', f'localhost:{port}')
+
+        def send_body(self, status, body, content_type='application/json; charset=utf-8'):
+            self.send_response(status)
+            self.send_header('Content-Type', content_type)
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Referrer-Policy', 'no-referrer')
+            self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def send_json(self, status, data):
+            self.send_body(status, json.dumps(data, ensure_ascii=False).encode())
+
+        def do_GET(self):
+            if not self.allowed_host():
+                return self.send_json(403, {'error': 'Local dashboard access only'})
+            dashboard.touch()
+            path = urlsplit(self.path).path
+            if path == '/api/session':
+                return self.send_json(200, dict(token=token, app_id='frce-dashboard-v1', config_id=dashboard.config_id))
+            if path == '/api/status':
+                return self.send_json(200, dashboard.snapshot())
+            asset = 'index.html' if path == '/' else path.removeprefix('/')
+            if asset not in ASSETS or not (WEB_ROOT / asset).is_file():
+                return self.send_json(404, {'error': 'Not found'})
+            content_type = mimetypes.guess_type(asset)[0] or 'application/octet-stream'
+            self.send_body(200, (WEB_ROOT / asset).read_bytes(), content_type + '; charset=utf-8')
+
+        def do_POST(self):
+            origin = self.headers.get('Origin')
+            valid_origins = {f'http://127.0.0.1:{self.server.server_port}', f'http://localhost:{self.server.server_port}'}
+            supplied = self.headers.get('X-Dashboard-Token', '')
+            if not self.allowed_host() or origin not in valid_origins or not secrets.compare_digest(supplied, token):
+                return self.send_json(403, {'error': 'Refresh requires the local dashboard session'})
+            if self.path != '/api/refresh':
+                return self.send_json(404, {'error': 'Not found'})
+            try:
+                size = int(self.headers.get('Content-Length', '0'))
+                if size < 0 or size > 4096 or self.headers.get('Transfer-Encoding'):
+                    return self.send_json(413, {'error': 'Request too large'})
+                data = json.loads(self.rfile.read(size) or b'{}')
+                if not isinstance(data, dict) or set(data) - {'force', 'groups'}:
+                    raise ValueError('Invalid refresh request')
+                dashboard.touch()
+                started = dashboard.refresh(data.get('force', False), data.get('groups'))
+                self.send_json(202, {'started': started})
+            except (ValueError, TypeError) as exc:
+                self.send_json(400, {'error': str(exc)})
+
+    return ThreadingHTTPServer(('127.0.0.1', port), Handler)

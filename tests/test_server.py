@@ -1,0 +1,122 @@
+import http.client
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+
+from frce_dashboard.collector import load_config
+from frce_dashboard.service import Dashboard
+from frce_dashboard.server import create_server
+
+
+CONFIG = Path(__file__).parents[1] / 'config.json'
+
+
+class DashboardTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.clock = [1000.0]
+        self.failure = False
+        self.calls = []
+        def fetch(group):
+            self.calls.append(group)
+            if self.failure:
+                raise TimeoutError('SSH unavailable')
+            return dict(data={'capacity_bytes': '11847705391267841'}, diagnostics=[], collection_state='ok')
+        self.dashboard = Dashboard(load_config(CONFIG), Path(self.folder.name) / 'cache.json',
+                                   collect=fetch, clock=lambda: self.clock[0])
+
+    def tearDown(self):
+        self.dashboard.close()
+        self.folder.cleanup()
+
+    def test_failure_keeps_data_and_original_success_time(self):
+        self.dashboard.refresh(True, ['compute'])
+        self.dashboard.wait()
+        before = self.dashboard.snapshot()['sections']['compute']
+        self.clock[0] += 60
+        self.failure = True
+        self.dashboard.refresh(True, ['compute'])
+        self.dashboard.wait()
+        after = self.dashboard.snapshot()['sections']['compute']
+        self.assertEqual(after['data'], before['data'])
+        self.assertEqual(after['last_success_at'], before['last_success_at'])
+        self.assertEqual(after['collection_state'], 'error')
+        self.assertIn('SSH unavailable', str(after['diagnostics']))
+
+    def test_cache_is_scoped_to_configuration(self):
+        self.dashboard.refresh(True, ['compute'])
+        self.dashboard.wait()
+        second = Dashboard(load_config(CONFIG), self.dashboard.cache_path)
+        self.addCleanup(second.close)
+        self.assertIsNotNone(second.snapshot()['sections']['compute']['data'])
+        changed = load_config(CONFIG)
+        changed['account'] = 'different_user'
+        third = Dashboard(changed, self.dashboard.cache_path)
+        self.addCleanup(third.close)
+        self.assertIsNone(third.snapshot()['sections']['compute']['data'])
+
+    def test_coalesces_inflight_requests_and_enforces_cadence(self):
+        release = threading.Event()
+        self.dashboard.collect = lambda group: (release.wait(2) or True) and dict(data={}, collection_state='ok')
+        self.assertEqual(self.dashboard.refresh(True, ['compute']), ['compute'])
+        self.assertEqual(self.dashboard.refresh(True, ['compute']), [])
+        release.set()
+        self.dashboard.wait()
+        self.assertEqual(self.dashboard.refresh(True, ['compute']), [])
+        self.clock[0] += 20
+        self.assertEqual(self.dashboard.refresh(False, ['compute']), [])
+        self.assertEqual(self.dashboard.refresh(True, ['compute']), ['compute'])
+
+    def test_rejects_unknown_collector(self):
+        with self.assertRaises(ValueError):
+            self.dashboard.refresh(True, ['shell'])
+
+
+class HTTPTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.dashboard = Dashboard(load_config(CONFIG), Path(self.folder.name) / 'state.json')
+        self.server = create_server(self.dashboard, port=0)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.origin = f'http://127.0.0.1:{self.server.server_port}'
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+        self.dashboard.close()
+        self.folder.cleanup()
+
+    def request(self, method, path, body=None, headers=None):
+        connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=2)
+        connection.request(method, path, body, headers or {})
+        response = connection.getresponse()
+        payload = response.read()
+        code = response.status
+        connection.close()
+        return code, payload
+
+    def test_assets_and_status_are_local_only(self):
+        self.assertEqual(self.request('GET', '/')[0], 200)
+        code, data = self.request('GET', '/api/status')
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(data)['account'], 'valkove2')
+        self.assertEqual(self.request('GET', '/config.json')[0], 404)
+        self.assertEqual(self.request('GET', '/api/status', headers={'Host': 'evil.example'})[0], 403)
+
+    def test_refresh_requires_origin_token_and_known_groups(self):
+        _, data = self.request('GET', '/api/session')
+        token = json.loads(data)['token']
+        headers = {'Origin': self.origin, 'X-Dashboard-Token': token, 'Content-Type': 'application/json'}
+        self.assertEqual(self.request('POST', '/api/refresh', '{}')[0], 403)
+        self.assertEqual(self.request('POST', '/api/refresh', '{}', dict(headers, Origin='https://evil.example'))[0], 403)
+        self.assertEqual(self.request('POST', '/api/refresh', '{', headers)[0], 400)
+        self.assertEqual(self.request('POST', '/api/refresh', '{"groups":["shell"]}', headers)[0], 400)
+        self.assertEqual(self.request('POST', '/api/refresh', '{"groups":["compute"]}', headers)[0], 202)
+
+
+if __name__ == '__main__':
+    unittest.main()
