@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {quotaLabel, healthPresentation} from '../web/storage.js';
+import {quotaLabel, healthPresentation, poolCapacityLabel} from '../web/storage.js';
 import {bytes, percent, sumResource} from '../web/ui.js';
 
 test('byte formatter preserves unknown and handles values above 2^53', () => {
@@ -32,4 +32,9 @@ test('healthy requires a fresh complete observation; old faults remain visible',
   assert.equal(healthPresentation({...section,collection_state:'partial'}).label, 'Checks incomplete');
   assert.equal(healthPresentation({...section,last_success_at:'2000-01-01T00:00:00Z'}).label, 'Checks are stale');
   assert.equal(healthPresentation({...section,collection_state:'error',data:{health:'degraded'}}).label, 'Last observed issues');
+});
+
+test('raw target free space is labeled when usable capacity is unverified', () => {
+  assert.equal(poolCapacityLabel({free_bytes:'100',usable_free_bytes:'100'}),'shared free');
+  assert.equal(poolCapacityLabel({free_bytes:'100',usable_free_bytes:null}),'raw target free');
 });

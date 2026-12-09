@@ -5,6 +5,10 @@ export function poolSummary(snapshot) {
     own: snapshot.sections.quotas.data?.pools['1']?.you};
 }
 
+export function poolCapacityLabel(pool) {
+  return pool && pool.usable_free_bytes == null ? 'raw target free' : 'shared free';
+}
+
 export function quotaLabel(quota) {
   if (!quota) return 'Quota unavailable';
   if (quota.limit_kind === 'unlimited') return 'No finite byte quota';
@@ -58,13 +62,15 @@ export function renderPool(snapshot) {
   const owners = quotas.data?.pools['1'];
   const content = el('div', {});
   if (pool) {
-    content.append(el('p', {class:'help'}, 'Shared by all users · reported target capacity'),
+    const capacityLabel = poolCapacityLabel(pool);
+    content.append(el('p', {class:'help'}, capacityLabel === 'shared free' ? 'Shared by all users · reported target capacity' : 'Raw target capacity · effective shared capacity unverified'),
       el('div', {class:'capacity-headline'}, el('strong', {}, `≈ ${bytes(pool.free_bytes)}`), el('span', {}, 'free')),
       capacityBar(pool.total_bytes, pool.used_bytes, pool.free_bytes, 'Shared Pool 1'),
       el('div', {class:'capacity-figures'}, el('span', {}, `${bytes(pool.used_bytes)} used`), el('span', {}, `${bytes(pool.total_bytes)} total`)),
       el('p', {class:'help capacity-caption'}, `${count(pool.reported_count)} / ${count(pool.expected_count)} targets reported${pool.free_percent == null ? '' : ` · ${pool.free_percent.toFixed(1)}% free`}`));
     if (!pool.complete) content.append(badge('Incomplete target coverage — full capacity unknown', 'warning'));
     if (pool.capacity_scope !== 'reported target capacity') content.append(el('p', {class:'diagnostic'}, `${pool.capacity_scope}. Effective usable capacity is unknown.`));
+    else if (capacityLabel === 'raw target free') content.append(el('p', {class:'warning-text help'}, 'Raw target free space is not a verified usable allowance; check target health and source status.'));
     if (['warning','critical'].includes(pool.pressure)) content.append(badge('Low shared free space', pool.pressure));
   } else content.append(empty(section.refreshing ? 'Checking shared SSD capacity…' : 'No Pool 1 capacity reading available.'));
 
@@ -153,7 +159,7 @@ export function renderHealth(snapshot) {
   if (!data) return empty(section.refreshing ? 'Checking BeeGFS targets and client mount…' : 'BeeGFS health has not been established.');
   const presentation = healthPresentation(section);
   const managementUp = data.management?.filter(n=>n.reachable).length;
-  const expectedStorage = data.pools.reduce((sum,p)=>sum+p.expected_count,0);
+  const expectedStorage = data.checks?.pools?.last_success_at ? data.pools.reduce((sum,p)=>sum+p.expected_count,0) : null;
   const mountOk = data.mount?.state === 'ok' && data.mount.filesystem_type === 'beegfs' && data.mount.readable && data.mount.searchable;
   const tile = (label, value, detail) => el('div', {class:'health-tile'}, el('span', {class:'help'}, label), el('strong', {}, value), el('span', {class:'help'}, detail));
   const exceptions = data.faults.map(fault => el('li', {}, `${fault.kind}${fault.target_id ? ` target ${fault.target_id}` : ''}${fault.node_id ? ` · node ${fault.node_id}` : ''}: ${fault.message}`));
@@ -170,7 +176,7 @@ export function renderHealth(snapshot) {
       tile('Management',data.management ? `${managementUp} / ${data.management.length}` : 'Unknown','Reachable management nodes'),
       tile('Client path',mountOk ? 'Accessible' : 'Unverified','Read and traverse observation')),
     exceptions.length ? el('ul', {class:'fault-list'}, exceptions) : null,
-    el('div', {class:'pressure-summary'}, badge(data.pressure.length ? `${data.pressure.length} capacity alerts` : 'No reported capacity alerts', data.pressure.length ? 'warning' : 'neutral'),
+    el('div', {class:'pressure-summary'}, badge(data.pressure.length ? `${data.pressure.length} capacity alerts` : fresh(section) && data.health !== 'unknown' ? 'No reported capacity alerts' : 'Capacity checks incomplete / cached', data.pressure.length ? 'warning' : 'neutral'),
       muted(`Dashboard thresholds: warning below ${snapshot.capacity_thresholds.warning_free_percent}% free; critical below ${snapshot.capacity_thresholds.critical_free_percent}% free.`)),
     pressureRows.length ? table(['Level','Target','Pool','Metric','Remaining'], pressureRows, 'Target space and inode pressure') : null,
     disclosure('health-targets', `Storage & metadata observations · ${targets.length} targets`,

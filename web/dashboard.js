@@ -1,6 +1,6 @@
 import {el, count, bytes, age, fresh, stamp, metric, badge, dateTime} from './ui.js';
 import {computeSummary, renderCompute} from './compute.js';
-import {poolSummary, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth} from './storage.js';
+import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth} from './storage.js';
 
 let token = null, status = null, pending = false, signature = '';
 let serviceOnline = false, reading = null;
@@ -19,8 +19,8 @@ function render() {
   byId('overview').replaceChildren(
     metric('CPU allocation', `${count(summary?.cpu.allocated)} / ${count(summary?.cpu.total)}`, `${count(summary?.cpu.candidate)} candidate unused · selected partitions`, '#compute-panel'),
     metric('GPU allocation', `${count(summary?.gpu.allocated)} / ${count(summary?.gpu.total)}`, `${count(summary?.gpu.candidate)} candidate unused · all models`, '#compute-panel'),
-    metric('Maintenance', summary ? `${summary.cpuMaintenance} CPU · ${summary.gpuMaintenance} GPU` : '—', 'Nodes · running allocations are retained', '#compute-panel', summary?.gpuMaintenance || summary?.cpuMaintenance ? 'attention-metric' : ''),
-    metric('Pool 1 · shared free', pool?.free_bytes == null ? '—' : `≈ ${bytes(pool.free_bytes)}`, `${pool?.reported_count ?? '—'} / ${pool?.expected_count ?? '—'} SSD targets · shared by all users`, '#pool-panel'),
+    metric('Maintenance', summary ? `${summary.cpuMaintenance} CPU · ${summary.gpuMaintenance} GPU` : '—', summary?.unknownMaintenance ? `${summary.unknownMaintenance} additional nodes have unknown hardware type` : 'Nodes · running allocations are retained', '#compute-panel', summary?.gpuMaintenance || summary?.cpuMaintenance ? 'attention-metric' : ''),
+    metric(`Pool 1 · ${poolCapacityLabel(pool)}`, pool?.free_bytes == null ? '—' : `≈ ${bytes(pool.free_bytes)}`, `${pool?.reported_count ?? '—'} / ${pool?.expected_count ?? '—'} SSD targets · ${poolCapacityLabel(pool)==='shared free' ? 'shared by all users' : 'effective capacity unverified'}`, '#pool-panel'),
     metric('Pool 1 · your usage', bytes(own?.used_bytes), quotaLabel(own), '#pool-panel'));
   byId('compute-content').replaceChildren(renderCompute(status, view, render));
   byId('pool-content').replaceChildren(renderPool(status));
