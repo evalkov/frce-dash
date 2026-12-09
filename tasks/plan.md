@@ -1,0 +1,97 @@
+# Implementation plan: FRCE dashboard
+
+Status: Approved on 9 December 2026; implementation in progress. Source: [SPEC.md](../SPEC.md). Task checklist: [todo.md](todo.md). Research: [observations and references](../docs/research.md).
+
+The user requested a spec and plan before implementation, so both are presented together. This document does not claim that a working dashboard or service exists.
+
+## Result to build
+
+A Mac launcher opens a compact HTML dashboard, obtains read-only readings through existing SSH connections, and keeps them current while the page is visible. It answers compute allocation/maintenance, storage availability, Pool 1 personal/shared capacity, and observed BeeGFS health. Source failures stay visible and do not erase good readings from other collectors.
+
+## Architecture decisions
+
+| Decision | Rationale |
+| --- | --- |
+| Local Python standard-library service with plain HTML/CSS/JS | Supports SSH collection and live refresh without installing a frontend framework or a cluster web service. |
+| `frce` for Slurm; `frce-xfer` for storage | Both connections work; the supplied storage guide identifies the transfer host for storage work. |
+| Fixed probe helper sent over SSH in isolated Python mode | No remote deployment is required; isolates collection from the documented remote `PYTHONPATH` issue. |
+| Independent compute, policy, target-health, quota, and filesystem results | A missing quota service or storage timeout cannot blank the whole dashboard or imply healthy zero usage. |
+| Unique-node inventory, allocation/state separation | Adds maintenance reasons and unavailable-state detail to the existing combined down/drain view, and avoids summing overlapping partitions. |
+| Native BeeGFS target membership and quota reporting | Distinguishes SSD from capacity storage and personal ownership from shared free space. |
+| Latest snapshot cache; no historical database | Provides a useful offline view with a small implementation. History is outside V1. |
+| Explicit scope/precision/unknown states | Prevents global free bytes, unlimited quota, or nominally free GPUs from becoming false personal guarantees. |
+
+A loose `file://` HTML document cannot perform ordinary SSH collection, and browsers treat local-file origins specially. The proposed launcher serves assets and JSON from one loopback origin. A portable snapshot remains a delivery alternative, but its freshness depends on regeneration. [MDN file-origin behavior](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy#file_origins).
+
+## Build order
+
+```text
+1. Contract and bounded collector runner
+       ↓
+2. Local page with refresh/freshness states
+       ↓
+3. Compute allocation, personal policy context, maintenance
+       ↓
+4. Pool 1 personal/shared capacity, with Pool 2 context
+       ↓
+5. BeeGFS observed health and target exceptions
+       ↓
+6. Storage locations and quota/access distinctions
+       ↓
+7. Mac launcher, persistence, reconnect and lifecycle
+       ↓
+8. Live comparison, browser verification and documentation
+```
+
+Each feature slice must be usable from collector to rendered panel before the next is treated as complete. Detailed acceptance and verification are in the checklist, rather than duplicated here.
+
+Checkpoint after task 2: the local page handles no-data, loading, cached, and failed-collection states honestly.
+
+Checkpoint after task 4: the two highest-risk daily questions—compute availability/maintenance and SSD personal/shared space—are correct against fixtures and live reads.
+
+Checkpoint after task 6: every requested fact has an implemented source, scope label, failure state, and visible result.
+
+Checkpoint after task 8: the launcher works, the page has been inspected in a real browser, and the verification record distinguishes measured behavior from remaining limitations.
+
+After the review package is accepted, these checkpoints are verification gates within the authorized implementation. Routine reversible edits and read-only checks do not need repeated permission requests.
+
+## Collection and normalization details
+
+- Batch lightweight commands by host while retaining per-command results. Limit concurrent remote work; start with at most two SSH collection groups and a small bounded command pool. Target status calls query services once, not one SSH session per compute/storage node.
+- Use Slurm JSON for nodes, partitions, and user jobs. Keep installed-version fixtures and reject unsupported shapes explicitly. Query policy with parsable `sacctmgr` output. Discovery/policy are slower-cadence than allocation reads.
+- Prefer GPU TRES allocation and configuration fields; correlate typed and generic counts instead of summing them. Preserve allocations on unavailable nodes. Test that `MIXED,DRAIN` with reason `maint` is maintenance while still carrying running allocations.
+- Obtain pool membership, target space/state, metadata state, and quota CSV through BeeGFS 7.4.7 commands. Batched UID queries can cover the personal and CryoSPARC accounts; no service-account login is necessary for these reads.
+- Validate target coverage and quota output, including exit-zero diagnostics. Only the documented/verified informational license banner may be suppressed per invocation; arbitrary stderr must not disappear.
+- Use configured paths, resolved mount identity, `df`/statfs, targeted quotas, and permission observations. Never enumerate dataset files or assume a filesystem total is a personal quota.
+- Normalize bytes as integer strings in JSON, counts as integers, absent values as null, and quota status as explicit finite/unlimited/unknown. Keep rounded target capacity labeled approximate.
+- Cache success per source with the original observation time. Record new failed attempts separately. Compute freshness from source age and cadence; collection state and resource health remain separate.
+
+## Verification strategy
+
+Start parser and arithmetic work with fixture-driven failing tests for the identified hazards, then implement the smallest correct behavior. Use `unittest` and mocks from the standard library. Do not create superficial tests for static spacing or copy.
+
+For live checks, compare normalized results with captured command outputs from the same collection window. Counts can change between commands, so preserve source timestamps and investigate mismatches rather than forcing equality to an earlier reading. Round only at the presentation layer.
+
+For failures, inject timeout, inaccessible-path, malformed-output, missing-target, finite/exceeded-quota, unknown-policy, stale-cache, and reconnection responses. Do not change real node states or quotas to test the UI.
+
+Inspect the page in a real browser at 320, 768, 1024, and 1440 pixels. Verify visible focus, filtering, expandable details, Refresh, auto-refresh pause, no horizontal page overflow, honest unknown/stale states, and no console errors. Capture representative overview and failure-state screenshots. Record any unavailable test capability explicitly.
+
+## Risks and mitigations
+
+| Risk | Consequence | Mitigation |
+| --- | --- | --- |
+| “Available to me” confused with unallocated resources | Overpromises a job start or writable allowance | Separate candidate capacity, policy context, quota headroom, and shared space. |
+| Maintenance is encoded as a composite state | Underreports unavailable nodes | Parse raw flags before workload classification; retain reasons and allocations. |
+| Policy or hardware changes | Stale caps or invented devices | Discover inventory and limits live; no hardcoded counts from the October guide. |
+| NFS quota RPC errors return code zero | False unlimited quota | Parse diagnostics and track quota availability independently of `df`. |
+| BeeGFS returns rounded space and repeated CSV headers | Wrong arithmetic or apparent precision | Schema-check positional columns, normalize units, and expose source precision. |
+| Partial targets or later mirroring changes | Misstated SSD capacity/health | Compare expected/reporting IDs; mark partial; distinguish raw and effective capacity. |
+| SSH/VPN failure or a stuck mount | Slow or frozen page | Independent deadlines, no overlapping retries, previous readings clearly marked stale. |
+| Multiple browser tabs poll aggressively | Unnecessary cluster load | One local collector/cache, request coalescing, cadence controls, hidden-tab pause. |
+| Unknown extra servers/paths | Incomplete personal inventory | Start with the verified inventory; add explicit configurable locations once identified. |
+
+## Work coordination and review choices
+
+No parallel agents are required for this plan. Once the normalized contract exists, domain parsers are separable, but changes to the shared web renderer and collector integration should remain sequential.
+
+The review choices are delivery location, additional host/path pairs, and whether the personal account should remain the headline scope. Proposed defaults are in [the spec](../SPEC.md#open-choices). A delivery change should be resolved before building the launcher/server layer.
