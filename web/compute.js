@@ -1,0 +1,78 @@
+import {el, count, sumResource, badge, empty, muted, resourceBar, table, disclosure, fresh, age} from './ui.js';
+
+export function computeSummary(snapshot, view) {
+  const data = snapshot.sections.compute.data;
+  if (!data?.nodes) return null;
+  const nodes = data.nodes.filter(n => n.partitions.some(p => view.partitions.has(p)));
+  return {nodes, cpu: sumResource(nodes.map(n => n.cpu)), gpu: sumResource(nodes.map(n => n.gpu)),
+    cpuMaintenance: nodes.filter(n => !n.gpu_capable && n.category === 'maintenance').length,
+    gpuMaintenance: nodes.filter(n => n.gpu_capable && n.category === 'maintenance').length};
+}
+
+export function renderCompute(snapshot, view, onChange) {
+  const section = snapshot.sections.compute;
+  const summary = computeSummary(snapshot, view);
+  if (!summary) return empty(section.refreshing ? 'Checking Slurm…' : 'No Slurm reading available. See collection details for the connection status.');
+  const allNodes = section.data.nodes;
+  const policy = snapshot.sections.policy;
+  const partitionNames = [...new Set(allNodes.flatMap(n => n.partitions))].sort();
+  const filter = disclosure('partition-picker', `Partitions · ${[...view.partitions].join(' + ') || 'none selected'}`,
+    el('div', {class: 'partition-options'}, partitionNames.map(name => {
+      const access = policy.data?.partitions.find(p => p.name === name)?.access;
+      return el('label', {class: 'partition-option'}, el('input', {id: `partition-${name}`, type: 'checkbox', checked: view.partitions.has(name),
+        onchange: event => { event.target.checked ? view.partitions.add(name) : view.partitions.delete(name); onChange(); }}),
+        name, access === 'restricted' ? badge('restricted', 'warning') : null);
+    })));
+  const partitionRows = [...view.partitions].map(name => {
+    const nodes = summary.nodes.filter(n => n.partitions.includes(name));
+    const cpu = sumResource(nodes.map(n => n.cpu));
+    const access = policy.data?.partitions.find(p => p.name === name)?.access;
+    const maint = nodes.filter(n => n.category === 'maintenance').length;
+    return [el('span', {class: 'mono'}, name), count(nodes.length),
+      el('div', {class: 'allocation-cell'}, el('span', {}, `${count(cpu.allocated)} / ${count(cpu.total)}`), resourceBar(cpu, `${name} CPUs`)),
+      el('span', {class: 'numeric'}, count(cpu.candidate)),
+      el('div', {class: 'cell-tags'}, maint ? badge(`${maint} maint.`, 'warning') : '—',
+        access && access !== 'visible ACL permits' ? badge(access, 'warning') : null)];
+  });
+  const models = [...new Set(summary.nodes.flatMap(n => n.gpus.map(g => g.model)))];
+  const order = ['h200', 'a100', 'l40s', 'v100', 'p100'];
+  models.sort((a,b) => (order.includes(a) ? order.indexOf(a) : 100) - (order.includes(b) ? order.indexOf(b) : 100) || a.localeCompare(b));
+  const gpuRows = models.filter(model => view.model === 'all' || model === view.model).map(model => {
+    const data = sumResource(summary.nodes.flatMap(n => n.gpus.filter(g => g.model === model)));
+    return [el('strong', {class: 'model-name'}, model.toUpperCase()),
+      el('div', {class: 'allocation-cell'}, el('span', {}, `${count(data.allocated)} / ${count(data.total)}`), resourceBar(data, model)),
+      el('span', {class: 'numeric'}, count(data.candidate)),
+      el('span', {class: data.unavailable ? 'warning-text numeric' : 'numeric'}, count(data.unavailable)),
+      data.unknown ? badge(`${count(data.unknown)} unknown`) : null];
+  });
+  const own = section.data.own;
+  const gpuPartition = policy.data?.partitions.find(p => p.name === 'gpu');
+  const qos = gpuPartition && policy.data.qos[gpuPartition.qos];
+  const ownPanel = el('div', {class: 'own-allocation'},
+    el('div', {}, el('h3', {}, 'Your allocations'), el('p', {class: 'help'}, 'All partitions · allocated resources')),
+    el('div', {class: 'own-values'}, el('span', {}, el('strong', {}, count(own?.cpus)), ' CPUs'), el('span', {}, el('strong', {}, count(own?.gpus)), ' GPUs')),
+    el('p', {class: 'help wide'}, own ? `${count(own.running_records)} active job records · ${count(own.pending_records)} pending records · observed ${age(section.data.checks?.jobs?.last_success_at)}` : 'Personal allocation could not be checked.'),
+    el('p', {class: 'help wide'}, qos ? `${fresh(policy) ? '' : 'Last reported · '}GPU partition QoS: ${count(qos.gpu_limit)} GPUs/user overall. Other job and account limits may apply.` : 'Personal policy limits have not been verified.'));
+  const nodeRows = [...summary.nodes].filter(n => view.model === 'all' || n.gpus.some(g => g.model === view.model))
+    .sort((a,b) => stateRank(a.category) - stateRank(b.category) || a.name.localeCompare(b.name))
+    .map(n => [el('span', {class: 'mono'}, n.name), n.partitions.join(', '),
+      el('div', {}, badge(n.category, stateTone(n.category)), el('small', {class: 'block'}, n.state.join(' + '))),
+      `${count(n.cpu.allocated)} / ${count(n.cpu.total)}`,
+      n.gpu.total ? `${count(n.gpu.allocated)} / ${count(n.gpu.total)}` : '—',
+      el('span', {class: 'reason'}, n.reason || n.diagnostics.join('; ') || '—')]);
+  return el('div', {}, filter,
+    el('div', {class: 'subheading'}, el('h3', {}, 'Slurm CPUs'), el('span', {class: 'help'}, 'Logical CPUs · allocation / total')),
+    table(['Partition', 'Nodes', 'Allocated', 'Candidate', 'Status'], partitionRows, 'CPU allocation by partition'),
+    el('div', {class: 'subheading'}, el('h3', {}, 'GPUs by model'), el('label', {class: 'select-label'}, 'Show ',
+      el('select', {id: 'gpu-model', 'aria-label': 'GPU model table filter', onchange: event => {view.model=event.target.value; onChange();}},
+        el('option', {value:'all', selected:view.model==='all'}, 'All models'), models.map(m => el('option', {value:m,selected:view.model===m}, m.toUpperCase()))))),
+    gpuRows.length ? table(['Model', 'Allocated', 'Candidate', 'Unavailable', ''], gpuRows, 'GPU allocations by model') : muted('No GPU models in this selection.'),
+    el('div', {class: 'legend'}, ['allocated','candidate','unavailable','unknown'].map(key => el('span', {}, el('i', {class:`legend-dot ${key}`, 'aria-hidden':'true'}), key === 'candidate' ? 'Candidate unused' : key[0].toUpperCase()+key.slice(1)))),
+    muted('Candidate capacity excludes known node, CPU and memory blockers. It does not predict when a job will start.'), ownPanel,
+    disclosure('node-inventory', `Node inventory · ${nodeRows.length} nodes`,
+      muted('Totals count unique nodes; partition rows can overlap. The GPU model filter also filters this inventory.'),
+      table(['Node','Partitions','State','CPUs alloc/total','GPUs alloc/total','Reason'], nodeRows, 'Detailed node inventory')));
+}
+
+function stateRank(state) { return ['maintenance','down','drained','unavailable','reserved','unknown','mixed','allocated','idle'].indexOf(state); }
+function stateTone(state) { return state === 'down' ? 'critical' : ['maintenance','drained','reserved','unavailable'].includes(state) ? 'warning' : 'neutral'; }

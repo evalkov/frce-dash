@@ -7,6 +7,7 @@ import webbrowser
 from .collector import atomic_json, load_config
 from .server import create_server
 from .service import Dashboard
+from .sources import Sources
 
 
 def main():
@@ -19,7 +20,8 @@ def main():
     parser.add_argument('--open', action='store_true')
     args = parser.parse_args()
     cache = Path.home() / 'Library' / 'Caches' / 'FRCE Dashboard' / 'latest.json'
-    dashboard = Dashboard(load_config(args.config), cache)
+    config = load_config(args.config)
+    dashboard = Dashboard(config, cache, collect=Sources(config))
     try:
         if args.command == 'collect':
             dashboard.refresh(True)
