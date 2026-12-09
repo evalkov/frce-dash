@@ -1,0 +1,24 @@
+TargetID     Reachability  Consistency        Total         Free    %      ITotal       IFree    %   NodeID
+========     ============  ===========        =====         ====    =      ======       =====    =   ======
+     101           Online         Good    1436.7GiB    1374.3GiB  96%     2926.5M     2882.0M  98%      101
+     201           Online         Good    1438.2GiB    1378.8GiB  96%     2933.8M     2891.5M  99%      201
+     301           Online         Good    1438.1GiB    1379.0GiB  96%     2933.7M     2891.9M  99%      301
+     401           Online         Good    1439.4GiB    1396.8GiB  97%     2959.5M     2929.2M  99%      401
+     501           Online         Good    1439.3GiB    1397.9GiB  97%     2961.7M     2931.7M  99%      501
+     601           Online         Good    1439.3GiB    1396.5GiB  97%     2959.0M     2928.8M  99%      601
+     701           Online         Good    1439.3GiB    1402.2GiB  97%     2967.1M     2940.7M  99%      701
+     801           Online         Good    1439.7GiB    1404.0GiB  98%     2970.1M     2944.4M  99%      801
+     901           Online         Good    1439.8GiB    1405.5GiB  98%     2972.2M     2947.5M  99%      901
+    1001           Online         Good    1439.5GiB    1403.0GiB  97%     2968.4M     2942.3M  99%     1001
+    1101           Online         Good    1439.4GiB    1401.3GiB  97%     2965.9M     2938.7M  99%     1101
+    1401           Online         Good    1440.6GiB    1414.9GiB  98%     2986.2M     2967.4M  99%     1401
+    1501           Online         Good    1440.7GiB    1414.8GiB  98%     2986.0M     2967.0M  99%     1501
+    1601           Online         Good    1438.8GiB    1350.0GiB  94%     2897.4M     2831.1M  98%     1601
+    1701           Online         Good    1440.7GiB    1419.2GiB  99%     2992.2M     2976.4M  99%     1701
+    1801           Online         Good    1440.5GiB    1416.8GiB  98%     2988.9M     2971.2M  99%     1801
+    2001           Online         Good    1440.5GiB    1413.3GiB  98%     2983.8M     2963.8M  99%     2001
+    2101           Online         Good    1440.5GiB    1414.3GiB  98%     2985.1M     2966.1M  99%     2101
+   19101           Online         Good    1440.7GiB    1416.5GiB  98%     2988.3M     2970.6M  99%    19101
+   19102           Online         Good    1440.8GiB    1417.7GiB  98%     2990.1M     2973.2M  99%    19102
+   19103           Online         Good    1440.8GiB    1415.9GiB  98%     2987.7M     2969.3M  99%    19103
+   19104           Online         Good    1440.8GiB    1418.4GiB  98%     2991.1M     2974.6M  99%    19104
