@@ -28,7 +28,12 @@ def run_command(argv: list[str], timeout: float = 8, input_text: str | None = No
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            output, error = process.communicate()
+            try:
+                output, error = process.communicate(timeout=1)
+            except subprocess.TimeoutExpired:
+                process.stdout.close()
+                process.stderr.close()
+                output, error = '', 'Timed-out process did not close its output streams'
             error = (error + '\nCommand timed out').strip()
         code = process.returncode
         expired = expired or code == 124
@@ -46,8 +51,12 @@ def remote_program(tasks: list[dict]) -> str:
             "from concurrent.futures import ThreadPoolExecutor\n" +
             inspect.getsource(run_command) + '\n' +
             f'tasks = {tasks!r}\n' + '''
+deadline = time.monotonic() + 20
 def execute(task):
-    timeout = min(task.get('timeout', 8), 10)
+    timeout = min(task.get('timeout', 8), 10, deadline - time.monotonic())
+    if timeout <= 0:
+        return task['key'], dict(stdout='', stderr='Batch deadline reached', exit_code=124,
+                                timed_out=True, observed_at=datetime.now(timezone.utc).isoformat(), duration_ms=0)
     argv = task['argv']
     if os.path.exists('/usr/bin/timeout'):
         argv = ['/usr/bin/timeout', '--signal=TERM', '--kill-after=1s', str(timeout) + 's', *argv]
@@ -58,12 +67,13 @@ print(json.dumps(results))
 ''')
 
 
-def collect_ssh(host: str, tasks: list[dict]) -> dict:
+def collect_ssh(host: str, tasks: list[dict], timeout: float = 28) -> dict:
     argv = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+            '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
             '-o', 'ConnectTimeout=6', '-o', 'ServerAliveInterval=5',
             '-o', 'ServerAliveCountMax=1', '-o', 'LogLevel=ERROR',
             host, 'python3 -I -']
-    result = run_command(argv, timeout=28, input_text=remote_program(tasks))
+    result = run_command(argv, timeout=timeout, input_text=remote_program(tasks))
     if result['exit_code'] == 0 and not result['stderr'].strip():
         try:
             data = json.loads(result['stdout'])
@@ -88,6 +98,7 @@ def merge_reading(previous: dict | None, result: dict) -> dict:
                 last_success_at=result['observed_at'] if success else previous.get('last_success_at'),
                 last_attempt_at=result['observed_at'], duration_ms=result['duration_ms'],
                 exit_code=result['exit_code'], timed_out=result['timed_out'],
+                notes=result.get('notes', []),
                 error=result['stderr'].strip() or (f"Command exited {result['exit_code']}" if not success else None))
 
 
