@@ -15,6 +15,8 @@ export const el = (tag, attributes = {}, ...children) => {
 };
 
 export const count = value => value == null ? '—' : Number(value).toLocaleString();
+export const dateTime = value => value ? new Date(value).toLocaleString([], {dateStyle:'medium',timeStyle:'long'}) : 'none';
+const safeId = value => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-$/, '');
 export function bytes(value) {
   if (value == null) return '—';
   try {
@@ -74,11 +76,11 @@ export function resourceBar(resource, label = 'Resources') {
 }
 
 export function table(headers, rows, label) {
-  return el('div', {class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': label},
+  return el('div', {id:`table-${safeId(label)}`, class: 'table-scroll', tabindex: '0', role: 'region', 'aria-label': label},
     el('table', {}, el('thead', {}, el('tr', {}, headers.map(h => el('th', {scope: 'col'}, h)))),
       el('tbody', {}, rows.map(row => el('tr', {}, row.map(cell => el('td', {}, cell)))))));
 }
 
-export const disclosure = (id, title, ...content) => el('details', {id, class: 'detail-block'}, el('summary', {}, title), el('div', {class: 'detail-content'}, ...content));
-export const metric = (label, value, detail, anchor, tone = '') => el('a', {class: `metric ${tone}`, href: anchor},
+export const disclosure = (id, title, ...content) => el('details', {id, class: 'detail-block'}, el('summary', {id:`${id}-summary`}, title), el('div', {class: 'detail-content'}, ...content));
+export const metric = (label, value, detail, anchor, tone = '') => el('a', {id:`metric-${safeId(label)}`, class: `metric ${tone}`, href: anchor},
   el('span', {class: 'metric-label'}, label), el('strong', {class: 'metric-value'}, value), el('span', {class: 'metric-detail'}, detail));

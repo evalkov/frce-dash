@@ -1,7 +1,9 @@
-import {el, count, age, fresh, stamp, metric, badge} from './ui.js';
+import {el, count, bytes, age, fresh, stamp, metric, badge, dateTime} from './ui.js';
 import {computeSummary, renderCompute} from './compute.js';
+import {poolSummary, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth} from './storage.js';
 
 let token = null, status = null, pending = false, signature = '';
+let serviceOnline = false, reading = null;
 let view = null;
 const byId = id => document.getElementById(id);
 
@@ -12,18 +14,29 @@ function render() {
   const focused = document.activeElement?.id;
   const scroll = window.scrollY;
   const summary = computeSummary(status, view);
-  byId('account-label').textContent = `${status.account} · Frederick Research Computing Environment`;
+  const {pool, own} = poolSummary(status);
+  byId('account-label').textContent = `${status.account} · FRCE cluster`;
   byId('overview').replaceChildren(
     metric('CPU allocation', `${count(summary?.cpu.allocated)} / ${count(summary?.cpu.total)}`, `${count(summary?.cpu.candidate)} candidate unused · selected partitions`, '#compute-panel'),
     metric('GPU allocation', `${count(summary?.gpu.allocated)} / ${count(summary?.gpu.total)}`, `${count(summary?.gpu.candidate)} candidate unused · all models`, '#compute-panel'),
     metric('Maintenance', summary ? `${summary.cpuMaintenance} CPU · ${summary.gpuMaintenance} GPU` : '—', 'Nodes · running allocations are retained', '#compute-panel', summary?.gpuMaintenance || summary?.cpuMaintenance ? 'attention-metric' : ''),
-    metric('Pool 1 · shared free', '—', 'Waiting for SSD capacity', '#pool-panel'),
-    metric('Pool 1 · your usage', '—', 'Waiting for ownership quota', '#pool-panel'));
+    metric('Pool 1 · shared free', pool?.free_bytes == null ? '—' : `≈ ${bytes(pool.free_bytes)}`, `${pool?.reported_count ?? '—'} / ${pool?.expected_count ?? '—'} SSD targets · shared by all users`, '#pool-panel'),
+    metric('Pool 1 · your usage', bytes(own?.used_bytes), quotaLabel(own), '#pool-panel'));
   byId('compute-content').replaceChildren(renderCompute(status, view, render));
+  byId('pool-content').replaceChildren(renderPool(status));
+  byId('storage-content').replaceChildren(renderStorage(status));
+  byId('health-content').replaceChildren(renderHealth(status));
   const notices = [];
   if (summary && summary.cpuMaintenance + summary.gpuMaintenance) notices.push(el('span', {}, badge('Maintenance', 'warning'), ` ${summary.cpuMaintenance + summary.gpuMaintenance} selected nodes unavailable for new jobs`));
   const failed = Object.entries(status.sections).filter(([,s]) => ['error','partial'].includes(s.collection_state));
   if (failed.length) notices.push(el('span', {}, badge('Check sources', 'warning'), ` ${failed.map(([g]) => g).join(', ')}`));
+  const health = status.sections.beegfs.data;
+  if (health) {
+    const healthLabel = healthPresentation(status.sections.beegfs);
+    notices.push(el('a', {id:'health-overview-link',href:'#health-panel'}, el('span', {id:'health-overview-status',class:`badge ${healthLabel.tone}`}, `BeeGFS · ${healthLabel.label}`)));
+  }
+  if (health?.pressure.length) notices.push(el('a', {href:'#health-panel'}, badge(`${health.pressure.length} capacity alerts`, 'warning')));
+  if (own?.over_limit || own?.over_chunk_limit) notices.push(el('a', {href:'#pool-panel'}, badge('Your Pool 1 quota is exceeded', 'critical')));
   byId('attention').replaceChildren(...notices);
   renderSources();
   opened.forEach(id => { const node=byId(id); if(node) node.open=true; });
@@ -36,10 +49,10 @@ function renderSources() {
   byId('sources-content').replaceChildren(...Object.entries(status.sections).map(([name,s]) =>
     el('div', {class:'source-row'}, el('div', {class:'source-heading'}, el('strong', {}, name), badge(s.collection_state, s.collection_state==='error' ? 'critical' : s.collection_state==='partial' ? 'warning' : 'neutral')),
       el('p', {}, `${s.source} · every ${s.cadence_seconds}s · ${s.duration_ms ?? '—'} ms`),
-      el('p', {}, `Last successful check: ${s.last_success_at ? new Date(s.last_success_at).toLocaleString() : 'none'}`),
-      el('p', {}, `Last attempt: ${s.last_attempt_at ? new Date(s.last_attempt_at).toLocaleString() : 'none'}`),
+      el('p', {}, `Last complete successful check: ${dateTime(s.last_success_at)}`),
+      el('p', {}, `Last attempt: ${dateTime(s.last_attempt_at)}`),
       (s.diagnostics || []).map(message => el('p', {class:'diagnostic'}, message)),
-      Object.entries(s.data?.checks || {}).map(([key,c]) => el('p', {class:'help'}, `${key}: ${c.state} · observed ${age(c.last_success_at)}${c.error ? ` · ${c.error}` : ''}`)))));
+      Object.entries(s.data?.checks || {}).map(([key,c]) => el('p', {class:'help'}, `${key}: ${c.state} · observed ${dateTime(c.last_success_at)} · attempted ${dateTime(c.last_attempt_at)} · ${c.duration_ms ?? '—'} ms${c.error ? ` · ${c.error}` : ''}${c.notes?.length ? ` · ${c.notes.join('; ')}` : ''}`)))));
 }
 
 function updateFreshness() {
@@ -47,12 +60,23 @@ function updateFreshness() {
   const checking = Object.values(status.sections).some(s => s.refreshing);
   const connected = Object.values(status.sections).every(fresh);
   const hasData = Object.values(status.sections).some(s => s.data);
-  byId('connection').textContent = checking ? 'Checking sources' : connected ? 'Sources current' : hasData ? 'Partial / cached' : 'Awaiting sources';
-  byId('connection').className = `badge ${connected ? 'good' : 'neutral'}`;
+  byId('connection').textContent = !serviceOnline ? 'Local service offline' : checking ? 'Checking sources' : connected ? 'Sources current' : hasData ? 'Partial / cached' : 'Awaiting sources';
+  byId('connection').className = `badge ${!serviceOnline ? 'warning' : connected ? 'good' : 'neutral'}`;
   byId('compute-stamp').textContent = stamp(status.sections.compute);
   byId('pool-stamp').textContent = stamp(status.sections.beegfs);
   byId('storage-stamp').textContent = stamp(status.sections.filesystems);
   byId('health-stamp').textContent = stamp(status.sections.beegfs);
+  for (const [panel, group] of [['compute','compute'],['pool','beegfs'],['storage','filesystems'],['health','beegfs']]) {
+    byId(`${panel}-stamp`).classList.toggle('warning-text', !serviceOnline || !fresh(status.sections[group]));
+  }
+  const healthStatus = byId('beegfs-health-status');
+  if (healthStatus) {
+    const health = healthPresentation(serviceOnline ? status.sections.beegfs : {...status.sections.beegfs,collection_state:'error'});
+    healthStatus.textContent = health.label;
+    healthStatus.className = `badge ${health.tone}`;
+    const overviewHealth = byId('health-overview-status');
+    if (overviewHealth) { overviewHealth.textContent=`BeeGFS · ${health.label}`; overviewHealth.className=`badge ${health.tone}`; }
+  }
   const attempted = Object.values(status.sections).map(s=>s.last_attempt_at).filter(Boolean).sort().at(-1);
   const time = attempted ? new Date(attempted).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short'}) : 'not checked';
   byId('last-check').textContent = `Latest attempt ${time} · individual source times below`;
@@ -60,20 +84,28 @@ function updateFreshness() {
 }
 
 async function readStatus() {
-  const response = await fetch('/api/status', {cache:'no-store'});
-  if (!response.ok) throw new Error('The local dashboard service is unavailable.');
-  const next = await response.json();
-  const nextSignature = JSON.stringify(next);
-  status = next;
-  if (signature !== nextSignature) { signature=nextSignature; render(); }
-  else updateFreshness();
-  byId('notice').textContent = status.cache_error || '';
+  if (reading) return reading;
+  reading = (async () => {
+    const response = await fetch('/api/status', {cache:'no-store'});
+    if (!response.ok) throw new Error('The local dashboard service is unavailable.');
+    const next = await response.json();
+    const nextSignature = JSON.stringify(next);
+    serviceOnline = true;
+    status = next;
+    if (signature !== nextSignature) { signature=nextSignature; render(); }
+    else updateFreshness();
+    byId('notice').textContent = status.cache_error || '';
+  })();
+  try { return await reading; }
+  finally { reading = null; }
 }
 
 function disconnected(error) {
+  serviceOnline = false;
   byId('connection').textContent = 'Local service offline';
   byId('connection').className = 'badge warning';
   byId('notice').textContent = `${error.message} Displayed readings are cached. Reopen Open FRCE Dashboard.command to reconnect.`;
+  updateFreshness();
 }
 
 async function refresh(force=false) {
@@ -94,11 +126,16 @@ async function refresh(force=false) {
 }
 
 byId('refresh').addEventListener('click', () => refresh(true));
-document.addEventListener('visibilitychange', () => { if(!document.hidden) refresh(false); });
+byId('auto-refresh').addEventListener('change', event => { if(event.target.checked) refresh(false); });
+document.addEventListener('visibilitychange', () => { if(!document.hidden && byId('auto-refresh').checked) refresh(false); });
 setInterval(() => {
   if(document.hidden) return;
   if(status && Object.values(status.sections).some(s=>s.refreshing)) readStatus().catch(disconnected);
   else updateFreshness();
 }, 1500);
-setInterval(() => { if(!document.hidden && byId('auto-refresh').checked) refresh(false); }, 15000);
+setInterval(() => {
+  if(document.hidden) return;
+  if(byId('auto-refresh').checked) refresh(false);
+  else readStatus().catch(disconnected);
+}, 15000);
 refresh(true);

@@ -1,0 +1,179 @@
+import {el, bytes, count, percent, age, fresh, badge, empty, muted, table, disclosure} from './ui.js';
+
+export function poolSummary(snapshot) {
+  return {pool: snapshot.sections.beegfs.data?.pools.find(p => p.id === 1),
+    own: snapshot.sections.quotas.data?.pools['1']?.you};
+}
+
+export function quotaLabel(quota) {
+  if (!quota) return 'Quota unavailable';
+  if (quota.limit_kind === 'unlimited') return 'No finite byte quota';
+  if (quota.limit_kind === 'finite') return `${bytes(quota.headroom_bytes)} quota headroom`;
+  return 'Byte quota unknown';
+}
+
+export function healthPresentation(section) {
+  if (!section?.data) return {label:'Not checked', tone:'neutral'};
+  if (section.data.health === 'degraded') return {label:fresh(section) ? 'Issues observed' : 'Last observed issues', tone:'critical'};
+  if (section.data.health === 'healthy' && fresh(section)) return {label:'Healthy checks', tone:'good'};
+  return {label:section.collection_state === 'ok' ? 'Checks are stale' : 'Checks incomplete', tone:'warning'};
+}
+
+function capacityBar(total, used, available, label, reserved='0') {
+  return el('div', {class:'meter capacity-meter', role:'img', 'aria-label':`${label}: ${bytes(used)} used, ${bytes(available)} available, ${bytes(total)} total`},
+    el('span', {class:'segment allocated', style:{width:`${percent(used,total) ?? 0}%`}}),
+    el('span', {class:'segment candidate', style:{width:`${percent(available,total) ?? 0}%`}}),
+    el('span', {class:'segment unavailable', style:{width:`${percent(reserved,total) ?? 0}%`}}));
+}
+
+function quotaDetails(quota) {
+  if (!quota) return 'No successful quota reading';
+  const byteLimit = quota.limit_kind === 'finite' ? bytes(quota.hard_bytes) : quota.limit_kind;
+  const chunkLimit = quota.chunk_limit_kind === 'finite' ? count(quota.hard_chunks) : quota.chunk_limit_kind;
+  return el('div', {}, el('p', {}, `Byte hard limit: ${byteLimit} · chunk hard limit: ${chunkLimit}`),
+    el('p', {}, `${count(quota.used_chunks)} chunks owned${quota.chunk_headroom != null ? ` · ${count(quota.chunk_headroom)} chunk headroom` : ''}`),
+    quota.over_limit || quota.over_chunk_limit ? badge('Reported limit exceeded', 'critical') : null);
+}
+
+function ownerRow(label, quota) {
+  return [el('div', {}, el('strong', {}, label), el('small', {class:'block'}, quota?.name ?? 'Not checked')),
+    el('strong', {class:'numeric'}, bytes(quota?.used_bytes)),
+    el('span', {class:'help'}, quotaLabel(quota))];
+}
+
+function poolTargetTable(pool, targets) {
+  const rows = targets.filter(t => t.pool_id === pool.id).sort((a,b) => (a.free_percent ?? -1) - (b.free_percent ?? -1));
+  return table(['Target / node','State','Free / total','Free','Inodes free'], rows.map(target => [
+    el('span', {class:'mono'}, `${target.id} / ${target.node_id}`),
+    `${target.reachability} · ${target.consistency}`,
+    `${bytes(target.free_bytes)} / ${bytes(target.total_bytes)}`,
+    target.free_percent == null ? 'Unknown' : `${target.free_percent.toFixed(1)}%`,
+    target.inode_free_percent == null ? 'Unknown' : `${target.inode_free_percent}%`]), `Pool ${pool.id} targets`);
+}
+
+export function renderPool(snapshot) {
+  const {pool, own} = poolSummary(snapshot);
+  const section = snapshot.sections.beegfs;
+  const quotas = snapshot.sections.quotas;
+  const owners = quotas.data?.pools['1'];
+  const content = el('div', {});
+  if (pool) {
+    content.append(el('p', {class:'help'}, 'Shared by all users · reported target capacity'),
+      el('div', {class:'capacity-headline'}, el('strong', {}, `≈ ${bytes(pool.free_bytes)}`), el('span', {}, 'free')),
+      capacityBar(pool.total_bytes, pool.used_bytes, pool.free_bytes, 'Shared Pool 1'),
+      el('div', {class:'capacity-figures'}, el('span', {}, `${bytes(pool.used_bytes)} used`), el('span', {}, `${bytes(pool.total_bytes)} total`)),
+      el('p', {class:'help capacity-caption'}, `${count(pool.reported_count)} / ${count(pool.expected_count)} targets reported${pool.free_percent == null ? '' : ` · ${pool.free_percent.toFixed(1)}% free`}`));
+    if (!pool.complete) content.append(badge('Incomplete target coverage — full capacity unknown', 'warning'));
+    if (pool.capacity_scope !== 'reported target capacity') content.append(el('p', {class:'diagnostic'}, `${pool.capacity_scope}. Effective usable capacity is unknown.`));
+    if (['warning','critical'].includes(pool.pressure)) content.append(badge('Low shared free space', pool.pressure));
+  } else content.append(empty(section.refreshing ? 'Checking shared SSD capacity…' : 'No Pool 1 capacity reading available.'));
+
+  content.append(el('div', {class:'personal-storage'},
+    el('div', {class:'subheading'}, el('h3', {}, 'Your Pool 1 usage'), badge(own?.over_limit ? 'Over quota' : 'UID owned', own?.over_limit ? 'critical' : 'neutral')),
+    el('div', {class:'personal-usage'}, el('strong', {}, bytes(own?.used_bytes)), el('span', {}, snapshot.account)),
+    el('p', {class:'quota-message'}, quotaLabel(own)),
+    own?.limit_kind === 'unlimited' ? muted('No finite quota reported; free space is shared, not reserved for you.') :
+      own?.limit_kind === 'finite' ? muted(`Of a ${bytes(own.hard_bytes)} byte hard limit. Shared capacity and other applicable limits still apply.`) : muted('A personal writable allowance cannot be established.'),
+    own?.chunk_limit_kind === 'finite' ? muted(`${count(own.chunk_headroom)} chunks remain under the reported chunk limit.`) : null,
+    muted(`Quota observed ${age(quotas.data?.checks?.users_1?.last_success_at)}${fresh(quotas) ? '' : ' · incomplete or cached check'}`)));
+
+  content.append(el('h3', {class:'context-heading'}, 'Other ownership scopes'),
+    table(['Owner','Used','Quota'], [ownerRow('Lab group', owners?.lab), ownerRow('CryoSPARC', owners?.service)], 'Separate Pool 1 ownership scopes'),
+    muted('Account and group usage overlap; these figures are not added together. Ownership totals span the pool.'));
+  const others = section.data?.pools.filter(p => p.id !== 1) || [];
+  if (others.length) content.append(el('div', {class:'other-pools'}, others.map(p => el('div', {class:'pool-context'},
+    el('span', {}, `Pool ${p.id} · ${snapshot.pool_labels[p.id] || p.name}`),
+    el('strong', {}, p.state === 'empty' ? 'No targets' : `≈ ${bytes(p.free_bytes)} free`)))));
+
+  const quotaRows = Object.entries(quotas.data?.pools || {}).flatMap(([identifier, scopes]) => Object.entries(scopes).map(([scope, quota]) => [
+    `Pool ${identifier} · ${scope === 'you' ? 'You' : scope === 'lab' ? 'Lab group' : 'CryoSPARC'}`,
+    bytes(quota?.used_bytes), quotaDetails(quota)]));
+  content.append(disclosure('quota-detail', 'Quota limits, chunks & measurement scope',
+    table(['Scope','Used','Reported limits'], quotaRows, 'BeeGFS byte and chunk quotas'),
+    muted('“Chunks” are storage-target chunk files, not a count of your end-user files. Group limits depend on the destination file group. Global, project or other policies are not a verified personal allowance.')));
+  if (pool) content.append(disclosure('ssd-targets', `Pool 1 targets · ${pool.reported_count} reported`,
+    muted(`Approximate sums from rounded target output. Least-free target: ${pool.least_free_target?.id ?? 'unknown'}.`),
+    poolTargetTable(pool, section.data.targets)));
+  return content;
+}
+
+function filesystemQuota(row) {
+  const quota = row.quota;
+  if (quota?.state === 'pool_quotas') return el('a', {href:'#pool-panel'}, 'Per-pool ownership ↗');
+  if (quota?.state === 'finite') return el('div', {}, el('strong', {}, quota.headroom_bytes == null ? 'Finite limits' : bytes(quota.headroom_bytes)),
+    el('small', {class:'block'}, 'Reported hard quota headroom'));
+  if (quota?.state === 'unlimited') return el('div', {}, 'No finite quota reported', el('small', {class:'block'}, `${bytes(quota.used_bytes)} owned`));
+  return el('span', {class:'help', title:quota?.reason}, quota?.state === 'unsupported' ? 'Quota not reported' : 'Quota unavailable');
+}
+
+function copyPath(row) {
+  return el('button', {id:`copy-${row.id}`, class:'copy-button', type:'button', 'aria-label':`Copy ${row.label} path`, onclick:async event => {
+    const button = event.currentTarget;
+    try { await navigator.clipboard.writeText(row.path); button.textContent='Copied'; }
+    catch { button.textContent='Copy unavailable'; }
+    setTimeout(() => { button.textContent='Copy path'; }, 2500);
+  }}, 'Copy path');
+}
+
+export function renderStorage(snapshot) {
+  const section = snapshot.sections.filesystems;
+  if (!section.data) return empty(section.refreshing ? 'Checking configured storage locations…' : 'No storage locations could be checked.');
+  const locations = section.data.locations;
+  const rows = locations.map(row => {
+    const check = section.data.checks?.[row.id];
+    const access = row.state !== 'ok' ? badge('Unavailable', 'warning') : row.writable && row.searchable ? 'Write / traverse observed' : row.readable && row.searchable ? 'Read / traverse observed' : 'Access restricted';
+    const capacity = row.state === 'ok' ? el('div', {class:'filesystem-capacity'}, el('strong', {}, `${bytes(row.available_bytes)} available`),
+      capacityBar(row.total_bytes, row.used_bytes, row.available_bytes, row.label, row.reserved_bytes),
+      el('small', {class:'block'}, `${bytes(row.used_bytes)} used / ${bytes(row.total_bytes)} total`)) : el('span', {class:'help'}, 'No capacity reading');
+    return [el('div', {class:'location-cell'}, el('strong', {}, row.label), el('span', {class:'mono block location-path'}, row.path), copyPath(row)),
+      el('div', {class:'backend-cell'}, el('span', {class:'mono block'}, row.backend || 'Not checked'),
+        el('small', {class:'block'}, `${row.host}${row.filesystem_type ? ` · ${row.filesystem_type}` : ''}`),
+        row.same_filesystem_as ? badge(`Same filesystem as ${locations.find(r=>r.id===row.same_filesystem_as)?.label}`) : null),
+      capacity, filesystemQuota(row),
+      el('div', {class:'access-cell'}, access, row.state === 'ok' && !row.writable ? el('small', {class:'block'}, 'No write permission at this path') : null,
+        row.scope ? el('small', {class:'block'}, row.scope) : null),
+      el('div', {class:'help'}, age(check?.last_success_at), check?.state === 'error' ? el('div', {}, badge('Cached / failed', 'warning')) : null)];
+  });
+  const details = locations.map(row => disclosure(`location-${row.id}`, `${row.label} · ${row.host}`,
+    el('p', {class:'mono'}, row.path), muted(`Resolved path: ${row.resolved_path || 'unknown'} · mount: ${row.mountpoint || 'unknown'}`),
+    muted(`Aliases: ${row.aliases?.join(', ') || 'none configured'}`),
+    muted(`Inodes available: ${count(row.inodes_available)} / ${count(row.inodes_total)} · reserved/not user-available space: ${bytes(row.reserved_bytes)}`),
+    el('p', {class:'help'}, `Quota: ${row.quota?.reason || row.quota?.state || 'unavailable'}`),
+    row.quota?.state === 'finite' ? muted(`Owned: ${bytes(row.quota.used_bytes)} · soft byte limit: ${bytes(row.quota.soft_bytes)} · hard byte limit: ${bytes(row.quota.hard_bytes)}${row.quota.grace_expires_at ? ` · grace expires ${new Date(row.quota.grace_expires_at*1000).toLocaleString()}` : ''}`) : null,
+    row.quota?.state === 'finite' ? muted(`File limits: soft ${row.quota.soft_files ?? 'no finite limit'}, hard ${row.quota.hard_files ?? 'no finite limit'} · ${count(row.quota.used_files)} files owned`) : null,
+    row.error ? el('p', {class:'diagnostic'}, row.error) : null));
+  return el('div', {}, table(['Location','Backend / access host','Reported filesystem capacity','Your quota','Access at path','Observed'], rows, 'Storage locations and capacity'),
+    muted('Filesystem capacity is shared or server-reported; it is not your personal quota. BeeGFS here includes all pools. Permissions are observed without creating files and apply to the displayed path.'),
+    disclosure('location-details', 'Paths, aliases, inode counts & quota evidence', ...details));
+}
+
+export function renderHealth(snapshot) {
+  const section = snapshot.sections.beegfs;
+  const data = section.data;
+  if (!data) return empty(section.refreshing ? 'Checking BeeGFS targets and client mount…' : 'BeeGFS health has not been established.');
+  const presentation = healthPresentation(section);
+  const managementUp = data.management?.filter(n=>n.reachable).length;
+  const expectedStorage = data.pools.reduce((sum,p)=>sum+p.expected_count,0);
+  const mountOk = data.mount?.state === 'ok' && data.mount.filesystem_type === 'beegfs' && data.mount.readable && data.mount.searchable;
+  const tile = (label, value, detail) => el('div', {class:'health-tile'}, el('span', {class:'help'}, label), el('strong', {}, value), el('span', {class:'help'}, detail));
+  const exceptions = data.faults.map(fault => el('li', {}, `${fault.kind}${fault.target_id ? ` target ${fault.target_id}` : ''}${fault.node_id ? ` · node ${fault.node_id}` : ''}: ${fault.message}`));
+  const pressureRows = data.pressure.map(p => [badge(p.level,p.level), `${p.kind} ${p.target_id}`, p.pool_id ?? 'Metadata', p.metric, `${p.free_percent.toFixed(1)}% free`]);
+  const targets = [...data.targets.map(t=>({...t,kind:'Storage'})), ...data.metadata.map(t=>({...t,kind:'Metadata'}))]
+    .sort((a,b) => Number(b.reachability !== 'Online' || b.consistency !== 'Good') - Number(a.reachability !== 'Online' || a.consistency !== 'Good') || (a.free_percent ?? -1) - (b.free_percent ?? -1));
+  const targetRows = targets.map(t => [t.kind, el('span', {class:'mono'}, `${t.id} / ${t.node_id}`), t.pool_id ?? '—',
+    el('span', {}, `${t.reachability} / ${t.consistency}`), `${bytes(t.free_bytes)} / ${bytes(t.total_bytes)}`,
+    `${t.inodes_free_reported} / ${t.inodes_total_reported}${t.inode_free_percent == null ? '' : ` (${t.inode_free_percent}% free)`}`]);
+  return el('div', {}, el('div', {class:'health-intro'}, el('span', {id:'beegfs-health-status',class:`badge ${presentation.tone}`}, presentation.label),
+      muted('Observed client and target health; not a filesystem integrity or performance test.')),
+    el('div', {class:'health-grid'}, tile('Storage targets',`${count(data.storage_online_good)} / ${count(expectedStorage)}`,'Online + Good / expected'),
+      tile('Metadata targets',`${count(data.metadata_online_good)} / ${count(data.expected_metadata_count)}`,'Online + Good / registered'),
+      tile('Management',data.management ? `${managementUp} / ${data.management.length}` : 'Unknown','Reachable management nodes'),
+      tile('Client path',mountOk ? 'Accessible' : 'Unverified','Read and traverse observation')),
+    exceptions.length ? el('ul', {class:'fault-list'}, exceptions) : null,
+    el('div', {class:'pressure-summary'}, badge(data.pressure.length ? `${data.pressure.length} capacity alerts` : 'No reported capacity alerts', data.pressure.length ? 'warning' : 'neutral'),
+      muted(`Dashboard thresholds: warning below ${snapshot.capacity_thresholds.warning_free_percent}% free; critical below ${snapshot.capacity_thresholds.critical_free_percent}% free.`)),
+    pressureRows.length ? table(['Level','Target','Pool','Metric','Remaining'], pressureRows, 'Target space and inode pressure') : null,
+    disclosure('health-targets', `Storage & metadata observations · ${targets.length} targets`,
+      muted('Capacity values are rounded by BeeGFS. Inode counts retain the CLI’s reported units. Failed or stale source checks keep their original observation timestamps in collection details.'),
+      table(['Type','Target / node','Pool','Observed state','Free / total','Inodes free / total'], targetRows, 'BeeGFS storage and metadata target observations')));
+}

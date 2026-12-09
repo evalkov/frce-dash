@@ -13,7 +13,7 @@
   <a class="skip-link" href="#overview">Skip to overview</a>
   <header class="masthead">
     <div class="brand"><span class="brand-mark" aria-hidden="true">F</span><div><h1>FRCE <span>Compute & storage</span></h1><p id="account-label">Personal cluster overview</p></div></div>
-    <div class="header-controls"><span id="connection" class="badge neutral">Connecting</span><label class="auto-label"><input id="auto-refresh" type="checkbox" checked> Auto-refresh</label><button id="refresh" type="button">↻ Refresh</button></div>
+    <div class="header-controls"><span id="connection" class="badge neutral" role="status" aria-live="polite">Connecting</span><label class="auto-label"><input id="auto-refresh" type="checkbox" checked> Auto-refresh</label><button id="refresh" type="button">↻ Refresh</button></div>
   </header>
   <main>
     <div class="page-intro"><p class="eyebrow">RESOURCE OVERVIEW</p><p id="last-check">Read-only observations · America/New_York</p></div>
@@ -26,7 +26,7 @@
     </div>
     <section class="panel" id="storage-panel" aria-labelledby="storage-title"><div class="panel-heading"><div><p class="eyebrow">YOUR LOCATIONS</p><h2 id="storage-title">Storage across FRCE</h2></div><span id="storage-stamp" class="source-stamp">Not checked</span></div><div id="storage-content" class="panel-content"><p class="empty">Waiting for filesystem readings.</p></div></section>
     <section class="panel" id="health-panel" aria-labelledby="health-title"><div class="panel-heading"><div><p class="eyebrow">FILESYSTEM STATUS</p><h2 id="health-title">BeeGFS health</h2></div><span id="health-stamp" class="source-stamp">Not checked</span></div><div id="health-content" class="panel-content"><p class="empty">Waiting for health checks.</p></div></section>
-    <details class="sources" id="source-details"><summary>Collection details & freshness</summary><div id="sources-content"></div></details>
+    <details class="sources" id="source-details"><summary id="source-details-summary">Collection details & freshness</summary><div id="sources-content"></div></details>
   </main>
   <footer><span>FRCE / personal observatory</span><span>Read-only · Source timestamps preserved · No recursive storage scans</span></footer>
 </body>

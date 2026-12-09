@@ -14,6 +14,10 @@ export function renderCompute(snapshot, view, onChange) {
   const summary = computeSummary(snapshot, view);
   if (!summary) return empty(section.refreshing ? 'Checking Slurm…' : 'No Slurm reading available. See collection details for the connection status.');
   const allNodes = section.data.nodes;
+  const states = summary.nodes.reduce((counts,node) => ({...counts,[node.category]:(counts[node.category] || 0)+1}), {});
+  const stateCounts = el('div', {class:'state-counts', 'aria-label':'Selected unique node states'},
+    el('span', {class:'help'}, `${summary.nodes.length} unique nodes`),
+    Object.entries(states).sort((a,b)=>stateRank(a[0])-stateRank(b[0])).map(([state,total]) => badge(`${total} ${state}`,stateTone(state))));
   const policy = snapshot.sections.policy;
   const partitionNames = [...new Set(allNodes.flatMap(n => n.partitions))].sort();
   const filter = disclosure('partition-picker', `Partitions · ${[...view.partitions].join(' + ') || 'none selected'}`,
@@ -60,7 +64,7 @@ export function renderCompute(snapshot, view, onChange) {
       `${count(n.cpu.allocated)} / ${count(n.cpu.total)}`,
       n.gpu.total ? `${count(n.gpu.allocated)} / ${count(n.gpu.total)}` : '—',
       el('span', {class: 'reason'}, n.reason || n.diagnostics.join('; ') || '—')]);
-  return el('div', {}, filter,
+  return el('div', {}, filter, stateCounts,
     el('div', {class: 'subheading'}, el('h3', {}, 'Slurm CPUs'), el('span', {class: 'help'}, 'Logical CPUs · allocation / total')),
     table(['Partition', 'Nodes', 'Allocated', 'Candidate', 'Status'], partitionRows, 'CPU allocation by partition'),
     el('div', {class: 'subheading'}, el('h3', {}, 'GPUs by model'), el('label', {class: 'select-label'}, 'Show ',

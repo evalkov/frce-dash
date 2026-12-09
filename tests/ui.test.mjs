@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {quotaLabel, healthPresentation} from '../web/storage.js';
 import {bytes, percent, sumResource} from '../web/ui.js';
 
 test('byte formatter preserves unknown and handles values above 2^53', () => {
@@ -17,4 +18,18 @@ test('resource aggregation preserves unknown allocation', () => {
   assert.equal(total.allocated, null);
   assert.equal(total.knownAllocated, 2);
   assert.equal(total.unknown, 4);
+});
+test('quota messages distinguish unlimited, finite and missing limits', () => {
+  assert.equal(quotaLabel(null), 'Quota unavailable');
+  assert.equal(quotaLabel({limit_kind:'unlimited'}), 'No finite byte quota');
+  assert.equal(quotaLabel({limit_kind:'finite',headroom_bytes:'0'}), '0 B quota headroom');
+  assert.equal(quotaLabel({limit_kind:'unknown'}), 'Byte quota unknown');
+});
+
+test('healthy requires a fresh complete observation; old faults remain visible', () => {
+  const section = {collection_state:'ok',last_success_at:new Date().toISOString(),cadence_seconds:120,data:{health:'healthy'}};
+  assert.equal(healthPresentation(section).tone, 'good');
+  assert.equal(healthPresentation({...section,collection_state:'partial'}).label, 'Checks incomplete');
+  assert.equal(healthPresentation({...section,last_success_at:'2000-01-01T00:00:00Z'}).label, 'Checks are stale');
+  assert.equal(healthPresentation({...section,collection_state:'error',data:{health:'degraded'}}).label, 'Last observed issues');
 });
