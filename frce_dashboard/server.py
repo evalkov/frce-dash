@@ -5,6 +5,7 @@ import json
 import mimetypes
 from pathlib import Path
 import secrets
+import threading
 from urllib.parse import urlsplit
 
 from .service import Dashboard
@@ -18,6 +19,10 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
     token = secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(5)
+
         def log_message(self, format, *args):
             pass
 
@@ -79,3 +84,24 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                 self.send_json(400, {'error': str(exc)})
 
     return ThreadingHTTPServer(('127.0.0.1', port), Handler)
+
+
+def run_server(server: ThreadingHTTPServer, dashboard: Dashboard, idle_seconds: float = 900) -> None:
+    stopped = threading.Event()
+
+    def retire_when_idle():
+        while not stopped.wait(min(5, max(0.05, idle_seconds/4))):
+            if dashboard.clock() - dashboard.last_seen >= idle_seconds:
+                server.shutdown()
+                return
+
+    watcher = threading.Thread(target=retire_when_idle, name='frce-idle', daemon=True)
+    watcher.start()
+    try:
+        server.serve_forever(poll_interval=0.1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stopped.set()
+        server.server_close()
+        watcher.join(timeout=1)

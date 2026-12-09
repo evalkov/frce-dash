@@ -16,22 +16,38 @@ APP_ID = 'frce-dashboard-v1'
 GROUPS = ('compute', 'beegfs', 'quotas', 'filesystems', 'policy')
 
 
+def configuration_id(config: dict) -> str:
+    return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:20]
+
+
+def project_build() -> str:
+    root = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    for path in sorted([*root.joinpath('frce_dashboard').glob('*.py'), *root.joinpath('web').glob('*')]):
+        if path.is_file():
+            digest.update(str(path.relative_to(root)).encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:20]
+
+
 class Dashboard:
     def __init__(self, config: dict, cache_path: Path, collect=None, clock=time.monotonic):
         self.config, self.cache_path, self.clock = config, cache_path, clock
-        self.config_id = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:20]
+        self.config_id = configuration_id(config)
         self.collect = collect or (lambda group: dict(data=None, collection_state='unavailable',
                                                        diagnostics=['Collector is not connected yet.']))
         self.lock = threading.RLock()
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='frce')
         self.pending, self.attempts = {}, {}
         self.last_seen = clock()
-        self._snapshot = dict(schema_version=1, app_id=APP_ID, config_id=self.config_id,
+        self._snapshot = dict(schema_version=1, app_id=APP_ID, config_id=self.config_id, build_id=project_build(),
                               account=config['account'], default_partitions=config['default_partitions'],
                               pool_labels=config['pool_labels'],
                               capacity_thresholds=config['capacity_thresholds'], sections={})
         for group in GROUPS:
             host = config['hosts']['compute' if group in ('compute', 'policy') else 'storage']
+            if group == 'filesystems':
+                host = ', '.join(sorted({row['host'] for row in config['locations']}))
             self._snapshot['sections'][group] = dict(
                 collection_state='unavailable', last_attempt_at=None, last_success_at=None,
                 duration_ms=None, source=host, cadence_seconds=config['cadence'][group],
