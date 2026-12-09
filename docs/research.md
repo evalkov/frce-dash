@@ -129,3 +129,11 @@ df -B1 --output=source,fstype,size,used,avail,pcent,target /home/valkove2
 ```
 
 The BeeGFS message-suppression option above is a per-invocation setting and does not edit its client configuration. Unknown diagnostics must still be retained. Pool 2 uses the same quota recipe with `--storagepoolid=2`.
+## Implementation checks added during construction
+
+The targeted Linux quota probe uses `quota -vwp --show-mntpoint --hide-device -f <mount>`, which queries the current SSH account on one filesystem. Its numeric block values are in KiB. A nonzero exit can indicate exceeded quota, so a valid complete record is parsed before treating exit 1 as unavailable. Empty output, missing records and RPC diagnostics do not establish an unlimited quota. [Linux quota manual](https://man7.org/linux/man-pages/man1/quota.1.html).
+
+BeeGFS 7.4.7 reports quota “files” as storage chunk files and supports both global and per-pool restrictions. The dashboard labels chunk units and does not treat per-pool headroom as a complete personal writable allowance. [BeeGFS quota documentation](https://doc.beegfs.io/7.4.7/advanced_topics/quota.html).
+
+The installed mirror query returns exit 0 with the exact stderr message `No mirror buddy groups defined.` when no storage buddy groups exist. This specific observation is retained as a note; other stderr diagnostics remain failures. Dashboard SSH calls disable connection sharing for their own invocations to avoid races with an existing ControlMaster socket. No SSH configuration or BeeGFS service configuration is edited.
+

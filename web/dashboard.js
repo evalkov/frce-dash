@@ -13,6 +13,7 @@ function render() {
   const opened = [...document.querySelectorAll('details[open]')].map(d => d.id);
   const focused = document.activeElement?.id;
   const scroll = window.scrollY;
+  const tableScroll = [...document.querySelectorAll('.table-scroll')].map(node => [node.id,node.scrollLeft,node.scrollTop]);
   const summary = computeSummary(status, view);
   const {pool, own} = poolSummary(status);
   byId('account-label').textContent = `${status.account} · FRCE cluster`;
@@ -40,6 +41,7 @@ function render() {
   byId('attention').replaceChildren(...notices);
   renderSources();
   opened.forEach(id => { const node=byId(id); if(node) node.open=true; });
+  tableScroll.forEach(([id,left,top]) => { const node=byId(id); if(node) {node.scrollLeft=left;node.scrollTop=top;} });
   if (focused && byId(focused)) byId(focused).focus({preventScroll:true});
   if (window.scrollY !== scroll) window.scrollTo({top:scroll,behavior:'instant'});
   updateFreshness();
@@ -66,6 +68,11 @@ function updateFreshness() {
   byId('pool-stamp').textContent = stamp(status.sections.beegfs);
   byId('storage-stamp').textContent = stamp(status.sections.filesystems);
   byId('health-stamp').textContent = stamp(status.sections.beegfs);
+  document.querySelectorAll('time[data-relative-time]').forEach(node => { node.textContent=age(node.dateTime); });
+  const quotaAge = byId('quota-age-qualifier');
+  if (quotaAge) quotaAge.textContent=serviceOnline && fresh(status.sections.quotas) ? '' : ' · incomplete or cached check';
+  const policyAge = byId('policy-freshness');
+  if (policyAge) policyAge.textContent=serviceOnline && fresh(status.sections.policy) ? '' : 'Personal partition eligibility is unverified because policy data is incomplete or stale.';
   for (const [panel, group] of [['compute','compute'],['pool','beegfs'],['storage','filesystems'],['health','beegfs']]) {
     byId(`${panel}-stamp`).classList.toggle('warning-text', !serviceOnline || !fresh(status.sections[group]));
   }

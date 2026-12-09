@@ -1,0 +1,47 @@
+{
+  "result": "passed",
+  "observedAt": "2026-12-09T20:44:25.351Z",
+  "widths": [
+    1440,
+    1024,
+    768,
+    320
+  ],
+  "selectedModel": "h200",
+  "accessibleControls": true,
+  "cachedRenderMs": 177,
+  "fixtures": [
+    "policy unavailable",
+    "partial failure",
+    "raw target capacity",
+    "finite/exceeded quota",
+    "literal remote HTML",
+    "missing pool inventory",
+    "no data",
+    "local offline",
+    "recovery",
+    "pause",
+    "focus and scroll preservation",
+    "relative time aging",
+    "keyboard controls",
+    "hidden tab pause and resume"
+  ],
+  "performance": [
+    {
+      "name": "LayoutDuration",
+      "value": 0.052245
+    },
+    {
+      "name": "ScriptDuration",
+      "value": 0.044629
+    },
+    {
+      "name": "TaskDuration",
+      "value": 0.30554
+    },
+    {
+      "name": "JSHeapUsedSize",
+      "value": 3865700
+    }
+  ]
+}

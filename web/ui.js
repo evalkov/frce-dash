@@ -16,6 +16,7 @@ export const el = (tag, attributes = {}, ...children) => {
 
 export const count = value => value == null ? '—' : Number(value).toLocaleString();
 export const dateTime = value => value ? new Date(value).toLocaleString([], {dateStyle:'medium',timeStyle:'long'}) : 'none';
+export const observedTime = (value, attributes={}) => el('time', {dateTime:value || '', 'data-relative-time':'', title:dateTime(value), ...attributes}, age(value));
 const safeId = value => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-$/, '');
 export function bytes(value) {
   if (value == null) return '—';

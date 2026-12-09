@@ -1,8 +1,8 @@
 # Implementation plan: FRCE dashboard
 
-Status: Approved on 9 December 2026; implementation in progress. Source: [SPEC.md](../SPEC.md). Task checklist: [todo.md](todo.md). Research: [observations and references](../docs/research.md).
+Status: Approved on 9 December 2026; implemented. Source: [SPEC.md](../SPEC.md). Task checklist: [todo.md](todo.md). Research: [observations and references](../docs/research.md). Results: [verification](../docs/verification.md).
 
-The user requested a spec and plan before implementation, so both are presented together. This document does not claim that a working dashboard or service exists.
+The user requested a spec and plan before implementation and approved the combined package. This document preserves the build order and decisions; the dashboard and launcher now exist.
 
 ## Result to build
 
@@ -61,7 +61,7 @@ After the review package is accepted, these checkpoints are verification gates w
 - Use Slurm JSON for nodes, partitions, and user jobs. Keep installed-version fixtures and reject unsupported shapes explicitly. Query policy with parsable `sacctmgr` output. Discovery/policy are slower-cadence than allocation reads.
 - Prefer GPU TRES allocation and configuration fields; correlate typed and generic counts instead of summing them. Preserve allocations on unavailable nodes. Test that `MIXED,DRAIN` with reason `maint` is maintenance while still carrying running allocations.
 - Obtain pool membership, target space/state, metadata state, and quota CSV through BeeGFS 7.4.7 commands. Batched UID queries can cover the personal and CryoSPARC accounts; no service-account login is necessary for these reads.
-- Validate target coverage and quota output, including exit-zero diagnostics. Only the documented/verified informational license banner may be suppressed per invocation; arbitrary stderr must not disappear.
+- Validate target coverage and quota output, including exit-zero diagnostics. Suppress the verified informational license banner per invocation and recognize the exact successful “No mirror buddy groups defined.” observation; arbitrary stderr must not disappear.
 - Use configured paths, resolved mount identity, `df`/statfs, targeted quotas, and permission observations. Never enumerate dataset files or assume a filesystem total is a personal quota.
 - Normalize bytes as integer strings in JSON, counts as integers, absent values as null, and quota status as explicit finite/unlimited/unknown. Keep rounded target capacity labeled approximate.
 - Cache success per source with the original observation time. Record new failed attempts separately. Compute freshness from source age and cadence; collection state and resource health remain separate.
@@ -94,4 +94,4 @@ Inspect the page in a real browser at 320, 768, 1024, and 1440 pixels. Verify vi
 
 No parallel agents are required for this plan. Once the normalized contract exists, domain parsers are separable, but changes to the shared web renderer and collector integration should remain sequential.
 
-The review choices are delivery location, additional host/path pairs, and whether the personal account should remain the headline scope. Proposed defaults are in [the spec](../SPEC.md#open-choices). A delivery change should be resolved before building the launcher/server layer.
+The user approved local delivery and the personal account as the headline scope. Additional host/path pairs can be configured later. Approved defaults are in [the spec](../SPEC.md#approved-defaults-and-future-configuration).

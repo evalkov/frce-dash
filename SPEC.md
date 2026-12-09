@@ -1,6 +1,6 @@
 # Spec: FRCE compute and storage dashboard — V1
 
-Status: **Approved by the user on 9 December 2026; implementation in progress.**
+Status: **Approved by the user on 9 December 2026; implemented. Final verification is recorded in [docs/verification.md](docs/verification.md).**
 
 This spec and the accompanying [plan](tasks/plan.md) are one review package, as requested. [Research and verified observations](docs/research.md) support the choices below. Numeric research readings are examples from 9 December 2026, not configured dashboard values.
 
@@ -16,7 +16,7 @@ Build a personal HTML dashboard that answers, within a few seconds of opening it
 
 ## Proposed defaults and scope
 
-- Open on this Mac using a launcher and a local web page. A small Python service obtains current readings over the existing `frce` and `frce-xfer` SSH aliases. Hosting preference has been asked and remains open.
+- Open on this Mac using a launcher and a local web page. A small Python service obtains current readings over the existing `frce` and `frce-xfer` SSH aliases. The user approved this delivery default.
 - Treat `valkove2` as “you.” Show CryoSPARC ownership and the lab group separately, with clear labels. Resolve account IDs dynamically.
 - Start compute at `norm` and `gpu`, matching the supplied script. Offer discovered partitions in a filter, with access restrictions visible. Totals always state their selected scope.
 - “Usage” in V1 means **Slurm resource allocation**. CPU execution percentages and GPU hardware utilization require a telemetry source and are not inferred from allocations.
@@ -173,7 +173,7 @@ tasks/plan.md          Implementation decisions and order
 tasks/todo.md          Acceptance checklist
 ```
 
-These commands are the proposed implementation interface; they do not exist yet:
+Implemented command-line interfaces (the double-click launcher is the normal entry point):
 
 ```sh
 cd /Users/valkove2/frce-dashboard
@@ -208,10 +208,10 @@ Use standard-library unit tests with captured, sanitized command fixtures and pu
 
 Deferred: hardware CPU/GPU utilization, I/O performance history, storage forecasts, notifications, arbitrary per-directory size scans, job submission/cancellation, migrations, and an all-user ownership leaderboard. Each requires additional data, cost, or behavior beyond the requested current overview.
 
-## Open choices
+## Approved defaults and future configuration
 
-1. **Where to open it:** proposed Mac launcher/local service. A cluster-hosted service through an SSH tunnel or a regenerated portable snapshot changes delivery, but not the metric definitions.
+1. **Where to open it:** approved Mac launcher/local service. A cluster-hosted service through an SSH tunnel or a regenerated portable snapshot would change delivery, but not the metric definitions.
 2. **Additional locations:** the verified FRCE inventory is above. Add any other requested hosts or paths, such as quietbox or leave01d, once their intended scope is known.
-3. **Meaning of “me”:** proposed personal account as the headline, with lab and CryoSPARC scopes visibly separate.
+3. **Meaning of “me”:** approved personal account as the headline, with lab and CryoSPARC scopes visibly separate.
 
-No response is treated as approval to implement. The proposed defaults make this package reviewable now.
+The user's explicit approval authorized implementation of these defaults. Additional hosts or a public/shared deployment remain separate scope decisions.

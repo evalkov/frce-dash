@@ -2,22 +2,50 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
+import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const url = process.env.FRCE_TEST_URL || 'http://127.0.0.1:8765';
 assert(['127.0.0.1','localhost'].includes(new URL(url).hostname), 'Browser checks are limited to the local dashboard');
-const info = JSON.parse(await fs.readFile(process.env.FRCE_CHROME_INFO || '/tmp/frce-dashboard-browser-info.json','utf8'));
+let browser, browserLog, ownedDirectory;
+let info;
+if (process.env.FRCE_CHROME_INFO) {
+  info = JSON.parse(await fs.readFile(process.env.FRCE_CHROME_INFO,'utf8'));
+} else {
+  const candidates = [process.env.FRCE_CHROME_BINARY, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].filter(Boolean);
+  let binary;
+  for (const candidate of candidates) {try {await fs.access(candidate);binary=candidate;break;} catch {}}
+  assert(binary,'Set FRCE_CHROME_BINARY to an installed Chrome or Chromium');
+  ownedDirectory=await fs.mkdtemp(path.join(os.tmpdir(),'frce-dashboard-browser-test.'));
+  browserLog=await fs.open(path.join(ownedDirectory,'chrome.log'),'a',0o600);
+  browser=spawn(binary,['--headless=new',`--user-data-dir=${ownedDirectory}`,'--remote-debugging-port=0','--remote-debugging-address=127.0.0.1',
+    '--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync','--disable-extensions','about:blank'],
+    {stdio:['ignore',browserLog.fd,browserLog.fd]});
+  for(let attempt=0;attempt<100;attempt++) {try {await fs.access(path.join(ownedDirectory,'DevToolsActivePort'));break;} catch {await delay(100);}}
+  info={directory:ownedDirectory};
+}
 const [port, endpoint] = (await fs.readFile(path.join(info.directory,'DevToolsActivePort'),'utf8')).trim().split('\n');
 const socket = new WebSocket(`ws://127.0.0.1:${port}${endpoint}`);
 await new Promise((resolve,reject) => {socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',reject,{once:true});});
 let serial=0, sessionId;
 const pending = new Map(), errors=[], requests=[];
+let fixture=null, offlineFixture=false;
 socket.addEventListener('message', event => {
   const message=JSON.parse(event.data);
   if(message.id) {
     const task=pending.get(message.id);
     if(task) {pending.delete(message.id); message.error ? task.reject(new Error(JSON.stringify(message.error))) : task.resolve(message.result);}
   } else if(message.sessionId===sessionId) {
+    if(message.method==='Fetch.requestPaused') {
+      const requestId=message.params.requestId;
+      const route=new URL(message.params.request.url).pathname;
+      if(offlineFixture) send('Fetch.failRequest',{requestId,errorReason:'ConnectionRefused'}).catch(error=>errors.push(error.message));
+      else {
+        const body=route==='/api/status' ? fixture : route==='/api/session' ? {token:'browser-fixture-token',app_id:'frce-dashboard-v1'} : {started:[]};
+        send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')}).catch(error=>errors.push(error.message));
+      }
+    }
     if(message.method==='Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.text + ': ' + (message.params.exceptionDetails.exception?.description || ''));
     if(message.method==='Log.entryAdded' && ['error','warning'].includes(message.params.entry.level)) errors.push(message.params.entry.text);
     if(message.method==='Network.requestWillBeSent') requests.push({url:message.params.request.url,method:message.params.request.method});
@@ -33,7 +61,7 @@ function send(method,params={},targetSession=sessionId) {
 }
 async function evaluate(expression) {
   const value=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
-  if(value.exceptionDetails) throw new Error(value.exceptionDetails.text);
+  if(value.exceptionDetails) throw new Error(value.exceptionDetails.exception?.description || value.exceptionDetails.text);
   return value.result.value;
 }
 async function until(expression, timeout=15000) {
@@ -53,14 +81,49 @@ async function click(selector) {
     await delay(100);
     rect=await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()`);
   }
-  const point={x:rect.x+Math.min(rect.width/2,40),y:rect.y+rect.height/2,button:'left',clickCount:1};
+  const point={x:rect.x+Math.min(rect.width/2,40),y:rect.y+Math.min(rect.height/2,20),button:'left',clickCount:1};
   await send('Input.dispatchMouseEvent',{type:'mousePressed',...point});
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',...point});
 }
 async function key(key,code=key) {
-  const virtualKey={ArrowDown:40,ArrowUp:38,Enter:13,Escape:27,Tab:9,Home:36,End:35,Space:32}[key] || 0;
-  await send('Input.dispatchKeyEvent',{type:'rawKeyDown',key,code,windowsVirtualKeyCode:virtualKey});
+  const virtualKey={ArrowDown:40,ArrowUp:38,Enter:13,Escape:27,Tab:9,Home:36,End:35,' ':32}[key] || 0;
+  await send('Input.dispatchKeyEvent',{type:key==='Enter' ? 'keyDown' : 'rawKeyDown',key,code,windowsVirtualKeyCode:virtualKey,...(key==='Enter' ? {text:'\r',unmodifiedText:'\r'} : {})});
   await send('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:virtualKey});
+}
+
+function contrast(first,second) {
+  const luminance=color=>{
+    let hex=color.trim().replace('#','');
+    if(hex.length===3) hex=[...hex].map(c=>c+c).join('');
+    const rgb=hex.match(/.{2}/g).map(c=>parseInt(c,16)/255).map(c=>c<=0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4);
+    return rgb[0]*0.2126+rgb[1]*0.7152+rgb[2]*0.0722;
+  };
+  const a=luminance(first),b=luminance(second);
+  return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);
+}
+async function checkContrast() {
+  const colors=await evaluate("Object.fromEntries(['ink','muted','surface','bg','blue','teal','amber','red','soft-blue','soft-green','soft-amber','soft-red'].map(key=>[key,getComputedStyle(document.documentElement).getPropertyValue('--'+key)]))");
+  for(const [foreground,background] of [['ink','surface'],['muted','surface'],['muted','bg'],['blue','soft-blue'],['teal','soft-green'],['amber','soft-amber'],['red','soft-red']])
+    assert(contrast(colors[foreground],colors[background])>=4.5,`Low text contrast: ${foreground}/${background}`);
+}
+async function screenshot(name,full=false) {
+  const options={format:'png'};
+  if(full) {
+    const metrics=await send('Page.getLayoutMetrics');
+    options.captureBeyondViewport=true;
+    options.clip={x:0,y:0,width:metrics.cssContentSize.width,height:metrics.cssContentSize.height,scale:1};
+  }
+  const result=await send('Page.captureScreenshot',options);
+  await fs.writeFile(`docs/verification/${name}.png`,Buffer.from(result.data,'base64'));
+}
+function freshFixture(snapshot) {
+  const copy=structuredClone(snapshot), now=new Date().toISOString();
+  copy.account='Browser test fixture';
+  for(const section of Object.values(copy.sections)) {
+    Object.assign(section,{collection_state:'ok',refreshing:false,last_success_at:now,last_attempt_at:now,diagnostics:[]});
+    for(const check of Object.values(section.data?.checks || {})) Object.assign(check,{state:'ok',last_success_at:now,last_attempt_at:now,error:null});
+  }
+  return copy;
 }
 
 const {targetId}=await send('Target.createTarget',{url:'about:blank'},null);
@@ -68,14 +131,19 @@ const {targetId}=await send('Target.createTarget',{url:'about:blank'},null);
 try {
   for(const method of ['Page.enable','Runtime.enable','Log.enable','Network.enable','Performance.enable','Accessibility.enable']) await send(method);
   await viewport(1440,900);
+  const navigationStarted=performance.now();
   await send('Page.navigate',{url});
+  await until("document.querySelector('#metric-cpu-allocation .metric-value')?.textContent && !document.querySelector('#metric-cpu-allocation .metric-value').textContent.includes('—')");
+  const cachedRenderMs=Math.round(performance.now()-navigationStarted);
+  assert(cachedRenderMs<1000,`Cached overview exceeded the 1-second target: ${cachedRenderMs}ms`);
   await until("document.querySelector('#connection')?.textContent === 'Sources current'",30000);
   assert.equal(await evaluate("document.querySelectorAll('.metric').length"),5);
   assert.equal(await evaluate("document.querySelectorAll('#storage-content tbody:first-of-type tr').length >= 5"),true);
   assert.equal(await evaluate("document.querySelector('#beegfs-health-status').textContent"),'Healthy checks');
   await fs.mkdir('docs/verification',{recursive:true});
-  const screenshot=await send('Page.captureScreenshot',{format:'png'});
-  await fs.writeFile('docs/verification/dashboard-desktop.png',Buffer.from(screenshot.data,'base64'));
+  await screenshot('dashboard-desktop');
+  await screenshot('dashboard-full',true);
+  await checkContrast();
   const overview=await evaluate("[...document.querySelectorAll('.metric')].map(e=>e.innerText)");
   console.log(JSON.stringify({overview,bodyWidth:await evaluate('document.body.scrollWidth'),errors,requests:requests.length}));
   for(const width of [1024,768,320]) {
@@ -85,6 +153,10 @@ try {
   const mobile=await send('Page.captureScreenshot',{format:'png'});
   await fs.writeFile('docs/verification/dashboard-mobile.png',Buffer.from(mobile.data,'base64'));
   await viewport(1440,900);
+  await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});
+  await checkContrast();
+  await screenshot('dashboard-dark');
+  await send('Emulation.setEmulatedMedia',{features:[]});
   await click('#partition-picker-summary');
   await click('#partition-norm');
   assert.equal(await evaluate("document.querySelector('#partition-norm').checked"),false);
@@ -92,11 +164,21 @@ try {
   await click('#gpu-model');
   await key('Escape');
   assert.equal(await evaluate('document.activeElement.id'),'gpu-model');
-  await key('ArrowDown');
-  await key('ArrowDown');
-  await key('Enter');
+  // macOS native select menus ignore synthetic arrow navigation in headless CDP.
+  // Type-ahead produces genuine input/change events and verifies keyboard operation.
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'h',code:'KeyH',text:'h',windowsVirtualKeyCode:72});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'h',code:'KeyH',windowsVirtualKeyCode:72});
   const selected=await evaluate("document.querySelector('#gpu-model').value");
   assert.notEqual(selected,'all');
+  await click('#partition-gpu');
+  assert.equal(await evaluate("document.querySelector('#gpu-model').value"),'all','Model filter resets when the selected partition has no such model');
+  const partitionNodeCount=await evaluate("document.querySelector('#table-cpu-allocation-by-partition tbody tr td:nth-child(2)').textContent");
+  assert.equal(await evaluate(`document.querySelector('#node-inventory-summary').textContent.includes(${JSON.stringify(partitionNodeCount+' nodes')})`),true);
+  await click('#partition-gpu');
+  await click('#gpu-model');
+  await key('Escape');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'h',code:'KeyH',text:'h',windowsVirtualKeyCode:72});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'h',code:'KeyH',windowsVirtualKeyCode:72});
   await click('#refresh');
   await delay(300);
   assert.equal(await evaluate("document.querySelector('#gpu-model').value"),selected);
@@ -104,11 +186,145 @@ try {
   const ax=await send('Accessibility.getFullAXTree');
   const unnamed=ax.nodes.filter(n=>!n.ignored && ['button','checkbox','combobox','link'].includes(n.role?.value) && !n.name?.value);
   assert.equal(unnamed.length,0,'Interactive controls need accessible names');
-  const performance=await send('Performance.getMetrics');
+  const performanceMetrics=await send('Performance.getMetrics');
   assert.deepEqual(errors,[],'Browser console must be clean');
-  console.log(JSON.stringify({result:'passed',widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,
-    performance:performance.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))}));
+
+  // API fixtures exercise failures without changing a cluster service or the user's browser.
+  const baseline=await (await fetch(`${url}/api/status`)).json();
+  fixture=freshFixture(baseline);
+  await send('Fetch.enable',{patterns:[{urlPattern:`${url}/api/*`,requestStage:'Request'}]});
+  await send('Page.reload');
+  await until("document.querySelector('#account-label')?.textContent.includes('Browser test fixture')");
+  fixture.sections.policy.collection_state='error';
+  fixture.sections.policy.data=null;
+  fixture.sections.policy.diagnostics=['Fixture: policy source unavailable'];
+  await click('#refresh');
+  await until("document.querySelector('#compute-content').textContent.includes('Personal partition eligibility is unverified')");
+  const partial=freshFixture(baseline);
+  const old='2000-01-01T00:00:00Z';
+  partial.sections.beegfs.collection_state='partial';
+  partial.sections.beegfs.last_success_at=old;
+  partial.sections.beegfs.diagnostics=['Fixture: management check timed out; retaining observed target fault'];
+  partial.sections.beegfs.data.health='degraded';
+  partial.sections.beegfs.data.checks.management.state='error';
+  partial.sections.beegfs.data.checks.management.last_success_at=old;
+  const pool=partial.sections.beegfs.data.pools.find(p=>p.id===1);
+  pool.usable_free_bytes=null;
+  const target=partial.sections.beegfs.data.targets.find(t=>t.pool_id===1);
+  target.reachability='Offline';
+  partial.sections.beegfs.data.storage_online_good--;
+  partial.sections.beegfs.data.faults=[{kind:'storage',target_id:target.id,node_id:target.node_id,message:'Offline / Good'}];
+  partial.sections.beegfs.data.pressure=[{kind:'storage',target_id:target.id,node_id:target.node_id,pool_id:1,metric:'space',level:'critical',free_percent:2}];
+  partial.sections.quotas.collection_state='error';
+  partial.sections.quotas.last_success_at=old;
+  partial.sections.quotas.data.checks.users_1.last_success_at=old;
+  const own=partial.sections.quotas.data.pools['1'].you;
+  Object.assign(own,{limit_kind:'finite',hard_bytes:String(BigInt(own.used_bytes)-1n),headroom_bytes:'0',over_limit:true});
+  partial.sections.compute.data.nodes[0].reason='<img src=x onerror="window.__frceInjection=true">';
+  fixture=partial;
+  await click('#refresh');
+  await until("document.querySelector('#beegfs-health-status').textContent==='Last observed issues'");
+  assert.equal(await evaluate("document.querySelector('#overview').textContent.includes('raw target free')"),true);
+  assert.equal(await evaluate("document.querySelector('.personal-storage').textContent.includes('cached check')"),true);
+  assert.equal(await evaluate("document.querySelector('.personal-storage').textContent.includes('0 B quota headroom')"),true);
+  assert.equal(await evaluate("document.querySelectorAll('img').length"),0);
+  assert.equal(await evaluate("typeof window.__frceInjection==='undefined'"),true);
+  assert.equal(await evaluate("document.querySelector('#node-inventory').textContent.includes('<img src=x')"),true);
+  await screenshot('dashboard-failure');
+
+  fixture=freshFixture(baseline);
+  fixture.sections.beegfs.collection_state='partial';
+  fixture.sections.beegfs.data.health='unknown';
+  fixture.sections.beegfs.data.pools=[];
+  fixture.sections.beegfs.data.checks.pools={state:'error',last_success_at:null};
+  await click('#refresh');
+  await until("document.querySelector('#beegfs-health-status').textContent==='Checks incomplete'");
+  assert.equal(await evaluate("document.querySelector('.health-tile strong').textContent.endsWith('/ —')"),true);
+
+  fixture=freshFixture(baseline);
+  for(const section of Object.values(fixture.sections)) Object.assign(section,{collection_state:'error',data:null,last_success_at:null,diagnostics:['Fixture: host unreachable']});
+  await click('#refresh');
+  await until("document.querySelector('#compute-content').textContent.includes('No Slurm reading')");
+  assert.equal(await evaluate("document.querySelector('#metric-cpu-allocation .metric-value').textContent"),'— / —');
+  assert.equal(await evaluate("document.querySelector('#health-content').textContent.includes('not been established')"),true);
+  await screenshot('dashboard-no-data');
+
+  fixture=freshFixture(baseline);
+  await click('#refresh');
+  await until("document.querySelector('#beegfs-health-status')?.textContent==='Healthy checks'");
+  offlineFixture=true;
+  await click('#refresh');
+  await until("document.querySelector('#connection').textContent==='Local service offline'");
+  await delay(1800);
+  assert.equal(await evaluate("document.querySelector('#connection').textContent"),'Local service offline');
+  assert.equal(await evaluate("document.querySelector('#notice').textContent.includes('cached')"),true);
+  offlineFixture=false;
+  fixture=freshFixture(baseline);
+  await click('#refresh');
+  await until("document.querySelector('#connection').textContent==='Sources current'");
+
+  // Pausing remote refresh keeps a local heartbeat; data changes preserve disclosure focus and scroll.
+  await click('#auto-refresh');
+  await key(' ', 'Space');
+  assert.equal(await evaluate("document.querySelector('#auto-refresh').checked"),true);
+  await key(' ', 'Space');
+  assert.equal(await evaluate("document.querySelector('#auto-refresh').checked"),false);
+  await delay(150);
+  await click('#partition-picker-summary');
+  await click('#ssd-targets-summary');
+  const focus=await evaluate('document.activeElement.id'), scroll=await evaluate('scrollY');
+  const posts=requests.filter(r=>r.method==='POST').length;
+  fixture=freshFixture(baseline);
+  fixture.sections.compute.data.own.cpus=123;
+  await until("document.querySelector('.own-values').textContent.includes('123')",18000);
+  assert.equal(requests.filter(r=>r.method==='POST').length,posts,'Paused auto-refresh must not request remote collection');
+  assert.equal(await evaluate('document.activeElement.id'),focus,'Automatic data updates preserve focus');
+  assert(Math.abs(await evaluate('scrollY')-scroll)<3,'Automatic data updates preserve scroll');
+  assert.equal(await evaluate("document.querySelector('#ssd-targets').open"),true);
+  assert.equal(await evaluate("document.querySelector('#partition-picker').open"),true);
+
+  fixture=freshFixture(baseline);
+  fixture.sections.quotas.data.checks.users_1.last_success_at=new Date(Date.now()-59000).toISOString();
+  await click('#refresh');
+  await until("document.querySelector('#quota-observed')?.textContent==='1m ago'",4000);
+  const keyboardPosts=requests.filter(r=>r.method==='POST').length;
+  assert.equal(await evaluate('document.activeElement.id'),'refresh');
+  await key('Enter');
+  await delay(250);
+  assert(requests.filter(r=>r.method==='POST').length>keyboardPosts,'Refresh works from the keyboard');
+
+  await click('#auto-refresh');
+  await delay(150);
+  const {targetId:backgroundTarget}=await send('Target.createTarget',{url:'about:blank',background:false},null);
+  try {
+    await send('Target.activateTarget',{targetId:backgroundTarget},null);
+    await until('document.hidden');
+    await delay(150);
+    const hiddenRequests=requests.length;
+    await delay(16000);
+    assert.equal(requests.length,hiddenRequests,'Hidden pages must stop polling and remote refresh requests');
+    const beforeReturn=requests.filter(r=>r.method==='POST').length;
+    await send('Target.activateTarget',{targetId},null);
+    await until('!document.hidden');
+    for(let i=0;i<40 && requests.filter(r=>r.method==='POST').length===beforeReturn;i++) await delay(50);
+    assert(requests.filter(r=>r.method==='POST').length>beforeReturn,'Returning to the page checks for due data');
+  } finally {await send('Target.closeTarget',{targetId:backgroundTarget},null);}
+
+  const unexpectedErrors=errors.filter(error=>!error.includes('net::ERR_CONNECTION_REFUSED'));
+  assert.deepEqual(unexpectedErrors,[],'Only the deliberate offline fixture may produce network errors');
+  const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,
+    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume'],
+    performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
+  await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
+  console.log(JSON.stringify(report));
 } finally {
   await send('Target.closeTarget',{targetId},null);
   socket.close();
+  if(browser) {
+    browser.kill('SIGTERM');
+    await new Promise(resolve=>{browser.once('exit',resolve);setTimeout(resolve,1500);});
+    if(browser.exitCode==null) browser.kill('SIGKILL');
+    await browserLog.close();
+    await fs.rm(ownedDirectory,{recursive:true,force:true});
+  }
 }

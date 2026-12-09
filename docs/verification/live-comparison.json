@@ -1,0 +1,51 @@
+{
+  "observed_at": "2026-12-09T20:43:50.890339+00:00",
+  "result": "matched",
+  "compute": {
+    "selected_unique_nodes": 110,
+    "cpus_total": 5724,
+    "cpus_allocated": 1608,
+    "gpus_total": 244,
+    "gpus_allocated": 137
+  },
+  "pool_1": {
+    "targets": 39,
+    "total_bytes": "349492333667958",
+    "free_bytes": "146372163325132",
+    "personal_used_bytes": "478837554208",
+    "quota_limit": "unlimited"
+  },
+  "section_times": {
+    "compute": {
+      "observed_at": "2026-12-09T20:43:48.813546+00:00",
+      "duration_ms": 472,
+      "state": "ok"
+    },
+    "beegfs": {
+      "observed_at": "2026-12-09T20:43:50.304123+00:00",
+      "duration_ms": 1962,
+      "state": "ok"
+    },
+    "quotas": {
+      "observed_at": "2026-12-09T20:43:50.193571+00:00",
+      "duration_ms": 1851,
+      "state": "ok"
+    },
+    "filesystems": {
+      "observed_at": "2026-12-09T20:43:50.872773+00:00",
+      "duration_ms": 2530,
+      "state": "ok"
+    },
+    "policy": {
+      "observed_at": "2026-12-09T20:43:49.274189+00:00",
+      "duration_ms": 932,
+      "state": "ok"
+    }
+  },
+  "checks": [
+    "Unique selected nodes and raw CPU/GPU TRES totals",
+    "Pool 1 target membership and independent Decimal sum",
+    "Personal UID quota CSV bytes",
+    "All five statfs byte counters"
+  ]
+}

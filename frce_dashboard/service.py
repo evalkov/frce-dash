@@ -105,7 +105,17 @@ class Dashboard:
             if result.get('data') is not None:
                 section['data'] = result['data']
             elif section.get('data') is not None and result.get('checks') is not None:
-                section['data']['checks'] = result['checks']
+                retained = section['data'].get('checks', {})
+                updates = deepcopy(result['checks'])
+                for name, check in updates.items():
+                    original_time = retained.get(name, {}).get('last_success_at')
+                    if check.get('last_success_at') != original_time:
+                        check['last_response_success_at'] = check.get('last_success_at')
+                        check['last_success_at'] = original_time
+                        if check.get('state') == 'ok':
+                            check['state'] = 'cached'
+                        check.setdefault('notes', []).append('Previous values retained after an incomplete refresh')
+                section['data']['checks'] = updates
             if result['collection_state'] == 'ok':
                 section['last_success_at'] = datetime.now(timezone.utc).isoformat()
             try:

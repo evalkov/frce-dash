@@ -1,4 +1,4 @@
-import {el, bytes, count, percent, age, fresh, badge, empty, muted, table, disclosure} from './ui.js';
+import {el, bytes, count, percent, fresh, badge, empty, muted, table, disclosure, observedTime} from './ui.js';
 
 export function poolSummary(snapshot) {
   return {pool: snapshot.sections.beegfs.data?.pools.find(p => p.id === 1),
@@ -81,7 +81,8 @@ export function renderPool(snapshot) {
     own?.limit_kind === 'unlimited' ? muted('No finite quota reported; free space is shared, not reserved for you.') :
       own?.limit_kind === 'finite' ? muted(`Of a ${bytes(own.hard_bytes)} byte hard limit. Shared capacity and other applicable limits still apply.`) : muted('A personal writable allowance cannot be established.'),
     own?.chunk_limit_kind === 'finite' ? muted(`${count(own.chunk_headroom)} chunks remain under the reported chunk limit.`) : null,
-    muted(`Quota observed ${age(quotas.data?.checks?.users_1?.last_success_at)}${fresh(quotas) ? '' : ' · incomplete or cached check'}`)));
+    el('p', {class:'help'}, 'Quota observed ', observedTime(quotas.data?.checks?.users_1?.last_success_at, {id:'quota-observed'}),
+      el('span', {id:'quota-age-qualifier'}, fresh(quotas) ? '' : ' · incomplete or cached check'))));
 
   content.append(el('h3', {class:'context-heading'}, 'Other ownership scopes'),
     table(['Owner','Used','Quota'], [ownerRow('Lab group', owners?.lab), ownerRow('CryoSPARC', owners?.service)], 'Separate Pool 1 ownership scopes'),
@@ -138,7 +139,7 @@ export function renderStorage(snapshot) {
       capacity, filesystemQuota(row),
       el('div', {class:'access-cell'}, access, row.state === 'ok' && !row.writable ? el('small', {class:'block'}, 'No write permission at this path') : null,
         row.scope ? el('small', {class:'block'}, row.scope) : null),
-      el('div', {class:'help'}, age(check?.last_success_at), check?.state === 'error' ? el('div', {}, badge('Cached / failed', 'warning')) : null)];
+      el('div', {class:'help'}, observedTime(check?.last_success_at), check?.state === 'error' ? el('div', {}, badge('Cached / failed', 'warning')) : null)];
   });
   const details = locations.map(row => disclosure(`location-${row.id}`, `${row.label} · ${row.host}`,
     el('p', {class:'mono'}, row.path), muted(`Resolved path: ${row.resolved_path || 'unknown'} · mount: ${row.mountpoint || 'unknown'}`),

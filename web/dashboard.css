@@ -462,7 +462,7 @@ footer {
 }
 
 .help {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   line-height: 1.5;
 }
@@ -493,7 +493,7 @@ footer {
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 th {
@@ -614,6 +614,7 @@ tbody tr:last-child td {
   align-items: center;
   gap: 6px;
   font-size: 12px;
+  min-height: 26px;
 }
 
 #partition-picker {
@@ -639,7 +640,7 @@ tbody tr:last-child td {
 }
 
 .model-name {
-  font-size: 12px;
+  font-size: 13px;
   letter-spacing: .3px;
 }
 
@@ -852,7 +853,8 @@ tbody tr:last-child td {
 }
 
 .copy-button {
-  font-size: 11px;
+  font-size: 12px;
+  min-height: 24px;
   padding: 1px 5px;
   background: transparent;
   color: var(--blue);

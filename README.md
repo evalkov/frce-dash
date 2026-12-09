@@ -1,0 +1,96 @@
+# FRCE compute and storage dashboard
+
+Double-click **[Open FRCE Dashboard.command](Open%20FRCE%20Dashboard.command)** to open the live dashboard on this Mac. It starts or reuses a private local service and opens your default browser. Use the launcher when reopening after a long break; a bookmarked URL alone cannot restart the service.
+
+The page shows CPU/GPU allocation and maintenance, your allocations and reported policy limits, Pool 1 SSD capacity and ownership quotas, five storage locations, and observed BeeGFS health. Expand the node, target, quota, location and collection details to see the evidence behind each reading.
+
+## Requirements and launch
+
+- Python 3.11 or newer locally; no packages or frontend build are required.
+- Network/VPN access to FRCE and working noninteractive `frce` / `frce-xfer` SSH aliases for `valkove2`.
+- Existing trusted SSH host keys. The dashboard does not enroll keys, prompt for passwords, or change SSH configuration.
+- Remote Python and the existing Slurm, BeeGFS, `findmnt` and quota commands. The probes run through SSH; no software is installed on the cluster.
+
+From a terminal:
+
+```sh
+cd /Users/valkove2/frce-dashboard
+./'Open FRCE Dashboard.command'
+```
+
+The normal URL is `http://127.0.0.1:8765`. If that port is occupied by an unrelated or older service, the launcher checks the next nine ports. It reuses a matching application, configuration and build. The launcher prints the URL it opens.
+
+For a foreground service that stops with Ctrl-C:
+
+```sh
+python3 -m frce_dashboard serve --port 8765 --open
+```
+
+To collect one normalized JSON snapshot:
+
+```sh
+python3 -m frce_dashboard collect --output /tmp/frce-status.json
+```
+
+## Reading the numbers
+
+| Reading | Meaning |
+| --- | --- |
+| CPU/GPU usage | Slurm **allocation**, not measured processor execution or GPU hardware utilization. CPU counts are logical CPUs. |
+| Candidate unused | Unallocated resources without known node, CPU or scheduler-memory blockers. Access, partition state, reservations, job shape and policy can still prevent a job from starting. |
+| Maintenance | CPU-only and GPU-capable nodes are separate. Running allocations on maintained/draining nodes remain counted; their unused resources are unavailable. |
+| Pool 1 shared free | Approximate capacity summed from the discovered SSD targets. Mirroring or incomplete health/coverage changes the label to raw or unverified capacity. |
+| Your Pool 1 usage | UID-owned quota usage across the pool. “No finite quota reported” does not reserve shared capacity for you. |
+| Lab / CryoSPARC usage | Separate GID/UID ownership scopes, which overlap and are never summed. BeeGFS “chunks” are not a count of end-user files. |
+| Filesystem capacity | The filesystem/export's reported space, separate from your own quota and usage. NFS capacity may itself reflect server-side limits. |
+| BeeGFS health | Fresh, complete observations of management, storage targets, metadata targets and the client path. This is not an integrity or performance test. |
+
+The default compute view selects `norm` and `gpu`. Partition rows may overlap; overview totals count each node once. The GPU model selector filters model rows and the node inventory. Personal allocations remain scoped to all partitions.
+
+The verified storage inventory is home, the BeeGFS lab mount, shared scratch, the Cryo-EM share, and scratch local to the transfer host. Home/shared-scratch/Cryo-EM currently provide no usable personal quota records through the available quota query. The page labels that limitation. The Cryo-EM mount root permits reading/traversal but does not report write permission for this account; subdirectories can have different permissions.
+
+## Refresh, cache and shutdown
+
+| Source | Visible-page refresh cadence |
+| --- | --- |
+| Slurm allocations | 60 seconds |
+| BeeGFS targets and health | 120 seconds |
+| Filesystem locations | 120 seconds |
+| BeeGFS ownership quotas | 300 seconds |
+| Partition/access/QoS metadata | 600 seconds |
+
+Opening the page or pressing Refresh requests every source, with a 15-second minimum between repeat queries. Tabs share collection work. Unchecking Auto-refresh pauses remote requests while retaining a local status heartbeat. Hidden tabs stop polling and refresh requests; returning to an active tab checks due sources if Auto-refresh is enabled.
+
+Failed checks retain prior valid values and their original dates, including after a service restart. Partial results and unknown values stay visible. Otherwise successful data becomes stale after two cadence intervals. Each collection group has a 28-second budget with bounded process cleanup; only two SSH batches run concurrently.
+
+Close all dashboard tabs to stop requests. The local service exits after 15 minutes without page activity. There is no login item, scheduled job or cluster-side monitoring daemon.
+
+Only the latest normalized snapshot is saved, with user-only permissions:
+
+```text
+~/Library/Caches/FRCE Dashboard/latest.json
+~/Library/Caches/FRCE Dashboard/service-<port>.log
+```
+
+Logs contain local startup/error information. SSH keys and session tokens are not saved in the snapshot. An optional `--cache /path/to/file.json` selects a separate snapshot file for testing.
+
+## Configuration and troubleshooting
+
+Edit [config.json](config.json), then rerun the launcher. It includes accounts, SSH aliases, paths/aliases, default partitions, pool labels, cadence and capacity thresholds. Add a location using the same `id`, `label`, `host`, `path` and `aliases` fields as the existing entries. Do not put passwords or private keys in this file.
+
+If a source fails, open **Collection details & freshness** for the command diagnostic, observation date and latest attempt. Check the VPN and your normal `ssh frce` / `ssh frce-xfer` access. If the local service is offline, rerun the launcher. Unknown or refused quota queries require a supported quota source; the dashboard does not infer a personal limit from shared free space.
+
+Capacity warnings default to below 15% free, and critical below 5%, for pools and individual target space/inodes. These are dashboard thresholds, not asserted FRCE policy.
+
+## Verification and development
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 -m compileall -q frce_dashboard
+node --test tests/ui.test.mjs
+node tests/browser.mjs
+```
+
+Browser checks require Node 22+ and an installed Chrome/Chromium. They launch an isolated temporary profile, use the local dashboard, and intercept API responses for fault fixtures without changing the cluster. Set `FRCE_TEST_URL` if your service uses another local port; set `FRCE_CHROME_BINARY` if Chrome is outside the normal locations. The suite closes its own browser and saves screenshots/results under `docs/verification/`.
+
+See the [verification record](docs/verification.md), [research](docs/research.md), [approved specification](SPEC.md), and [implementation checklist](tasks/todo.md). The original `/mnt/beegfs/valkov/cluster_status_v2.py` and cluster data are not modified.

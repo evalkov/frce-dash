@@ -57,6 +57,22 @@ class DashboardTests(unittest.TestCase):
         self.addCleanup(third.close)
         self.assertIsNone(third.snapshot()['sections']['compute']['data'])
 
+    def test_retaining_a_policy_snapshot_cannot_give_old_limits_new_source_dates(self):
+        old_time, new_time = '2026-12-09T18:00:00Z', '2026-12-09T19:00:00Z'
+        self.dashboard.collect = lambda group: dict(collection_state='ok', data=dict(qos={'gpu':22},
+            checks={'qos':dict(state='ok',last_success_at=old_time,last_attempt_at=old_time)}))
+        self.dashboard.refresh(True, ['policy']); self.dashboard.wait()
+        self.clock[0] += 60
+        self.dashboard.collect = lambda group: dict(collection_state='error', data=None,
+            diagnostics=['Associations unavailable; retaining policy snapshot'],
+            checks={'qos':dict(state='ok',last_success_at=new_time,last_attempt_at=new_time)})
+        self.dashboard.refresh(True, ['policy']); self.dashboard.wait()
+        section = self.dashboard.snapshot()['sections']['policy']
+        self.assertEqual(section['data']['qos']['gpu'], 22)
+        self.assertEqual(section['data']['checks']['qos']['last_success_at'], old_time)
+        self.assertEqual(section['data']['checks']['qos']['last_attempt_at'], new_time)
+        self.assertEqual(section['data']['checks']['qos']['state'], 'cached')
+
     def test_coalesces_inflight_requests_and_enforces_cadence(self):
         release = threading.Event()
         self.dashboard.collect = lambda group: (release.wait(2) or True) and dict(data={}, collection_state='ok')

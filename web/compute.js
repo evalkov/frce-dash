@@ -1,4 +1,4 @@
-import {el, count, sumResource, badge, empty, muted, resourceBar, table, disclosure, fresh, age} from './ui.js';
+import {el, count, sumResource, badge, empty, muted, resourceBar, table, disclosure, fresh, observedTime} from './ui.js';
 
 export function computeSummary(snapshot, view) {
   const data = snapshot.sections.compute.data;
@@ -42,6 +42,7 @@ export function renderCompute(snapshot, view, onChange) {
         partitionPolicy?.state?.length && !partitionPolicy.state.includes('UP') ? badge(partitionPolicy.state.join(' + '), 'warning') : null)];
   });
   const models = [...new Set(summary.nodes.flatMap(n => n.gpus.map(g => g.model)))];
+  if (view.model !== 'all' && !models.includes(view.model)) view.model='all';
   const order = ['h200', 'a100', 'l40s', 'v100', 'p100'];
   models.sort((a,b) => (order.includes(a) ? order.indexOf(a) : 100) - (order.includes(b) ? order.indexOf(b) : 100) || a.localeCompare(b));
   const gpuRows = models.filter(model => view.model === 'all' || model === view.model).map(model => {
@@ -60,8 +61,8 @@ export function renderCompute(snapshot, view, onChange) {
   const ownPanel = el('div', {class: 'own-allocation'},
     el('div', {}, el('h3', {}, 'Your allocations'), el('p', {class: 'help'}, 'All partitions · allocated resources')),
     el('div', {class: 'own-values'}, el('span', {}, el('strong', {}, count(own?.cpus)), ' CPUs'), el('span', {}, el('strong', {}, count(own?.gpus)), ' GPUs')),
-    el('p', {class: 'help wide'}, own ? `${count(own.running_records)} active job records · ${count(own.pending_records)} pending records · observed ${age(section.data.checks?.jobs?.last_success_at)}` : 'Personal allocation could not be checked.'),
-    el('p', {class: 'help wide'}, qos ? `${fresh(policy) ? '' : 'Last reported · '}GPU partition QoS: ${count(qos.gpu_limit)} GPUs/user overall · observed ${age(policy.last_success_at)}. Other job and account limits may apply.` : 'Personal policy limits have not been verified.'));
+    el('p', {class: 'help wide'}, own ? [`${count(own.running_records)} active job records · ${count(own.pending_records)} pending records · observed `, observedTime(section.data.checks?.jobs?.last_success_at)] : 'Personal allocation could not be checked.'),
+    el('p', {class: 'help wide'}, qos ? [`Reported GPU partition QoS: ${count(qos.gpu_limit)} GPUs/user overall · observed `, observedTime(policy.last_success_at), '. Other job and account limits may apply.'] : 'Personal policy limits have not been verified.'));
   const policyDetail = disclosure('compute-policy', 'Reported policy limits & access scope',
     qos ? table(['GPU partition QoS','Reported cap / user'], [['All GPU models combined', count(qos.gpu_limit)], ...Object.entries(qos.gpu_types).map(([model,limit]) => [model.toUpperCase(),count(limit)])], 'Reported GPU partition QoS limits') : muted('No verified GPU partition QoS limits.'),
     muted('The overall GPU cap applies across every model at once. Model caps are not separate entitlements. Association, account, job QoS, reservations and scheduling constraints may further restrict a job.'),
@@ -82,7 +83,7 @@ export function renderCompute(snapshot, view, onChange) {
     gpuRows.length ? table(['Model', 'Allocated', 'Candidate', 'Unavailable', ''], gpuRows, 'GPU allocations by model') : muted('No GPU models in this selection.'),
     el('div', {class: 'legend'}, ['allocated','candidate','unavailable','unknown'].map(key => el('span', {}, el('i', {class:`legend-dot ${key}`, 'aria-hidden':'true'}), key === 'candidate' ? 'Candidate unused' : key[0].toUpperCase()+key.slice(1)))),
     muted('Candidate capacity excludes known node, CPU and memory blockers. Partition state, access and policy limits still apply; this does not predict when a job will start.'),
-    !fresh(policy) ? el('p', {class:'warning-text help'}, 'Personal partition eligibility is unverified because policy data is incomplete or stale.') : null,
+    el('p', {id:'policy-freshness',class:'warning-text help'}, !fresh(policy) ? 'Personal partition eligibility is unverified because policy data is incomplete or stale.' : ''),
     ownPanel, policyDetail,
     disclosure('node-inventory', `Node inventory · ${nodeRows.length} nodes`,
       muted('Totals count unique nodes; partition rows can overlap. The GPU model filter also filters this inventory.'),
