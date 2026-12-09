@@ -4,6 +4,8 @@ Verified on 9 December 2026 on the user's Mac, using its existing SSH access. Re
 
 ## Automated checks
 
+[Recorded test results](verification/test-results.json) identify the verified code ref and application build.
+
 - **60 Python tests:** Slurm/GRES/TRES arithmetic, maintenance and resource exclusion, missing/inconsistent counters, allocated multi-GPU jobs, ACL/QoS context, BeeGFS tables and quota CSV, target coverage, mirroring, finite/unlimited/unknown limits, large integers, filesystem scope and permissions, timeouts, cached component restoration, source date preservation, HTTP origin/token restrictions, concurrent refresh coalescing, launcher reuse and idle shutdown.
 - **5 JavaScript tests:** exact-byte formatting, unknown resource aggregation, quota messages, freshness-sensitive health, and raw versus usable capacity labels.
 - Python compilation and JavaScript syntax checks pass.
@@ -26,7 +28,7 @@ The Chrome DevTools connector was not installed in this session. Verification us
 - 1440, 1024, 768 and 320 px widths with no page-level horizontal overflow; wide diagnostic tables scroll within named regions.
 - Light/dark appearance, readable numeric alignment, accessible names for interactive controls, and WCAG AA contrast for the text/status palette.
 - Native keyboard operation for the GPU selector, Refresh and Auto-refresh; disclosure/filter state, focus and scroll survive data updates.
-- Cached overview rendering below the one-second target; the initial measured run rendered in 177 ms.
+- Cached overview rendering below the one-second target; the final measured run rendered in 179 ms.
 - Unavailable policy, offline targets, management failure, missing pool inventory, raw capacity, finite/exceeded quotas, missing data, local-service failure and recovery.
 - HTML-like remote reasons remain literal text and execute no code.
 - Relative observation ages continue advancing while remote refresh is paused.

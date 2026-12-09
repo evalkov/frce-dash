@@ -1,0 +1,44 @@
+{
+  "observed_at": "2026-12-09T20:52:26.374421+00:00",
+  "git_ref": "606c9479690bf644a1c14563d6a8bd59735276e1",
+  "application_build_id": "be9ad78483ced0781e85",
+  "python": "3.15.2",
+  "result": "passed",
+  "checks": [
+    {
+      "command": "python3 -m unittest discover -s tests -v",
+      "exit_code": 0,
+      "summary": "\n----------------------------------------------------------------------\nRan 60 tests in 3.501s\n\nOK"
+    },
+    {
+      "command": "node --test tests/ui.test.mjs",
+      "exit_code": 0,
+      "summary": "\u2139 fail 0\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 114.045917"
+    },
+    {
+      "command": "python3 -m compileall -q frce_dashboard",
+      "exit_code": 0,
+      "summary": ""
+    },
+    {
+      "command": "node --check web/compute.js",
+      "exit_code": 0,
+      "summary": ""
+    },
+    {
+      "command": "node --check web/dashboard.js",
+      "exit_code": 0,
+      "summary": ""
+    },
+    {
+      "command": "node --check web/storage.js",
+      "exit_code": 0,
+      "summary": ""
+    },
+    {
+      "command": "node --check web/ui.js",
+      "exit_code": 0,
+      "summary": ""
+    }
+  ]
+}
