@@ -1,6 +1,7 @@
 """Connect the fixed read-only probes to their domain parsers."""
 
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from datetime import datetime, timezone
 import json
 import threading
@@ -9,15 +10,44 @@ import time
 from .collector import collect_ssh, merge_reading
 from .slurm import normalize_nodes, normalize_jobs, normalize_policy, payload_rows
 from .beegfs import (parse_pools, parse_targets, parse_nodes, parse_mirrors, parse_quota,
-                     normalize_beegfs, normalize_quotas)
-from .filesystems import probe_argv, parse_filesystem, normalize_filesystems
+                     summarize_beegfs, summarize_quotas)
+from .filesystems import probe_argv, parse_filesystem, summarize_filesystems
 
 
 class Sources:
     def __init__(self, config):
         self.config = config
         self.readings = {}
+        self.observations = {}
         self.host_slots = threading.BoundedSemaphore(2)
+
+    def seed(self, sections):
+        """Restore only normalized observations and their original source timestamps."""
+        for group, section in sections.items():
+            data = section.get('data')
+            if not isinstance(data, dict) or not isinstance(data.get('checks'), dict):
+                continue
+            checks = data['checks']
+            candidates = {}
+            if group == 'compute' and isinstance(data.get('nodes'), list):
+                candidates = dict(nodes=dict(nodes=data['nodes'], scheduler_update=data.get('scheduler_update'),
+                                  diagnostics=[f"{node['name']}: {message}" for node in data['nodes'] for message in node.get('diagnostics', [])]),
+                                  jobs=data.get('own'))
+            elif group == 'beegfs':
+                candidates = {key: data.get(field) for key, field in dict(
+                    pools='pools', storage_targets='targets', metadata_targets='metadata', metadata_nodes='metadata_nodes',
+                    management='management', mirrors='mirror_groups', mount='mount').items()}
+            elif group == 'quotas':
+                for pool, scopes in data.get('pools', {}).items():
+                    if scopes.get('you') is not None and scopes.get('service') is not None:
+                        candidates[f'users_{pool}'] = [scopes['you'], scopes['service']]
+                    if scopes.get('lab') is not None:
+                        candidates[f'group_{pool}'] = [scopes['lab']]
+            elif group == 'filesystems':
+                candidates = {row['id']: row for row in data.get('locations', []) if row.get('state') == 'ok'}
+            self.observations[group] = {key: deepcopy(value) for key, value in candidates.items()
+                                        if value is not None and checks.get(key, {}).get('last_success_at')}
+            self.readings[group] = {key: dict(deepcopy(check), stdout=None) for key, check in checks.items()}
 
     def commands(self, group):
         account = self.config['account']
@@ -77,32 +107,36 @@ class Sources:
         with ThreadPoolExecutor(max_workers=min(8, len(batches) or 1)) as executor:
             return {key: value for batch in executor.map(fetch, batches.items()) for key, value in batch.items()}
 
-    def _validate(self, group, key, text):
+    def _parse(self, group, key, text):
         if group == 'compute':
-            (normalize_nodes if key == 'nodes' else normalize_jobs)(json.loads(text))
+            return (normalize_nodes if key == 'nodes' else normalize_jobs)(json.loads(text))
         elif group == 'policy':
             if key == 'partitions':
-                payload_rows(json.loads(text), 'partitions')
+                payload = json.loads(text)
+                payload_rows(payload, 'partitions')
+                return payload
             elif key == 'qos':
                 normalize_policy({'partitions': []}, text, '', self.config['account'])
             else:
                 normalize_policy({'partitions': []}, '', text, self.config['account'])
+            return text
         elif group == 'beegfs':
             parsers = dict(pools=parse_pools, storage_targets=parse_targets,
                            metadata_targets=lambda value: parse_targets(value, metadata=True),
                            metadata_nodes=parse_nodes, management=lambda value: parse_nodes(value, reachable=True),
                            mirrors=parse_mirrors, mount=parse_filesystem)
-            parsers[key](text)
+            return parsers[key](text)
         elif group == 'quotas':
             names = [self.config['lab_group']] if key.startswith('group_') else [self.config['account'], self.config['service_account']]
-            parse_quota(text, names)
+            return parse_quota(text, names)
         elif group == 'filesystems':
-            parse_filesystem(text)
+            return parse_filesystem(text)
 
     def __call__(self, group):
         commands = self.commands(group)
         fresh = self._fetch(group, commands)
         readings = self.readings.setdefault(group, {})
+        observations = self.observations.setdefault(group, {})
         for key, result in fresh.items():
             result = dict(result)
             if (group == 'beegfs' and key == 'mirrors' and result['exit_code'] == 0 and
@@ -110,40 +144,40 @@ class Sources:
                 result.update(stderr='', notes=['No mirror buddy groups defined.'])
             if result['exit_code'] == 0 and not result['stderr'].strip() and not result['timed_out']:
                 try:
-                    self._validate(group, key, result['stdout'])
+                    observations[key] = self._parse(group, key, result['stdout'])
                 except (ValueError, TypeError, KeyError, AttributeError) as exc:
                     result.update(exit_code=1, stderr=f'Invalid {key} response: {exc}')
             readings[key] = merge_reading(readings.get(key), result)
         checks = {key: {k: v for k, v in reading.items() if k != 'stdout'} for key, reading in readings.items()}
         diagnostics = [f"{key}: {r['error']}" for key, r in readings.items() if r['state'] != 'ok']
 
-        def text(key):
-            if readings[key]['stdout'] is None:
+        def observation(key):
+            if observations.get(key) is None:
                 raise ValueError(f'{key}: no successful reading available')
-            return readings[key]['stdout']
+            return deepcopy(observations[key])
 
         try:
             if group == 'compute':
-                data = normalize_nodes(json.loads(text('nodes')))
+                data = observation('nodes')
                 diagnostics.extend(data.pop('diagnostics', []))
                 try:
-                    data['own'] = normalize_jobs(json.loads(text('jobs')))
+                    data['own'] = observation('jobs')
                     diagnostics.extend(data['own']['diagnostics'])
                 except (ValueError, TypeError, KeyError) as exc:
                     data['own'] = None
                     diagnostics.append(str(exc))
             elif group == 'policy':
-                data = normalize_policy(json.loads(text('partitions')), text('qos'), text('associations'), self.config['account'])
+                data = normalize_policy(observation('partitions'), observation('qos'), observation('associations'), self.config['account'])
             elif group == 'beegfs':
-                data = normalize_beegfs({key: reading['stdout'] for key, reading in readings.items()}, checks, self.config['capacity_thresholds'])
+                data = summarize_beegfs(observations, checks, self.config['capacity_thresholds'])
                 diagnostics.extend(data.pop('diagnostics'))
             elif group == 'quotas':
-                data = normalize_quotas({key: reading['stdout'] for key, reading in readings.items()}, self.config)
+                data = summarize_quotas(observations, self.config)
                 diagnostics.extend(data.pop('diagnostics'))
             elif group == 'filesystems':
-                data = normalize_filesystems({key: reading['stdout'] for key, reading in readings.items()}, self.config['locations'])
+                data = summarize_filesystems(observations, self.config['locations'])
                 diagnostics.extend(data.pop('diagnostics'))
             data['checks'] = checks
         except (ValueError, TypeError, KeyError) as exc:
-            return dict(data=None, collection_state='error', diagnostics=[*diagnostics, str(exc)])
+            return dict(data=None, checks=checks, collection_state='error', diagnostics=[*diagnostics, str(exc)])
         return dict(data=data, collection_state='partial' if diagnostics else 'ok', diagnostics=list(dict.fromkeys(diagnostics)))

@@ -52,6 +52,9 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                 return self.send_json(403, {'error': 'Local dashboard access only'})
             dashboard.touch()
             path = urlsplit(self.path).path
+            if path == '/api/identity':
+                snapshot = dashboard.snapshot()
+                return self.send_json(200, {key: snapshot[key] for key in ('app_id', 'config_id', 'build_id')})
             if path == '/api/session':
                 return self.send_json(200, dict(token=token, app_id='frce-dashboard-v1', config_id=dashboard.config_id))
             if path == '/api/status':

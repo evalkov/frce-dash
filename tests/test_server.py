@@ -73,6 +73,16 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.dashboard.refresh(True, ['shell'])
 
+    def test_all_groups_start_deadlines_without_waiting_for_other_collectors(self):
+        barrier = threading.Barrier(5, timeout=1)
+        def collect(group):
+            barrier.wait()
+            return dict(data={'group':group}, collection_state='ok')
+        self.dashboard.collect = collect
+        self.dashboard.refresh(True)
+        self.dashboard.wait(2)
+        self.assertTrue(all(section['collection_state']=='ok' for section in self.dashboard.snapshot()['sections'].values()))
+
 
 class HTTPTests(unittest.TestCase):
     def setUp(self):

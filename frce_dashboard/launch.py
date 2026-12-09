@@ -1,15 +1,12 @@
 """Start or reuse this project's loopback service and open the default browser."""
 
-import errno
-import http.client
 import json
 import os
 from pathlib import Path
 import subprocess
+import socket
 import sys
 import time
-import urllib.error
-import urllib.request
 import webbrowser
 
 from .collector import load_config
@@ -22,17 +19,36 @@ CACHE_DIR = (Path.home() / 'Library' / 'Caches' / 'FRCE Dashboard' if sys.platfo
 
 
 def service_identity(port: int) -> dict | None:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    # A small direct request has an absolute deadline and cannot follow redirects.
+    deadline = time.monotonic() + 0.5
     try:
-        with opener.open(f'http://127.0.0.1:{port}/api/status', timeout=0.5) as response:
-            value = json.load(response)
-            return value if isinstance(value, dict) else {'other_service': True}
-    except urllib.error.URLError as exc:
-        if isinstance(exc.reason, OSError) and exc.reason.errno == errno.ECONNREFUSED:
-            return None
-        return {'other_service': True}
-    except (OSError, ValueError, http.client.HTTPException):
-        return {'other_service': True}
+        with socket.create_connection(('127.0.0.1', port), timeout=0.5) as connection:
+            connection.sendall(f'GET /api/identity HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n'.encode())
+            response = b''
+            while len(response) <= 4096 and time.monotonic() < deadline:
+                connection.settimeout(max(0.001, deadline-time.monotonic()))
+                chunk = connection.recv(4097-len(response))
+                if not chunk:
+                    break
+                response += chunk
+                if b'\r\n\r\n' not in response:
+                    continue
+                header, body = response.split(b'\r\n\r\n', 1)
+                lines = header.split(b'\r\n')
+                if lines[0].split()[1:2] != [b'200']:
+                    break
+                fields = dict(line.lower().split(b':', 1) for line in lines[1:])
+                size = int(fields.get(b'content-length', b'-1'))
+                if not 0 <= size <= 4096-len(header)-4 or b'transfer-encoding' in fields:
+                    break
+                if len(body) >= size:
+                    value = json.loads(body[:size])
+                    return value if isinstance(value, dict) else {'other_service': True}
+    except ConnectionRefusedError:
+        return None
+    except (OSError, ValueError):
+        pass
+    return {'other_service': True}
 
 
 def find_service(config_id: str, build_id: str, first_port: int) -> tuple[str | None, int | None]:

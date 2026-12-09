@@ -48,6 +48,28 @@ class SlurmTests(unittest.TestCase):
         parsed = normalize_nodes({'nodes': [n]})['nodes'][0]
         self.assertEqual(parsed['gpu']['candidate'], 0)
         self.assertEqual(parsed['gpu']['unknown'], 2)
+        self.assertEqual(parsed['cpu']['candidate'], 0)
+        self.assertEqual(parsed['cpu']['unknown'], 24)
+
+    def test_effective_cpu_capacity_and_memory_must_reconcile(self):
+        for changes in [dict(effective_cpus=1000), dict(alloc_memory=100001)]:
+            with self.subTest(changes=changes):
+                parsed = normalize_nodes({'nodes':[node(**changes)]})['nodes'][0]
+                self.assertEqual(parsed['cpu']['candidate'], 0)
+                self.assertEqual(parsed['gpu']['candidate'], 0)
+                self.assertTrue(parsed['diagnostics'])
+
+    def test_inconsistent_typed_gpu_allocations_cannot_inflate_model_candidates(self):
+        for used in ('cpu=8,gres/gpu=4,gres/gpu:l40s=1', 'cpu=8,gres/gpu=2,gres/gpu:l40s=3'):
+            parsed = normalize_nodes({'nodes':[node(tres_used=used)]})['nodes'][0]
+            self.assertEqual(parsed['gpu']['candidate'], 0)
+            self.assertEqual(parsed['gpus'][0]['candidate'], 0)
+            self.assertIsNone(parsed['gpu']['allocated'])
+            self.assertTrue(parsed['diagnostics'])
+
+    def test_generic_and_typed_gres_are_not_counted_twice(self):
+        parsed = normalize_nodes({'nodes':[node(tres='cpu=32', gres='gpu:4,gpu:l40s:4') ]})['nodes'][0]
+        self.assertEqual(parsed['gpu']['total'], 4)
 
     def test_gres_index_commas_and_hyphenated_models(self):
         self.assertEqual(parse_gres('gpu:l40s-ada:2(IDX:0,2),gpu:a100:1(IDX:1)'), {'l40s-ada': 2, 'a100': 1})
@@ -88,6 +110,11 @@ class SlurmTests(unittest.TestCase):
         self.assertEqual(policy['qos']['gpu']['gpu_limit'], 22)
         self.assertEqual(policy['qos']['gpu']['gpu_types']['l40s'], 26)
         self.assertEqual(policy['partitions'][1]['access'], 'restricted')
+
+    def test_all_account_acl_does_not_mark_a_partition_restricted(self):
+        partitions = {'partitions':[dict(name='gpu', accounts={'allowed':'ALL','deny':''}, groups={'allowed':''}, qos={'assigned':'gpu'})]}
+        policy = normalize_policy(partitions, 'gpu|gres/gpu=22||\n', 'cluster|alice||normal|||\n', 'alice')
+        self.assertEqual(policy['partitions'][0]['access'], 'visible ACL permits')
 
 
 if __name__ == '__main__':

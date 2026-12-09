@@ -124,12 +124,24 @@ def parse_filesystem(text: str) -> dict:
 
 
 def normalize_filesystems(texts: dict, locations: list[dict]) -> dict:
+    observations = {}
+    for key, text in texts.items():
+        try:
+            observations[key] = parse_filesystem(text) if text is not None else None
+        except (ValueError, TypeError, KeyError) as exc:
+            observations[key] = dict(state='unavailable', error=str(exc))
+    return summarize_filesystems(observations, locations)
+
+
+def summarize_filesystems(observations: dict, locations: list[dict]) -> dict:
     rows, diagnostics, seen = [], [], {}
     for location in locations:
         try:
-            if texts.get(location['id']) is None:
+            observation = observations.get(location['id'])
+            if observation is None:
                 raise ValueError('No successful path observation')
-            observation = parse_filesystem(texts[location['id']])
+            if observation.get('state') != 'ok':
+                raise ValueError(observation.get('error', 'Invalid path observation'))
             row = dict(location, **observation)
             kind, backend = row.get('filesystem_type'), row.get('backend')
             identity = (kind, backend) if kind in ('nfs', 'nfs4', 'cifs') else (location['host'], kind, backend, row.get('mountpoint'))

@@ -58,6 +58,39 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(argv[:3], ['python3', '-I', '-c'])
             self.assertIn(argv[-3], [row['path'] for row in self.config['locations']])
 
+    @patch('frce_dashboard.sources.collect_ssh')
+    def test_restart_keeps_cached_personal_usage_when_job_query_fails(self, ssh):
+        node = dict(name='n', state=['IDLE'], cpus=8, alloc_cpus=0, effective_cpus=8,
+                    real_memory=1000, alloc_memory=0, tres='cpu=8', tres_used='cpu=0')
+        jobs = {'jobs':[dict(job_id=10, job_state=['RUNNING'], tres_alloc_str='cpu=4,gres/gpu=2')]}
+        ssh.return_value = dict(nodes=response(json.dumps({'nodes':[node]})), jobs=response(json.dumps(jobs)))
+        previous = self.sources('compute')
+        restarted = Sources(self.config)
+        restarted.seed({'compute':previous})
+        ssh.return_value = dict(nodes=ssh.return_value['nodes'], jobs=response('', at='2026-12-09T20:00:00+00:00', stderr='SSH unreachable'))
+        result = restarted('compute')
+        self.assertEqual(result['data']['own']['gpus'], 2)
+        self.assertEqual(result['data']['checks']['jobs']['last_success_at'], '2026-12-09T19:00:00+00:00')
+        self.assertEqual(result['collection_state'], 'partial')
+
+    @patch('frce_dashboard.sources.collect_ssh')
+    def test_restart_keeps_target_capacity_when_only_target_command_fails(self, ssh):
+        fixtures = ROOT / 'tests' / 'fixtures'
+        batch = {key: response((fixtures / f'beegfs-{key}.txt').read_text()) for key in
+                 ('pools', 'storage_targets', 'metadata_targets', 'metadata_nodes', 'management', 'mirrors')}
+        batch['mount'] = response(json.dumps(dict(state='ok', filesystem_type='beegfs', readable=True, searchable=True,
+                                                 total_bytes='100', used_bytes='50', available_bytes='50', reserved_bytes='0')))
+        ssh.return_value = batch
+        previous = self.sources('beegfs')
+        restarted = Sources(self.config)
+        restarted.seed({'beegfs':previous})
+        batch['storage_targets'] = response('', at='2026-12-09T20:00:00+00:00', stderr='Management timeout')
+        result = restarted('beegfs')
+        self.assertEqual(result['data']['pools'][0]['free_bytes'], previous['data']['pools'][0]['free_bytes'])
+        self.assertEqual(len(result['data']['targets']), 165)
+        self.assertEqual(result['data']['health'], 'unknown')
+        self.assertEqual(result['data']['checks']['storage_targets']['last_success_at'], '2026-12-09T19:00:00+00:00')
+
 
 if __name__ == '__main__':
     unittest.main()

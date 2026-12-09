@@ -37,7 +37,8 @@ class Dashboard:
         self.collect = collect or (lambda group: dict(data=None, collection_state='unavailable',
                                                        diagnostics=['Collector is not connected yet.']))
         self.lock = threading.RLock()
-        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='frce')
+        # Each group starts its deadline immediately; Sources limits actual SSH concurrency to two.
+        self.executor = ThreadPoolExecutor(max_workers=len(GROUPS), thread_name_prefix='frce')
         self.pending, self.attempts = {}, {}
         self.last_seen = clock()
         self._snapshot = dict(schema_version=1, app_id=APP_ID, config_id=self.config_id, build_id=project_build(),
@@ -103,6 +104,8 @@ class Dashboard:
                            diagnostics=result.get('diagnostics', []), refreshing=False)
             if result.get('data') is not None:
                 section['data'] = result['data']
+            elif section.get('data') is not None and result.get('checks') is not None:
+                section['data']['checks'] = result['checks']
             if result['collection_state'] == 'ok':
                 section['last_success_at'] = datetime.now(timezone.utc).isoformat()
             try:

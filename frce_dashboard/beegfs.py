@@ -1,6 +1,7 @@
 """BeeGFS 7.4 target, pool and ownership observations; no filesystem mutation."""
 
 import csv
+from copy import deepcopy
 from decimal import Decimal
 import io
 import json
@@ -197,9 +198,16 @@ def normalize_beegfs(texts: dict, checks: dict, thresholds: dict) -> dict:
         except (ValueError, TypeError, KeyError) as exc:
             parsed[name] = None
             diagnostics.append(f'{name}: {exc}')
-        if checks.get(name, {}).get('state') != 'ok':
-            diagnostics.append(f'{name}: latest check is incomplete or failed')
+    return summarize_beegfs(parsed, checks, thresholds, diagnostics)
 
+
+def summarize_beegfs(observations: dict, checks: dict, thresholds: dict, diagnostics=None) -> dict:
+    diagnostics = list(diagnostics or [])
+    names = ('pools', 'storage_targets', 'metadata_targets', 'metadata_nodes', 'management', 'mirrors', 'mount')
+    parsed = {name: deepcopy(observations.get(name)) for name in names}
+    for name in names:
+        if parsed[name] is None or checks.get(name, {}).get('state') != 'ok':
+            diagnostics.append(f'{name}: latest check is incomplete or failed')
     targets, metadata = parsed['storage_targets'] or [], parsed['metadata_targets'] or []
     faults, pressure = [], []
     for kind, rows in (('storage', targets), ('metadata', metadata)):
@@ -230,7 +238,8 @@ def normalize_beegfs(texts: dict, checks: dict, thresholds: dict) -> dict:
         free = sum(int(t['free_bytes'] or 0) for t in rows)
         mirrored = bool(pool['buddy_group_ids'] or expected & mirror_targets)
         mirrors_known = parsed['mirrors'] is not None and checks.get('mirrors', {}).get('state') == 'ok'
-        usable = complete and mirrors_known and not mirrored and all(t['reachability'] == 'Online' and t['consistency'] == 'Good' for t in rows)
+        sources_current = all(checks.get(key, {}).get('state') == 'ok' for key in ('pools', 'storage_targets'))
+        usable = complete and sources_current and mirrors_known and not mirrored and all(t['reachability'] == 'Online' and t['consistency'] == 'Good' for t in rows)
         free_percent = 100 * free/total if complete and total else None
         pool.update(expected_count=len(expected), reported_count=len(reported), missing_target_ids=missing,
                     unexpected_target_ids=unexpected, complete=complete, approximate=True,
@@ -261,7 +270,7 @@ def normalize_beegfs(texts: dict, checks: dict, thresholds: dict) -> dict:
     mount = parsed['mount']
     if mount and (mount.get('state') != 'ok' or mount.get('filesystem_type') != 'beegfs' or not mount.get('readable') or not mount.get('searchable')):
         faults.append(dict(kind='mount', message=mount.get('error') or 'BeeGFS path could not be read/searched as expected'))
-    return dict(pools=pools, targets=targets, metadata=metadata, management=parsed['management'],
+    return dict(pools=pools, targets=targets, metadata=metadata, metadata_nodes=parsed['metadata_nodes'], management=parsed['management'],
                 mount=mount, mirror_groups=parsed['mirrors'], health='degraded' if faults else 'unknown' if diagnostics else 'healthy',
                 faults=faults, pressure=pressure, diagnostics=diagnostics,
                 storage_online_good=sum(t['reachability'] == 'Online' and t['consistency'] == 'Good' for t in targets),
@@ -271,15 +280,26 @@ def normalize_beegfs(texts: dict, checks: dict, thresholds: dict) -> dict:
 
 
 def normalize_quotas(texts: dict, config: dict) -> dict:
-    pools, diagnostics = {}, []
+    observations, diagnostics = {}, []
+    for key, value in texts.items():
+        try:
+            names = [config['lab_group']] if key.startswith('group_') else [config['account'], config['service_account']]
+            observations[key] = parse_quota(value, names) if value is not None else None
+        except (ValueError, TypeError) as exc:
+            diagnostics.append(f'{key}: {exc}')
+    return summarize_quotas(observations, config, diagnostics)
+
+
+def summarize_quotas(observations: dict, config: dict, diagnostics=None) -> dict:
+    pools, diagnostics = {}, list(diagnostics or [])
     for identifier in (1, 2):
         pool = dict(you=None, service=None, lab=None)
         for kind, names in (('users', [config['account'], config['service_account']]), ('group', [config['lab_group']])):
             key = f'{kind}_{identifier}'
             try:
-                if texts.get(key) is None:
+                if observations.get(key) is None:
                     raise ValueError('No successful quota observation')
-                quotas = {q['name']: q for q in parse_quota(texts[key], names)}
+                quotas = {q['name']: deepcopy(q) for q in observations[key]}
                 if kind == 'users':
                     pool.update(you=quotas[config['account']], service=quotas[config['service_account']])
                 else:

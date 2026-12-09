@@ -1,13 +1,14 @@
 import json
 from pathlib import Path
 import tempfile
+import socket
 import threading
 import time
 import unittest
 import urllib.request
 from unittest.mock import patch
 
-from frce_dashboard.launch import ensure_service, find_service
+from frce_dashboard.launch import ensure_service, find_service, service_identity
 from frce_dashboard.collector import load_config
 from frce_dashboard.server import create_server, run_server
 from frce_dashboard.service import Dashboard
@@ -58,6 +59,27 @@ class LaunchTests(unittest.TestCase):
             finally:
                 if thread.is_alive(): server.shutdown()
                 dashboard.close()
+
+    def test_unrelated_slow_stream_cannot_hold_the_launcher_open(self):
+        listener = socket.socket()
+        listener.bind(('127.0.0.1', 0)); listener.listen(1)
+        port = listener.getsockname()[1]
+        def drip():
+            connection, _ = listener.accept()
+            with connection:
+                connection.recv(1024)
+                try:
+                    for char in b'HTTP/1.1 200 OK\r\n':
+                        connection.send(bytes([char])); time.sleep(0.08)
+                except OSError:
+                    pass
+        thread = threading.Thread(target=drip, daemon=True); thread.start()
+        try:
+            started = time.monotonic()
+            self.assertEqual(service_identity(port), {'other_service': True})
+            self.assertLess(time.monotonic()-started, 1)
+        finally:
+            listener.close(); thread.join(2)
 
 
 if __name__ == '__main__':

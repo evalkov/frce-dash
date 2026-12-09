@@ -24,12 +24,15 @@ def parse_gres(value: str | None) -> dict[str, int]:
 
 def gpu_resources(tres: str | None, gres: str | None):
     fields = tres_fields(tres)
+    if any(not value.isdigit() for key, value in fields.items() if key == 'gres/gpu' or key.startswith('gres/gpu:')):
+        return None, {}
     typed = {key[len('gres/gpu:'):]: int(value) for key, value in fields.items()
              if key.startswith('gres/gpu:') and value.isdigit()}
     fallback = parse_gres(gres)
     models = typed or {key: value for key, value in fallback.items() if key != 'gpu'}
     generic = fields.get('gres/gpu')
-    total = int(generic) if generic and generic.isdigit() else (sum(fallback.values()) if fallback else sum(typed.values()))
+    fallback_total = fallback.get('gpu', sum(fallback.values()))
+    total = int(generic) if generic and generic.isdigit() else (fallback_total if fallback else sum(typed.values()))
     if tres is None and gres is None:
         return None, {}
     if not models and total:
@@ -97,25 +100,41 @@ def normalize_nodes(payload: dict) -> dict:
         cpus, allocated = number(raw.get('cpus')), number(raw.get('alloc_cpus'))
         effective = number(raw.get('effective_cpus'))
         memory, memory_allocated = number(raw.get('real_memory')), number(raw.get('alloc_memory'))
-        memory_free = memory - memory_allocated if memory is not None and memory_allocated is not None else None
+        memory_known = memory is not None and memory_allocated is not None and memory_allocated <= memory
+        memory_free = memory - memory_allocated if memory_known else None
         issues = []
-        if cpus is None or allocated is None or allocated > cpus:
+        cpu_known = cpus is not None and allocated is not None and allocated <= cpus
+        effective_known = effective is not None and cpus is not None and effective <= cpus
+        if not cpu_known:
             issues.append('CPU allocation is missing or inconsistent')
-        if effective is None:
-            issues.append('Effective CPU capacity is unknown')
+        if not effective_known:
+            issues.append('Effective CPU capacity is missing or inconsistent')
+        if not memory_known:
+            issues.append('Scheduler memory availability is missing or inconsistent')
         cpu = resource(cpus, allocated, usable and (memory_free is None or memory_free > 0),
-                       effective, qualified=effective is not None)
+                       effective, qualified=effective_known and memory_known)
         total, models = gpu_resources(raw.get('tres'), raw.get('gres'))
         used, used_models = gpu_resources(raw.get('tres_used'), raw.get('gres_used'))
-        if total is None or used is None or used > total or (models and sum(models.values()) != total):
-            issues.append('GPU allocation is missing or inconsistent')
-            used = None
+        models_consistent = total is not None and (not models or sum(models.values()) == total)
+        if not models_consistent:
+            models = {'unknown': total} if total else {}
         if used_models.get('gpu') is not None and len(models) == 1:
             used_models = {next(iter(models)): used_models['gpu']}
-        gpu_usable = usable and not issues and cpu['candidate'] > 0 and (memory_free is None or memory_free > 0)
-        qualified = memory_free is not None
-        if total and not qualified:
-            issues.append('Scheduler memory availability is unknown')
+        if set(models) == {'gpu'} and used is not None:
+            used_models = {'gpu': used}
+        counts_consistent = (used is not None and total is not None and used <= total and
+                             sum(used_models.values()) == used and
+                             all(model == 'gpu' or model in models for model in used_models) and
+                             all(model == 'gpu' or value <= models.get(model, 0) for model, value in used_models.items()))
+        if not models_consistent or not counts_consistent:
+            issues.append('GPU allocation is missing or inconsistent')
+            used = None
+        model_allocation_known = not ('gpu' in used_models and len(models) > 1)
+        if not model_allocation_known:
+            issues.append('GPU allocation by model is unknown')
+        cpu_remaining = max(0, effective-allocated) if cpu_known and effective_known else None
+        gpu_usable = usable and (cpu_remaining is None or cpu_remaining > 0) and (memory_free is None or memory_free > 0)
+        qualified = cpu_known and effective_known and memory_known and model_allocation_known
         drained = parse_gres(raw.get('gres_drained'))
         if drained:
             gpu_usable = False
@@ -197,8 +216,10 @@ def normalize_policy(partitions: dict, qos_text: str, associations_text: str, ac
         acl = row.get('accounts') or {}
         allowed = set(filter(None, (acl.get('allowed') or '').split(',')))
         denied = set(filter(None, (acl.get('deny') or '').split(',')))
+        if any(value.upper() == 'ALL' for value in allowed):
+            allowed = set()
         access = 'visible ACL permits' if own_accounts else 'unknown'
-        if (allowed and not own_accounts & allowed) or own_accounts & denied:
+        if (allowed and not own_accounts & allowed) or own_accounts & denied or any(value.upper() == 'ALL' for value in denied):
             access = 'restricted' if own_accounts else 'unknown'
         if (row.get('groups') or {}).get('allowed'):
             access = 'group eligibility unknown' if access != 'restricted' else access

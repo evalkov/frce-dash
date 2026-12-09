@@ -30,7 +30,9 @@ def main():
                              idle_seconds=args.idle_seconds, cache_path=args.cache))
         return
     config = load_config(args.config)
-    dashboard = Dashboard(config, args.cache, collect=Sources(config))
+    sources = Sources(config)
+    dashboard = Dashboard(config, args.cache, collect=sources)
+    sources.seed(dashboard.snapshot()['sections'])
     try:
         if args.command == 'collect':
             dashboard.refresh(True)
