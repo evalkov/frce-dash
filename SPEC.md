@@ -176,7 +176,7 @@ tasks/todo.md          Acceptance checklist
 Implemented command-line interfaces (the double-click launcher is the normal entry point):
 
 ```sh
-cd /Users/valkove2/frce-dashboard
+cd /Users/valkove2/Developer/frce-dash
 python3 -m frce_dashboard collect --config config.json --output /tmp/frce-status.json
 python3 -m frce_dashboard serve --config config.json --host 127.0.0.1 --port 8765 --open
 python3 -m unittest discover -s tests -v

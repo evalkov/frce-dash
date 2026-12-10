@@ -1,8 +1,10 @@
-# FRCE compute and storage dashboard
+# frce-dash — FRCE compute and storage dashboard
 
 Double-click **[Open FRCE Dashboard.command](Open%20FRCE%20Dashboard.command)** to open the live dashboard on this Mac. It starts or reuses a private local service and opens your default browser. Use the launcher when reopening after a long break; a bookmarked URL alone cannot restart the service.
 
 The page shows CPU/GPU allocation and maintenance, your allocations and reported policy limits, Pool 1 SSD capacity and ownership quotas, five storage locations, and observed BeeGFS health. Expand the node, target, quota, location and collection details to see the evidence behind each reading.
+
+For the next development session, start with the [next-iteration guide](docs/next-iteration.md) and its [task checklist](tasks/todo.md#next-iteration--storage-allowances).
 
 ## Requirements and launch
 
@@ -14,7 +16,7 @@ The page shows CPU/GPU allocation and maintenance, your allocations and reported
 From a terminal:
 
 ```sh
-cd /Users/valkove2/frce-dashboard
+cd /Users/valkove2/Developer/frce-dash
 ./'Open FRCE Dashboard.command'
 ```
 
@@ -48,6 +50,8 @@ python3 -m frce_dashboard collect --output /tmp/frce-status.json
 The default compute view selects `norm` and `gpu`. Partition rows may overlap; overview totals count each node once. The GPU model selector filters model rows and the node inventory. Personal allocations remain scoped to all partitions.
 
 The verified storage inventory is home, the BeeGFS lab mount, shared scratch, the Cryo-EM share, and scratch local to the transfer host. Home/shared-scratch/Cryo-EM currently provide no usable personal quota records through the available quota query. The page labels that limitation. The Cryo-EM mount root permits reading/traversal but does not report write permission for this account; subdirectories can have different permissions.
+
+The [10 December quota assessment](docs/quota-assessment-2026-12-10.md) establishes a live home-directory allowance through NFS capacity reporting and identifies writable lab subdirectories. The proposed next iteration will make those distinctions explicit in the dashboard; the current quota column still reflects the standard quota-command result.
 
 ## Refresh, cache and shutdown
 
@@ -93,4 +97,4 @@ node tests/browser.mjs
 
 Browser checks require Node 22+ and an installed Chrome/Chromium. They launch an isolated temporary profile, use the local dashboard, and intercept API responses for fault fixtures without changing the cluster. Set `FRCE_TEST_URL` if your service uses another local port; set `FRCE_CHROME_BINARY` if Chrome is outside the normal locations. The suite closes its own browser and saves screenshots/results under `docs/verification/`.
 
-See the [verification record](docs/verification.md), [research](docs/research.md), [approved specification](SPEC.md), and [implementation checklist](tasks/todo.md). The original `/mnt/beegfs/valkov/cluster_status_v2.py` and cluster data are not modified.
+See the [verification record](docs/verification.md), [research](docs/research.md), [approved specification](SPEC.md), [implementation checklist](tasks/todo.md), and [quota assessment](docs/quota-assessment-2026-12-10.md). The original `/mnt/beegfs/valkov/cluster_status_v2.py` and cluster data are not modified.

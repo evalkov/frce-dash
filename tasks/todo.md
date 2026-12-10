@@ -1,6 +1,6 @@
 # FRCE dashboard implementation checklist
 
-Status: [SPEC.md](../SPEC.md) and [plan.md](plan.md) approved on 9 December 2026. Implementation and verification complete. Evidence: [verification record](../docs/verification.md).
+First iteration: [SPEC.md](../SPEC.md) and [plan.md](plan.md) approved on 9 December 2026. Implementation and verification complete. Evidence: [verification record](../docs/verification.md). Proposed next-iteration work starts at Task 9 below.
 
 ## Task 1: Establish the collection contract and bounded runner
 
@@ -129,3 +129,103 @@ Dependencies: 1–7. Likely files: `web/dashboard.css`, `web/dashboard.js`, `doc
 ### Checkpoint: complete
 
 - [x] User-facing entry point works, every requested fact is covered, limitations are explicit, and verification artifacts are saved.
+
+## Next iteration — storage allowances
+
+Status: **Proposed; implementation has not started.** Prepared 10 December 2026 at the user's request for a development guide. Source: [next-iteration guide](../docs/next-iteration.md) and [quota assessment](../docs/quota-assessment-2026-12-10.md). Tasks 1–8 above remain complete.
+
+### Task 9: Show the live home-directory allowance
+
+Represent home as an observed directory-capacity scope and display its useful remaining space even when the separate UID quota query returns no record.
+
+Acceptance:
+
+- [ ] The home row displays live total, used, and remaining bytes with a directory/source label; it does not fabricate a UID quota, inode limit, or reserved allowance.
+- [ ] Scope evidence includes the configured account/path, observed mount/backend, and a bounded parent comparison; failed or changed identity/evidence cannot silently retain a fresh personal-allowance label.
+- [ ] Existing snapshots without the new fields render conservatively, and different directory-capacity views on one export remain distinct.
+
+Verify: focused filesystem tests and JavaScript label tests; compare home, a child, and `/home` on both SSH hosts in one observation window. Include quota failure with successful statfs, changed backend, and an old snapshot.
+
+Dependencies: none. Likely files: `config.json`, `frce_dashboard/filesystems.py`, `web/storage.js`, `tests/test_filesystems.py`, `tests/ui.test.mjs`. Scope: medium.
+
+### Task 10: Display documented scratch policy separately
+
+Add source-attributed policy metadata without treating policy text as a live quota measurement.
+
+Acceptance:
+
+- [ ] Scratch shows “5 TB documented default” with the FRCE source URL and review date; exact byte semantics and account-specific overrides remain unverified.
+- [ ] Missing personal usage leaves personal remaining space and utilization unknown; the shared export reading is displayed with shared scope.
+- [ ] Optional policy metadata is validated and absent metadata preserves current behavior; no public-document request is added to each dashboard refresh.
+
+Verify: focused configuration validation and JavaScript presentation tests; inspect a fixture containing policy plus an RPC failure and no personal usage.
+
+Dependencies: Task 9's display/scope conventions. Likely files: `config.json`, `frce_dashboard/collector.py`, `web/storage.js`, `tests/test_collector.py`, `tests/ui.test.mjs`. Scope: medium.
+
+### Checkpoint: personal storage meaning
+
+- [ ] Home has a useful live directory allowance; scratch distinguishes policy, shared free space, and unknown personal remaining space. Existing quota/parser regressions still pass.
+
+### Task 11: Add the verified writable lab paths
+
+Surface `/mnt/RBL-MRRD-CryoEM/static`, `/mnt/rnabl-work/Valkov`, and `/mnt/projects/RNABL-GRID-SPE/active/Valkov` as explicit useful locations.
+
+Acceptance:
+
+- [ ] The three paths show their own access observations and their enclosing shared capacity; their paths and backend hosts are copyable/inspectable.
+- [ ] `~/cryoem` is identified as the parent share, and `~/cryoem/static` as the writable child; aliases and shared backends do not inflate totals or collapse distinct quota scopes.
+- [ ] A missing/inaccessible lab path affects only its row, and existing disclosure, focus and scroll state survive updates.
+
+Verify: read-only metadata probes for the exact configured paths; browser fixtures for parent/child permission differences, a failed path, and the expanded inventory at narrow widths.
+
+Dependencies: Task 9. Likely files: `config.json`, `web/storage.js`, `tests/browser.mjs`, `README.md`. Scope: medium.
+
+### Task 12: Interpret host-local quota mechanisms
+
+Use mount options and appropriate read-only quota queries to distinguish disabled quota accounting, group accounting without finite limits, and unavailable results.
+
+Acceptance:
+
+- [ ] XFS `noquota` on the transfer host is described as disabled quota accounting; a failed generic user quota query alone cannot establish that state.
+- [ ] When group accounting is enabled, relevant group records are inspected with bounded commands; zero limits, missing records, and permission failures remain distinct.
+- [ ] Every local-scratch value names its host and does not imply compute-node or cluster-wide capacity.
+
+Verify: filesystem fixtures for `noquota`, finite and zero group limits, unsupported commands, and query failure; compare the login and transfer hosts without allocating files.
+
+Dependencies: Task 9's scope conventions. Likely files: `frce_dashboard/filesystems.py`, `web/storage.js`, `tests/test_filesystems.py`, `tests/ui.test.mjs`. Scope: medium.
+
+### Task 13: Preserve quota-specific freshness
+
+Keep a successful path-capacity probe from making a failed or cached quota observation appear fresh.
+
+Acceptance:
+
+- [ ] Capacity and live quota retain their own last-success and last-attempt dates; a later quota failure preserves any displayed prior value with its original date.
+- [ ] Restart seeding and old-cache handling preserve scope and timestamps; an incompatible snapshot is migrated or invalidated explicitly.
+- [ ] A failed quota query cannot become “unlimited,” and documented policy never receives the live probe's success timestamp.
+
+Verify: source/cache regressions for success then failure, restart while offline, successful recovery, and old schema-compatible snapshots. Check the rendered quota details in the final browser task.
+
+Dependencies: Tasks 9–10; integrate with Task 12's result states. Likely files: `frce_dashboard/filesystems.py`, `frce_dashboard/sources.py`, `frce_dashboard/service.py`, `tests/test_sources.py`, `tests/test_server.py`. Scope: medium.
+
+### Checkpoint: collection and scope
+
+- [ ] Verified lab paths and host-local values have accurate scope; quota failures preserve dates; extra probes remain inside the existing concurrency and deadline budgets.
+
+### Task 14: Verify the updated dashboard and record evidence
+
+Finish presentation of source/scope/freshness and verify the assembled iteration before marking the new work complete.
+
+Acceptance:
+
+- [ ] Current Python/JavaScript checks and browser fixtures pass, including the new allowance, policy, local-quota, cached-quota and permission states; the launcher works from `Developer/frce-dash`.
+- [ ] Same-window comparisons reconcile exact bytes and attribution; the storage view works at 320/768/1024/1440 px in both themes with keyboard controls and preserved UI state.
+- [ ] README, spec, verification record and screenshots describe the implemented behavior and retain the unresolved live scratch-quota limitation.
+
+Verify: use the complete commands in [the guide](../docs/next-iteration.md#verification-workflow), then a bounded live comparison. Run additional checks after fixes only where their changes require them.
+
+Dependencies: Tasks 9–13. Likely files: `web/storage.js`, `tests/browser.mjs`, `README.md`, `SPEC.md`, `docs/verification.md` plus generated verification artifacts. Scope: medium.
+
+### Checkpoint: next iteration complete
+
+- [ ] All new acceptance criteria have evidence, source limitations are explicit, and the development guide/checklist are updated to reflect the delivered state.

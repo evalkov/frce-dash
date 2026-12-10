@@ -4,6 +4,8 @@ Status: Approved on 9 December 2026; implemented. Source: [SPEC.md](../SPEC.md).
 
 The user requested a spec and plan before implementation and approved the combined package. This document preserves the build order and decisions; the dashboard and launcher now exist.
 
+The [next development iteration](../docs/next-iteration.md), requested as a guide on 10 December, is proposed work rather than an implemented change. Its task list is appended to [todo.md](todo.md#next-iteration--storage-allowances). The completed first-iteration plan below remains the historical baseline.
+
 ## Result to build
 
 A Mac launcher opens a compact HTML dashboard, obtains read-only readings through existing SSH connections, and keeps them current while the page is visible. It answers compute allocation/maintenance, storage availability, Pool 1 personal/shared capacity, and observed BeeGFS health. Source failures stay visible and do not erase good readings from other collectors.
@@ -95,3 +97,20 @@ Inspect the page in a real browser at 320, 768, 1024, and 1440 pixels. Verify vi
 No parallel agents are required for this plan. Once the normalized contract exists, domain parsers are separable, but changes to the shared web renderer and collector integration should remain sequential.
 
 The user approved local delivery and the personal account as the headline scope. Additional host/path pairs can be configured later. Approved defaults are in [the spec](../SPEC.md#approved-defaults-and-future-configuration).
+
+## Next iteration plan — 10 December 2026
+
+Status: proposed development work, documented at the user's request; not yet implemented. The detailed rationale, source evidence, file map and verification commands are in [the development guide](../docs/next-iteration.md). Acceptance criteria live in the appended Tasks 9–14 in [todo.md](todo.md#next-iteration--storage-allowances).
+
+| Order | Slice | Dependency |
+| --- | --- | --- |
+| 9 | Live home-directory allowance from collector through display | Existing first iteration |
+| 10 | Source-attributed scratch policy alongside unknown personal usage | 9 |
+| 11 | Verified writable lab paths with shared-capacity labels | 9 |
+| 12 | Host-local quota mechanisms and explicit host scope | 9 |
+| 13 | Independent live-quota freshness and cache handling | 9–10; integrate 12 |
+| 14 | Browser/live verification and final documentation | 9–13 |
+
+Checkpoints follow personal-storage semantics (Tasks 9–10), collection/scope integration (Tasks 11–13), and final verification (Task 14). Preserve the first iteration's architecture and source bounds. Use additive snapshot fields where possible, since existing schema-version-1 caches can survive a source-build change.
+
+The main risks are confusing export free space with personal allowance, treating policy as a measurement, collapsing directory scopes on one backend, and assigning fresh dates to cached quota values. The task acceptance tests explicitly cover each risk. A supported live scratch quota/usage source remains an external unknown; displaying its documented default with unknown personal usage is sufficient for this iteration.
