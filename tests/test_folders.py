@@ -225,8 +225,39 @@ class HistoryTests(unittest.TestCase):
         self.assertFalse(view['comparison_estimated'])
         self.assertEqual(view['changes'][0]['delta'],'50')
 
+    def test_estimated_baseline_keeps_its_own_verification_dates(self):
+        start=13_000_000
+        baseline=self.scan(start,[record('a/file','a',100)])
+        evidence=dict(estimated=True,last_full_at='1970-05-25T00:00:00+00:00',scope_dates=[dict(path=ROOT,oldest_check='1970-05-26T00:00:00+00:00')])
+        with self.history.connect() as db:
+            db.execute('INSERT INTO scan_metadata VALUES (?,?)',(baseline,json.dumps(evidence)))
+        self.scan(start+7*86400,[record('a/file','a',150)])
+        view=self.history.view()
+        self.assertTrue(view['comparison_estimated'])
+        self.assertEqual(view['baseline']['measurement'],evidence)
+
 
 class MonitorTests(unittest.TestCase):
+    def test_timeout_after_last_directory_cannot_publish_verified_coverage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config=dict(beegfs_path=ROOT,hosts={'storage':'frce-xfer'},service_account='cryosparc')
+            def collect(config,index,stopped,emit,full=False):
+                now=time.time()
+                index.begin([11],[dict(path=ROOT,shallow=False,service=False)],now=now)
+                index.stage(ROOT)
+                index.commit(ROOT,'same',True,True,now)
+                emit(dict(kind='progress',path=ROOT,completed=1,total=1,mode='full'))
+                raise TimeoutError('Deadline before final target verification')
+            with patch('frce_dashboard.folders.collect_indexed',collect):
+                monitor=FolderMonitor(config,Path(directory))
+                monitor.start()
+                monitor.thread.join(timeout=3)
+                view=monitor.view()
+                self.assertFalse(view['tree']['complete'])
+                self.assertTrue(view['measurement']['estimated'])
+                self.assertEqual(view['gaps'][0]['path'],ROOT)
+                monitor.close()
+
     def test_index_preflight_timeout_keeps_previous_observation(self):
         with tempfile.TemporaryDirectory() as directory:
             config=dict(beegfs_path=ROOT,hosts={'storage':'frce-xfer'},service_account='cryosparc')

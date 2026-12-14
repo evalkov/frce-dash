@@ -158,6 +158,8 @@ class FolderMonitor:
                         state['state']='error'
                         self.history.finish(scan,state='error')
                     else:
+                        if not self.index.status().get('pending'):
+                            self.index.fail(self.history.root,'Final verification did not finish: '+str(exc))
                         self.history.publish_index(scan,self.index,state='partial',final=True)
                         state['gap_count']=len(self.index.gaps())
                 else:

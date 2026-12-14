@@ -176,6 +176,38 @@ def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
                       reused_files=state['metrics'].get('reused_files',0),
                       placement_files=state['metrics'].get('placement_files',0),
                       bootstrap=not state.get('last_full_at')))
+        def account(service,selected):
+            nonlocal last_checkpoint
+            if service not in sessions:
+                sessions[service]=stack.enter_context(session_factory(config,discovery['host'],targets,service,stopped,deadline))
+            session=sessions[service]
+            observations={}
+            for event in session.request(dict(op='inspect',paths=[task['path'] for task in selected])):
+                if event['kind']=='directory':
+                    observations[event['path']]=event
+                elif event['kind']=='done':
+                    index.metrics(event['metrics'])
+                elif event['kind']=='heartbeat':
+                    emit(event)
+            for task in selected:
+                path=task['path']
+                if not index.is_pending(path):
+                    continue
+                progress(path)
+                observed=observations.get(path)
+                if observed is None:
+                    raise ValueError('Incomplete directory inspection response')
+                if observed['state']=='missing':
+                    index.remove(path)
+                elif observed['state']=='error':
+                    index.fail(path,observed['message'])
+                else:
+                    update_directory(index,session,task,observed,cycle['mode']=='full',emit)
+                if time.monotonic()-last_checkpoint>=60:
+                    emit(dict(kind='indexed_checkpoint'))
+                    last_checkpoint=time.monotonic()
+                progress(path)
+        unavailable=set()
         progress(index.root)
         try:
             while True:
@@ -188,35 +220,20 @@ def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
                     break
                 for service in {bool(task['service']) for task in tasks}:
                     selected=[task for task in tasks if bool(task['service'])==service]
-                    if service not in sessions:
-                        sessions[service]=stack.enter_context(session_factory(config,discovery['host'],targets,service,stopped,deadline))
-                    session=sessions[service]
-                    observations={}
-                    for event in session.request(dict(op='inspect',paths=[task['path'] for task in selected])):
-                        if event['kind']=='directory':
-                            observations[event['path']]=event
-                        elif event['kind']=='done':
-                            index.metrics(event['metrics'])
-                        elif event['kind']=='heartbeat':
-                            emit(event)
-                    for task in selected:
-                        path=task['path']
-                        if not index.is_pending(path):
-                            continue
-                        progress(path)
-                        observed=observations.get(path)
-                        if observed is None:
-                            raise ValueError('Incomplete directory inspection response')
-                        if observed['state']=='missing':
-                            index.remove(path)
-                        elif observed['state']=='error':
-                            index.fail(path,observed['message'])
-                        else:
-                            update_directory(index,session,task,observed,cycle['mode']=='full',emit)
-                        if time.monotonic()-last_checkpoint>=60:
-                            emit(dict(kind='indexed_checkpoint'))
-                            last_checkpoint=time.monotonic()
-                        progress(path)
+                    if service in unavailable:
+                        index.fail_account(service,'Account unavailable during this update')
+                        continue
+                    try:
+                        account(service,selected)
+                    except (TimeoutError,ScanCancelled):
+                        raise
+                    except (OSError,ValueError,subprocess.SubprocessError) as exc:
+                        failed=sessions.pop(service,None)
+                        if failed:
+                            failed.close()
+                        unavailable.add(service)
+                        index.fail_account(service,str(exc))
+                        progress(index.root)
         except ScanCancelled:
             return
     if not stopped():

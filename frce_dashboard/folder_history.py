@@ -220,6 +220,6 @@ class FolderHistory:
                         history_state='ready' if base else 'building', first_observed_at=iso(first),
                         observation=dict(id=latest['id'], started_at=iso(latest['started']),
                                          finished_at=iso(latest['finished']), state=latest['state']),
-                        baseline=dict(started_at=iso(base['started']), finished_at=iso(base['finished'])) if base else None,
+                        baseline=dict(started_at=iso(base['started']), finished_at=iso(base['finished']),measurement=measurement(base)) if base else None,
                         gaps=gaps[:100], gap_count=len(gaps),measurement=evidence,
                         comparison_estimated=comparison_estimated)

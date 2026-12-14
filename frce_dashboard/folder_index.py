@@ -200,6 +200,15 @@ class FolderIndex:
             state['completed']+=removed
             self._save(db,state)
 
+    def fail_account(self,service,message):
+        with self.connect() as db:
+            state=self._state(db)
+            state['completed']+=db.execute('SELECT COUNT(*) FROM pending p JOIN directories d ON d.path=p.path WHERE d.service=?',(int(service),)).fetchone()[0]
+            db.execute('INSERT OR REPLACE INTO errors SELECT DISTINCT scope,? FROM directories WHERE service=?',(str(message)[:1000],int(service)))
+            db.execute('DELETE FROM pending WHERE path IN (SELECT path FROM directories WHERE service=?)',(int(service),))
+            db.execute('UPDATE directories SET stamp=NULL WHERE service=?',(int(service),))
+            self._save(db,state)
+
     def finish(self,now=None):
         with self.connect() as db:
             if db.execute('SELECT COUNT(*) FROM pending').fetchone()[0]:
@@ -238,7 +247,7 @@ class FolderIndex:
                 SUM(checked_at IS NULL) AS unindexed FROM directories GROUP BY scope''')]
             reused=db.execute('SELECT COUNT(*) FROM entries WHERE verified<?',(since,)).fetchone()[0]
             stale=db.execute('SELECT COUNT(*) FROM directories WHERE checked_at IS NULL OR checked_at<?',(since,)).fetchone()[0]
-            return dict(mode=state.get('mode','full'),estimated=state.get('mode')=='incremental' or bool(stale or reused),
+            return dict(mode=state.get('mode','full'),estimated=state.get('mode')=='incremental' or bool(stale or reused or state.get('active')),
                         last_full_at=state.get('last_full_at'),last_full_complete=state.get('last_full_complete',False),
                         scope_dates=scopes,cached_files=reused,metrics=state.get('metrics',{}),
                         unfinished=state.get('active',False))

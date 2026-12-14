@@ -108,6 +108,28 @@ class CollectionTests(unittest.TestCase):
         self.assertFalse(list(self.index.files()))
         self.assertFalse(self.index.gaps())
 
+    def test_unavailable_account_does_not_starve_accessible_folders(self):
+        scopes=[]
+        for i in range(70):
+            path=self.root/('a%02d'%i)
+            path.mkdir()
+            scopes.append(dict(path=str(path),shallow=False,service=True))
+        accessible=self.root/'zz-accessible'
+        accessible.mkdir()
+        (accessible/'file').write_bytes(b'data')
+        scopes.append(dict(path=str(accessible),shallow=False,service=False))
+        self.preflight=lambda config:([11],dict(host='fake',gaps=[],scopes=scopes))
+        original=self.factory
+        def factory(config,host,targets,service,stopped,deadline):
+            if service:
+                raise OSError('Service account unavailable')
+            return original(config,host,targets,service,stopped,deadline)
+        self.factory=factory
+        self.collect()
+        self.assertEqual([r['path'] for r in self.index.files()],[str(accessible/'file')])
+        self.assertTrue(self.index.gaps())
+        self.assertFalse(self.index.status()['active'])
+
 
 if __name__=='__main__':
     unittest.main()
