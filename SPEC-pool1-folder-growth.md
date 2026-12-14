@@ -100,6 +100,12 @@ tools in [SPEC.md](SPEC.md).
 
 ## History and collection behavior
 
+The approved [incremental update delta](SPEC-incremental-folder-scans.md)
+extends these original requirements: retain a current per-file/directory index,
+perform daily incremental estimates with weekly full verification, resume
+unfinished directory work, and label cached comparisons with both observations'
+actual scope dates. It supersedes the original daily full-scan behavior below.
+
 - Store compact directory observations locally with user-only permissions and
   atomic persistence. Retain 30 days independently of `latest.json`.
 - Keep the long inventory separate from the ordinary status collectors. One

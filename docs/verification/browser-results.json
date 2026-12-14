@@ -1,7 +1,7 @@
 {
   "result": "passed",
-  "observedAt": "2026-12-14T15:46:48.923Z",
-  "buildId": "11b16cbf619ae66fb504",
+  "observedAt": "2026-12-14T16:41:00.149Z",
+  "buildId": "56abce21d7755d6d8b91",
   "widths": [
     1440,
     1024,
@@ -30,24 +30,27 @@
     "folder ranking request race",
     "deleted subtree history",
     "folder baseline missing",
-    "folder inventory missing"
+    "folder inventory missing",
+    "incremental estimates and dates",
+    "manual full verification",
+    "incremental reuse progress"
   ],
   "performance": [
     {
       "name": "LayoutDuration",
-      "value": 0.117914
+      "value": 0.128193
     },
     {
       "name": "ScriptDuration",
-      "value": 0.091128
+      "value": 0.093406
     },
     {
       "name": "TaskDuration",
-      "value": 0.526044
+      "value": 0.497108
     },
     {
       "name": "JSHeapUsedSize",
-      "value": 2011516
+      "value": 3107448
     }
   ]
 }

@@ -10,19 +10,26 @@ sector or folder to drill down; use the breadcrumbs to return. The ranking
 selector shows current usage, seven-day increases, all signed changes, or recent
 file activity. Paths can be copied directly.
 
-Folder scans are separate from the frequent status checks. The initial scan
-starts when the visible dashboard has Auto-refresh and Daily scan while open
-enabled. Subsequent scans are due once per 24 hours; **Scan folders** requests
-one sooner, and **Cancel scan** stops it. One scan runs at a time, across tabs
-and local service versions. Large projects can take tens of minutes. Partial
-maps appear at checkpoints as scopes finish; unscanned or unreadable areas are
-listed in Coverage gaps. There is a two-hour overall collection budget.
+Folder scans are separate from the frequent status checks. With **Auto-refresh**
+and **Daily updates while open** enabled, the visible dashboard requests a due
+update once per 24 hours. After a one-time indexing pass, daily updates check
+known directories and Pool 1 files, rediscover changed directories, and reuse
+unchanged file placement. A full verification is due after seven days.
+**Update folders** requests an update sooner; **Full verification** explicitly
+rechecks placement; **Cancel scan** stops collection.
 
-The live progress bar shows processed folder groups out of the discovered total,
-the percentage, and the current folder. It refreshes every 15 seconds while the
-page is visible. Groups cover the Valkov lab on BeeGFS, including CryoSPARC;
-nested directories are not counted separately. Groups differ in size and may
-contain coverage gaps, so the percentage does not estimate remaining time.
+One scan runs at a time, across tabs and local service versions. Each has a
+two-hour budget. Finished directory work persists so interrupted scans can
+resume. Partial maps appear at checkpoints; unchecked or unreadable areas are
+listed in Coverage gaps. An older scan already in progress can finish normally,
+but its aggregates do not replace the initial indexing pass.
+
+The live progress bar refreshes every 15 seconds while the page is visible. It
+shows processed folders out of the discovered total, the current path, file
+metadata checks, reused placements, and placement checks. The total grows as
+nested folders are discovered. Older scans still report top-level folder
+groups. Folders differ in size and may contain gaps, so the percentage does not
+estimate remaining time.
 
 An already-started inventory can finish after its tab is hidden or closed. New
 inventories require a visible page. The Mac must remain awake and connected to
@@ -34,10 +41,18 @@ symlink targets, and reports ambiguous/mirrored/mixed-pool placements as gaps.
 It is not a reconciliation of shared target capacity or ownership quotas.
 Collection spans an interval during which files may change.
 
+Daily readings are labeled **Incremental / cached estimate**. Metadata checks
+do not establish every possible pool migration; full verification reconciles
+placement. The panel shows cached record counts, the last full pass, and actual
+observation dates by scope for both current and baseline readings. Failed areas
+may retain older sizes with explicit gaps. Daily updates still perform metadata
+work, so their duration depends on the directory and file counts and changes.
+
 Seven-day changes require a compatible observation from seven to eight days
 earlier; both actual dates are displayed. **Building history** means the
 baseline is missing, not zero growth. Deletions, renames and tier migrations can
-affect folder deltas. **Recent activity** instead shows the current allocation
+affect folder deltas. Comparisons involving cached readings are labeled
+estimated; usable verified baselines are preferred. **Recent activity** instead shows the current allocation
 of recently modified files; it does not establish new bytes or net growth.
 
 For the next development session, start with the [next-iteration guide](docs/next-iteration.md) and its [task checklist](tasks/todo.md#next-iteration--storage-allowances).
@@ -117,7 +132,9 @@ The status collectors save their latest normalized snapshot, with user-only perm
 
 Folder observations live in a separate `folders-<scope>/history.sqlite` beneath
 that cache directory. Directory history is pruned to 30 days when scans are
-saved. Temporary per-file records support deduplication during a scan and are
+saved. The adjacent private `index.sqlite` retains the latest directory and file
+metadata, placement verification dates, and unfinished work across scans.
+Temporary history records support deduplication during publication and are
 removed after it finishes. Progress and cancellation files are also private.
 
 Logs contain local startup/error information. SSH keys and session tokens are not saved in the snapshot. An optional `--cache /path/to/file.json` selects a separate snapshot file for testing.
@@ -143,3 +160,6 @@ node tests/browser.mjs
 Browser checks require Node 22+ and an installed Chrome/Chromium. They launch an isolated temporary profile, use the local dashboard, and intercept API responses for fault fixtures without changing the cluster. Set `FRCE_TEST_URL` if your service uses another local port; set `FRCE_CHROME_BINARY` if Chrome is outside the normal locations. The suite closes its own browser and saves screenshots/results under `docs/verification/`.
 
 See the [verification record](docs/verification.md), [research](docs/research.md), [approved specification](SPEC.md), [implementation checklist](tasks/todo.md), and [quota assessment](docs/quota-assessment-2026-12-10.md). The original `/mnt/beegfs/valkov/cluster_status_v2.py` and cluster data are not modified.
+
+The incremental folder updater has its own [specification](SPEC-incremental-folder-scans.md)
+and [verification evidence](docs/verification/incremental-folders.md).

@@ -1,6 +1,7 @@
 # Spec Delta: Daily incremental folder updates
 
-Status: approved for implementation
+Status: implemented and verified; the existing legacy scan is allowed to finish
+before the next scheduled update initializes the production index.
 
 Date: 14 December 2026
 
@@ -39,7 +40,7 @@ read-only access, and testing commands are inherited.
   contents are unchanged. Existing Pool 1 files need individual metadata checks.
   [Linux inode timestamps](https://man7.org/linux/man-pages/man7/inode.7.html).
 
-## Proposed behavior
+## Approved behavior
 
 1. Keep a private, versioned local index of directory identities, hierarchy,
    timestamps, and observed entries, plus Pool 1 file identities, paths,
@@ -101,8 +102,10 @@ speedup is promised before a representative benchmark.
   `node --test tests/ui.test.mjs tests/folders.test.mjs`, and the existing Chrome
   harness pointed at the updated local service.
 
-Implementation would affect the folder collector/history modules in
-`frce_dashboard/`, `web/folders.js`, related tests, and the README.
+Implemented in the folder collector/history modules in `frce_dashboard/`,
+`web/folders.js`, related tests, and the README. See the
+[verification record](docs/verification/incremental-folders.md) for test results,
+bounded live benchmarks, and limits on runtime conclusions.
 
 ## Boundaries and open choice
 

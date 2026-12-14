@@ -1,0 +1,76 @@
+[
+  {
+    "service_account": false,
+    "path": "/mnt/beegfs/valkov",
+    "files_indexed": 7,
+    "runs": [
+      {
+        "mode": "full_shallow",
+        "elapsed_seconds": 0.086,
+        "kind": "done",
+        "complete": true,
+        "stamp": "51:6327711437605065950:17913:186:1:97:1797032019000000000:1797032019000000000",
+        "metrics": {
+          "directories_checked": 2,
+          "files_checked": 176,
+          "placement_files": 88,
+          "reused_files": 0
+        }
+      },
+      {
+        "mode": "quiet_incremental",
+        "elapsed_seconds": 0.002,
+        "complete": true,
+        "metrics": {
+          "directories_checked": 0,
+          "files_checked": 7,
+          "placement_files": 0,
+          "reused_files": 7
+        }
+      },
+      {
+        "mode": "forced_revalidation",
+        "elapsed_seconds": 0.013,
+        "complete": true,
+        "metrics": {
+          "directories_checked": 0,
+          "files_checked": 14,
+          "placement_files": 7,
+          "reused_files": 0
+        }
+      }
+    ]
+  },
+  {
+    "service_account": true,
+    "path": "/mnt/beegfs/valkov/CS-not6-pabp",
+    "files_indexed": 0,
+    "runs": [
+      {
+        "mode": "full_shallow",
+        "elapsed_seconds": 0.054,
+        "kind": "done",
+        "complete": true,
+        "stamp": "51:4905744070666452380:17917:346:1:344:1765042940000000000:1765042940000000000",
+        "metrics": {
+          "directories_checked": 2,
+          "files_checked": 8,
+          "placement_files": 4,
+          "reused_files": 0
+        }
+      },
+      {
+        "mode": "quiet_incremental",
+        "elapsed_seconds": 0.001,
+        "complete": true,
+        "metrics": {}
+      },
+      {
+        "mode": "forced_revalidation",
+        "elapsed_seconds": 0.001,
+        "complete": true,
+        "metrics": {}
+      }
+    ]
+  }
+]
