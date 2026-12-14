@@ -62,6 +62,13 @@ class IndexTests(unittest.TestCase):
         self.index.finish(now=201)
         self.assertEqual([r['path'] for r in self.index.files()],[ROOT+'/kept'])
         self.assertEqual(self.index.gaps()[0]['message'],'Permission denied')
+        self.index.begin([11],[self.scope],now=300)
+        self.assertIsNone(self.index.tasks()[0]['stamp'],'A failed directory must be fully retried')
+
+    def test_many_coverage_failures_collapse_to_an_explicit_root_gap(self):
+        with self.index.connect() as db:
+            db.executemany('INSERT INTO errors VALUES (?,?)',[(ROOT+'/'+str(i),'Denied') for i in range(10001)])
+        self.assertEqual(self.index.gaps()[0]['path'],ROOT)
 
     def test_confirmed_removed_child_deletes_its_files_and_pending_work(self):
         self.index.begin([11],[self.scope],now=100)
@@ -99,6 +106,18 @@ class IndexTests(unittest.TestCase):
             self.index.stage_files([entry('../outside')])
         with self.assertRaises(ValueError):
             self.index.stage_files([entry('nested/file')])
+
+    def test_changed_service_routing_invalidates_descendants_and_requeues_completed_work(self):
+        self.index.begin([11],[self.scope],now=100)
+        self.save(children=[dict(path=ROOT+'/child',identity='child')])
+        self.save(ROOT+'/child',[entry('child/file')])
+        self.index.finish(now=101)
+        self.index.begin([11],[self.scope],full=True,now=200)
+        self.save(children=[dict(path=ROOT+'/child',identity='child')],now=200)
+        self.index.begin([11],[dict(self.scope,service=True)],now=201)
+        tasks=self.index.tasks()
+        self.assertEqual({r['path'] for r in tasks},{ROOT,ROOT+'/child'})
+        self.assertTrue(all(r['service'] and r['stamp'] is None and r['full_at'] is None for r in tasks))
 
 
 if __name__=='__main__':

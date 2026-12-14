@@ -66,7 +66,7 @@ class FolderIndex:
             state=self._state(db)
             state['pending']=db.execute('SELECT COUNT(*) FROM pending').fetchone()[0]
             state['total']=state.get('completed',0)+state['pending']
-            state['indexed_directories']=db.execute('SELECT COUNT(*) FROM directories WHERE checked_at IS NOT NULL').fetchone()[0]
+            state['known_directories']=db.execute('SELECT COUNT(*) FROM directories').fetchone()[0]
             return state
 
     def begin(self,targets,scopes,full=False,now=None):
@@ -75,9 +75,14 @@ class FolderIndex:
         with self.connect() as db:
             state=self._state(db)
             changed=bool(state and state.get('targets')!=targets)
-            roots=[]
+            roots,rerouted=[],[]
             for scope in scopes:
                 path=self.checked(scope['path'])
+                old=db.execute('SELECT service,shallow FROM directories WHERE path=?',(path,)).fetchone()
+                if old and (bool(old['service'])!=bool(scope['service']) or bool(old['shallow'])!=bool(scope['shallow'])):
+                    db.execute('UPDATE directories SET service=?,stamp=NULL,full_at=NULL WHERE scope=?',(int(scope['service']),path))
+                    db.execute('UPDATE directories SET shallow=? WHERE path=?',(int(scope['shallow']),path))
+                    rerouted.append(path)
                 db.execute('INSERT OR IGNORE INTO directories VALUES (?,?,?,?,?,NULL,NULL,NULL,NULL)',
                            (path,str(PurePosixPath(path).parent),path,int(scope['shallow']),int(scope['service'])))
                 roots.append(path)
@@ -95,6 +100,8 @@ class FolderIndex:
             else:
                 for path in roots:
                     db.execute('INSERT OR IGNORE INTO pending(path) SELECT path FROM directories WHERE path=? AND checked_at IS NULL',(path,))
+                for path in rerouted:
+                    db.execute('INSERT OR IGNORE INTO pending(path) SELECT path FROM directories WHERE scope=? ORDER BY length(path),path',(path,))
             db.execute('DELETE FROM staged_files')
             db.execute('DELETE FROM staged_children')
             self._save(db,state)
@@ -187,6 +194,7 @@ class FolderIndex:
     def fail(self,path,message):
         with self.connect() as db:
             db.execute('INSERT OR REPLACE INTO errors VALUES (?,?)',(self.checked(path),str(message)[:1000]))
+            db.execute('UPDATE directories SET stamp=NULL WHERE path=?',(path,))
             removed=db.execute('DELETE FROM pending WHERE path=?',(path,)).rowcount
             state=self._state(db)
             state['completed']+=removed
@@ -205,11 +213,15 @@ class FolderIndex:
 
     def gaps(self):
         with self.connect() as db:
-            rows=[dict(r) for r in db.execute('SELECT * FROM errors LIMIT 10000')]
+            rows=[dict(r) for r in db.execute('SELECT * FROM errors LIMIT 10001')]
             rows.extend(dict(path=r[0],message='Not checked in this update yet') for r in db.execute('SELECT path FROM pending LIMIT 10001'))
             if len(rows)>10000:
                 return [dict(path=self.root,message='Inventory coverage is incomplete; many folders remain pending')]
             return rows
+
+    def is_pending(self,path):
+        with self.connect() as db:
+            return db.execute('SELECT 1 FROM pending WHERE path=?',(path,)).fetchone() is not None
 
     def metrics(self,values):
         with self.connect() as db:
