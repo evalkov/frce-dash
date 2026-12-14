@@ -99,7 +99,7 @@ class FolderIndex:
                 db.execute('INSERT OR IGNORE INTO pending(path) SELECT path FROM directories ORDER BY length(path),path')
             else:
                 for path in roots:
-                    db.execute('INSERT OR IGNORE INTO pending(path) SELECT path FROM directories WHERE path=? AND checked_at IS NULL',(path,))
+                    db.execute('INSERT OR IGNORE INTO pending(path) SELECT path FROM directories WHERE path=? AND (checked_at IS NULL OR stamp IS NULL)',(path,))
                 for path in rerouted:
                     db.execute('INSERT OR IGNORE INTO pending(path) SELECT path FROM directories WHERE scope=? ORDER BY length(path),path',(path,))
             db.execute('DELETE FROM staged_files')

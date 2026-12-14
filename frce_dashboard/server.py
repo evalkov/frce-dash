@@ -89,7 +89,8 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                     return self.send_json(413, {'error': 'Request too large'})
                 data = json.loads(self.rfile.read(size) or b'{}')
                 if self.path.startswith('/api/folders/'):
-                    if not isinstance(data, dict) or set(data) - {'force'} or not isinstance(data.get('force', False), bool):
+                    if (not isinstance(data, dict) or set(data) - {'force','full'} or
+                            not all(isinstance(data.get(key,False),bool) for key in ('force','full'))):
                         raise ValueError('Invalid folder action')
                     if not getattr(dashboard, 'folders', None):
                         return self.send_json(503, {'error':'Folder inventory is unavailable'})
@@ -97,7 +98,7 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                     if self.path.endswith('/cancel'):
                         dashboard.folders.cancel()
                         return self.send_json(202, {'cancel_requested':True})
-                    return self.send_json(202, {'started':dashboard.folders.start(data.get('force', False))})
+                    return self.send_json(202, {'started':dashboard.folders.start(data.get('force', False),data.get('full',False))})
                 if not isinstance(data, dict) or set(data) - {'force', 'groups'}:
                     raise ValueError('Invalid refresh request')
                 dashboard.touch()

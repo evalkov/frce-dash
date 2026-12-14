@@ -11,17 +11,19 @@ import uuid
 
 from .collector import atomic_json
 from .folder_history import FolderHistory, iso
-from .folder_scan import collect_inventory
+from .folder_index import FolderIndex
+from .index_scan import collect_indexed
 
 
 class FolderMonitor:
-    def __init__(self, config, directory, collect=collect_inventory):
+    def __init__(self, config, directory, collect=None):
         self.config, self.collect = config, collect
         scope = hashlib.sha256(json.dumps([config['beegfs_path'], config['hosts']['storage'],
                                           config['service_account'], 'allocated-raid0-v1']).encode()).hexdigest()[:20]
         self.directory = Path(directory) / ('folders-'+scope)
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.history = FolderHistory(self.directory/'history.sqlite', config['beegfs_path'], scope)
+        self.index = FolderIndex(self.directory/'index.sqlite',config['beegfs_path'])
         self.progress_path = self.directory/'progress.json'
         self.cancel_path = self.directory/'cancel.json'
         self.thread = None
@@ -52,11 +54,16 @@ class FolderMonitor:
     def view(self, path=None, offset=0, order='usage'):
         result = self.history.view(path, offset, order)
         result['scan'] = {k:v for k,v in self.status().items() if k not in ('token','pid')}
+        indexed=self.index.status()
+        result['index']=dict(ready=bool(indexed.get('last_full_at')),unfinished=indexed.get('active',False),
+                             pending=indexed.get('pending',0),last_full_at=iso(indexed.get('last_full_at')),
+                             last_full_complete=indexed.get('last_full_complete',False),
+                             next_full_at=iso(indexed['last_full_at']+7*86400) if indexed.get('last_full_at') else None)
         return result
 
-    def start(self, force=False):
-        if not isinstance(force, bool):
-            raise ValueError('force must be a boolean')
+    def start(self, force=False, full=False):
+        if not isinstance(force, bool) or not isinstance(full,bool):
+            raise ValueError('force and full must be booleans')
         with self.mutex:
             current = self.status()
             if current.get('running') or time.time()-current.get('started', 0) < (60 if force else 86400):
@@ -70,6 +77,8 @@ class FolderMonitor:
             state = dict(state='running', running=True, started=time.time(), updated=time.time(),
                          started_at=iso(time.time()), pid=os.getpid(), token=uuid.uuid4().hex,
                          files=0, completed=0, total=None, path=self.config['beegfs_path'], gap_count=0)
+            if self.collect is None:
+                state.update(requested_full=full,mode='pending',unit='directories')
             try:
                 self.history.recover()
                 atomic_json(self.progress_path, state)
@@ -111,7 +120,11 @@ class FolderMonitor:
                     gaps[self.history.root] = dict(path=self.history.root, message='Too many coverage gaps')
                 state['gap_count'] = len(gaps)
             elif kind == 'progress':
-                state.update({k:event[k] for k in ('completed','total','path')})
+                state.update({k:event[k] for k in ('completed','total','path','mode','unit','files',
+                                                 'reused_files','placement_files','bootstrap') if k in event})
+            elif kind == 'indexed_checkpoint':
+                self.history.publish_index(scan,self.index,state='partial')
+                state['gap_count']=len(self.index.gaps())
             elif kind == 'checkpoint' and time.time()-last_checkpoint[0] >= 60:
                 self.history.add_files(scan, batch)
                 batch.clear()
@@ -124,15 +137,32 @@ class FolderMonitor:
 
         try:
             scan = self.history.begin(state['started'])
-            self.collect(self.config, stopped, emit)
-            self.history.add_files(scan, batch)
-            state['state'] = 'cancelled' if stopped() else 'partial' if gaps else 'complete'
-            self.history.finish(scan, state=state['state'], gaps=list(gaps.values()))
+            if self.collect is None:
+                collect_indexed(self.config,self.index,stopped,emit,state['requested_full'])
+                state['gap_count']=len(self.index.gaps())
+                state['state']='cancelled' if stopped() else 'partial' if state['gap_count'] else 'complete'
+                if stopped():
+                    self.history.finish(scan,state='cancelled')
+                else:
+                    self.history.publish_index(scan,self.index,state=state['state'],final=True)
+            else:
+                self.collect(self.config, stopped, emit)
+                self.history.add_files(scan, batch)
+                state['state'] = 'cancelled' if stopped() else 'partial' if gaps else 'complete'
+                self.history.finish(scan, state=state['state'], gaps=list(gaps.values()))
         except TimeoutError as exc:
             state.update(state='partial', error=str(exc))
             if scan is not None:
-                self.history.add_files(scan, batch)
-                self.history.finish(scan, state='partial', gaps=[*gaps.values(), dict(path=self.history.root,message=str(exc))])
+                if self.collect is None:
+                    if state['mode']=='pending':
+                        state['state']='error'
+                        self.history.finish(scan,state='error')
+                    else:
+                        self.history.publish_index(scan,self.index,state='partial',final=True)
+                        state['gap_count']=len(self.index.gaps())
+                else:
+                    self.history.add_files(scan, batch)
+                    self.history.finish(scan, state='partial', gaps=[*gaps.values(), dict(path=self.history.root,message=str(exc))])
         except Exception as exc:
             state.update(state='error', error=str(exc))
             if scan is not None:

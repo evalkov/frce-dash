@@ -6,8 +6,10 @@ import subprocess
 import sys
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 from frce_dashboard.folder_history import FolderHistory
+from frce_dashboard.folder_index import FolderIndex
 from frce_dashboard.folder_probe import parse_entries, placement_state
 from frce_dashboard.folders import FolderMonitor
 
@@ -188,8 +190,83 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT id FROM scans').fetchone()[0],current)
         self.assertEqual(self.history.view(ROOT)['tree']['bytes'],'200')
 
+    def test_index_publication_deduplicates_links_and_labels_cached_comparisons(self):
+        index=FolderIndex(Path(self.temp.name)/'index.sqlite',ROOT)
+        scope=dict(path=ROOT,shallow=False,service=False)
+        start=11_000_000
+        def publish(when,full):
+            index.begin([11],[scope],full=full,now=when)
+            index.stage(ROOT)
+            index.stage_files([dict(record(name,'shared',100),stamp='same',placement='pool1',verified=start)
+                               for name in ('a','b')])
+            index.commit(ROOT,'directory',full,True,when)
+            index.finish(now=when+1)
+            scan=self.history.begin(when)
+            self.history.publish_index(scan,index,when=when+1,final=True)
+        publish(start,True)
+        first=self.history.view()
+        self.assertEqual(first['tree']['bytes'],'100')
+        self.assertFalse(first['measurement']['estimated'])
+        publish(start+7*86400,False)
+        current=self.history.view()
+        self.assertTrue(current['measurement']['estimated'])
+        self.assertTrue(current['comparison_estimated'])
+        self.assertTrue(current['tree']['estimated'])
+        self.assertEqual(current['measurement']['cached_files'],2)
+
+    def test_comparison_prefers_verified_baseline_over_newer_incremental_estimate(self):
+        start=12_000_000
+        self.scan(start,[record('a/file','a',100)])
+        estimate=self.scan(start+3600,[record('a/file','a',200)])
+        with self.history.connect() as db:
+            db.execute('INSERT INTO scan_metadata VALUES (?,?)',(estimate,json.dumps(dict(estimated=True))))
+        self.scan(start+7*86400+3600,[record('a/file','a',150)])
+        view=self.history.view()
+        self.assertFalse(view['comparison_estimated'])
+        self.assertEqual(view['changes'][0]['delta'],'50')
+
 
 class MonitorTests(unittest.TestCase):
+    def test_index_preflight_timeout_keeps_previous_observation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config=dict(beegfs_path=ROOT,hosts={'storage':'frce-xfer'},service_account='cryosparc')
+            monitor=FolderMonitor(config,Path(directory))
+            old=monitor.history.begin(time.time()-100)
+            monitor.history.add_files(old,[record('kept','kept',123)])
+            monitor.history.finish(old)
+            with patch('frce_dashboard.folders.collect_indexed',side_effect=TimeoutError('Preflight timeout')):
+                self.assertTrue(monitor.start())
+                monitor.thread.join(timeout=3)
+            self.assertEqual(monitor.view()['tree']['bytes'],'123')
+            self.assertEqual(monitor.status()['state'],'error')
+            monitor.close()
+
+    def test_default_monitor_publishes_index_and_accepts_explicit_full_verification(self):
+        with tempfile.TemporaryDirectory() as directory:
+            requested=[]
+            def collect(config,index,stopped,emit,full=False):
+                requested.append(full)
+                now=time.time()
+                index.begin([11],[dict(path=ROOT,shallow=False,service=False)],full=full,now=now)
+                index.stage(ROOT)
+                index.stage_files([dict(record('file','file',50),stamp='same',placement='pool1',verified=now)])
+                index.commit(ROOT,'directory',True,True,now)
+                index.finish(now=now+1)
+                emit(dict(kind='progress',completed=1,total=1,path=ROOT,mode='full',unit='directories',files=1))
+            config=dict(beegfs_path=ROOT,hosts={'storage':'frce-xfer'},service_account='cryosparc')
+            with patch('frce_dashboard.folders.collect_indexed',collect):
+                monitor=FolderMonitor(config,Path(directory))
+                with self.assertRaises(ValueError): monitor.start(full='yes')
+                self.assertTrue(monitor.start(full=True))
+                monitor.thread.join(timeout=3)
+                view=monitor.view()
+                self.assertEqual(requested,[True])
+                self.assertEqual(view['scan']['state'],'complete')
+                self.assertEqual(view['tree']['bytes'],'50')
+                self.assertFalse(view['measurement']['estimated'])
+                self.assertTrue(view['index']['ready'])
+                monitor.close()
+
     def test_single_scan_daily_cadence_and_cancel_across_instances(self):
         with tempfile.TemporaryDirectory() as directory:
             entered = threading.Event()

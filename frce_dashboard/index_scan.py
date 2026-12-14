@@ -221,6 +221,9 @@ def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
             return
     if not stopped():
         after,new_discovery=preflight_fn(config)
+        if time.monotonic()>=deadline:
+            index.fail(index.root,'Verification exceeded the collection budget; another update is required')
+            raise TimeoutError('Folder update reached its two-hour budget during final verification')
         if set(after)!=set(targets):
             raise ValueError('Pool 1 membership changed; the next update will rebuild placement')
         scope_keys=lambda value:{(s['path'],bool(s['shallow']),bool(s['service'])) for s in value['scopes']}

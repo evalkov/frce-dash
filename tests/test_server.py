@@ -155,6 +155,8 @@ class HTTPTests(unittest.TestCase):
             headers = {'Origin':self.origin, 'X-Dashboard-Token':json.loads(data)['token']}
             self.assertEqual(self.request('POST', '/api/folders/scan', '{"path":"/etc"}', headers)[0], 400)
             self.assertEqual(self.request('POST', '/api/folders/scan', '{"force":"yes"}', headers)[0], 400)
+            self.assertEqual(self.request('POST', '/api/folders/scan', '{"full":"yes"}', headers)[0], 400)
+            self.assertEqual(self.request('POST', '/api/folders/scan', '{"full":true}', headers)[0], 202)
             self.assertEqual(self.request('POST', '/api/folders/scan', '{}', headers)[0], 202)
             self.assertEqual(self.request('POST', '/api/folders/cancel', '{}', headers)[0], 202)
         finally:

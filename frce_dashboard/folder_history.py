@@ -34,6 +34,7 @@ class FolderHistory:
                     bytes INTEGER, direct_bytes INTEGER, recent INTEGER, files INTEGER,
                     PRIMARY KEY (scan, path));
                 CREATE INDEX IF NOT EXISTS dirs_children ON dirs(scan,parent);
+                CREATE TABLE IF NOT EXISTS scan_metadata (scan INTEGER PRIMARY KEY,details TEXT);
             ''')
 
     @contextmanager
@@ -78,6 +79,25 @@ class FolderHistory:
                 parent=excluded.parent,allocated=excluded.allocated,logical=excluded.logical,
                 modified=excluded.modified WHERE excluded.path < files.path''', rows)
 
+    def publish_index(self,scan,index,when=None,state=None,final=False):
+        with self.connect() as db:
+            started=db.execute('SELECT started FROM scans WHERE id=?',(scan,)).fetchone()[0]
+            evidence=index.evidence(started)
+            evidence['last_full_at']=iso(evidence['last_full_at'])
+            for scope in evidence['scope_dates']:
+                for key in ('oldest_check','newest_check','oldest_full_check'):
+                    scope[key]=iso(scope[key])
+            db.execute('ATTACH DATABASE ? AS inventory',(str(index.path),))
+            db.execute('DELETE FROM files WHERE scan=?',(scan,))
+            # Keep every alias in the current index; select its canonical path
+            # only when producing an additive observation for history/charting.
+            db.execute('''INSERT INTO files SELECT ?,identity,path,parent,allocated,logical,modified
+                FROM inventory.entries WHERE placement='pool1' AND path IN
+                (SELECT MIN(path) FROM inventory.entries WHERE placement='pool1' GROUP BY identity)''',(scan,))
+            db.execute('INSERT OR REPLACE INTO scan_metadata VALUES (?,?)',(scan,json.dumps(evidence)))
+        gaps=index.gaps()
+        self.finish(scan,when,state or ('partial' if gaps or not final else 'complete'),gaps,final)
+
     def finish(self, scan, when=None, state='complete', gaps=None, final=True):
         when = time.time() if when is None else when
         gaps = gaps or []
@@ -119,6 +139,7 @@ class FolderHistory:
                 db.execute('DELETE FROM dirs WHERE scan=?', (identifier,))
                 db.execute('DELETE FROM files WHERE scan=?', (identifier,))
                 db.execute('DELETE FROM scans WHERE id=?', (identifier,))
+                db.execute('DELETE FROM scan_metadata WHERE scan=?',(identifier,))
 
     def view(self, path=None, offset=0, order='growth'):
         path = self.checked_path(path or self.root)
@@ -142,8 +163,15 @@ class FolderHistory:
                 return not any(p == g['path'] or p.startswith(g['path']+'/') or
                                g['path'].startswith(p+'/') for g in errors)
 
-            base = next((candidate for candidate in candidates if complete(path, json.loads(candidate['gaps']))),
-                        candidates[0] if candidates else None)
+            def measurement(observation):
+                row=db.execute('SELECT details FROM scan_metadata WHERE scan=?',(observation['id'],)).fetchone() if observation else None
+                return json.loads(row[0]) if row else {}
+
+            usable=[candidate for candidate in candidates if complete(path,json.loads(candidate['gaps']))]
+            base=next((candidate for candidate in usable if not measurement(candidate).get('estimated')),
+                      usable[0] if usable else candidates[0] if candidates else None)
+            evidence=measurement(latest)
+            comparison_estimated=bool(evidence.get('estimated') or measurement(base).get('estimated'))
             old_gaps = json.loads(base['gaps']) if base else []
 
             budget = [120]
@@ -156,6 +184,7 @@ class FolderHistory:
                 result = dict(path=p, name=PurePosixPath(p).name, bytes=str(row['bytes']),
                               direct_bytes=str(row['direct_bytes']), recent_bytes=str(row['recent']),
                               files=row['files'], complete=complete(p, gaps), children=[])
+                result['estimated']=bool(evidence.get('estimated'))
                 if depth < 3 and budget[0] > 0:
                     rows = db.execute('SELECT path,bytes FROM dirs WHERE scan=? AND parent=? ORDER BY bytes DESC,path',
                                       (latest['id'], p)).fetchall()
@@ -192,4 +221,5 @@ class FolderHistory:
                         observation=dict(id=latest['id'], started_at=iso(latest['started']),
                                          finished_at=iso(latest['finished']), state=latest['state']),
                         baseline=dict(started_at=iso(base['started']), finished_at=iso(base['finished'])) if base else None,
-                        gaps=gaps[:100], gap_count=len(gaps))
+                        gaps=gaps[:100], gap_count=len(gaps),measurement=evidence,
+                        comparison_estimated=comparison_estimated)
