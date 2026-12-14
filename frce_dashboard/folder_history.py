@@ -72,7 +72,7 @@ class FolderHistory:
                 parent=excluded.parent,allocated=excluded.allocated,logical=excluded.logical,
                 modified=excluded.modified WHERE excluded.path < files.path''', rows)
 
-    def finish(self, scan, when=None, state='complete', gaps=None):
+    def finish(self, scan, when=None, state='complete', gaps=None, final=True):
         when = time.time() if when is None else when
         gaps = gaps or []
         for gap in gaps:
@@ -80,13 +80,16 @@ class FolderHistory:
         with self.connect() as db:
             started = db.execute('SELECT started FROM scans WHERE id=?', (scan,)).fetchone()[0]
             if state in ('complete', 'partial'):
+                db.execute('DELETE FROM dirs WHERE scan=?', (scan,))
                 # First group direct files, then roll up directory totals, not file paths.
                 totals = {self.root: [0, 0, 0, 0]}
                 for row in db.execute('''SELECT parent,SUM(allocated),
                     SUM(CASE WHEN modified BETWEEN ? AND ? THEN allocated ELSE 0 END),COUNT(*)
                     FROM files WHERE scan=? GROUP BY parent''', (started-7*86400, when, scan)):
                     parent, size, recent, count = row
-                    totals[parent] = [size, size, recent, count]
+                    values = totals.setdefault(parent, [0, 0, 0, 0])
+                    for index, amount in enumerate((size, size, recent, count)):
+                        values[index] += amount
                     while parent != self.root:
                         parent = str(PurePosixPath(parent).parent)
                         totals.setdefault(parent, [0, 0, 0, 0])
@@ -103,17 +106,20 @@ class FolderHistory:
                                  p.count('/'), *values) for p, values in totals.items()])
             db.execute('UPDATE scans SET state=?,finished=?,gaps=? WHERE id=?',
                        (state, when, json.dumps(gaps), scan))
-            db.execute('DELETE FROM files WHERE scan=?', (scan,))
+            if final:
+                db.execute('DELETE FROM files WHERE scan=?', (scan,))
             expired = [r[0] for r in db.execute('SELECT id FROM scans WHERE finished < ?', (when-30*86400,))]
             for identifier in expired:
                 db.execute('DELETE FROM dirs WHERE scan=?', (identifier,))
                 db.execute('DELETE FROM files WHERE scan=?', (identifier,))
                 db.execute('DELETE FROM scans WHERE id=?', (identifier,))
 
-    def view(self, path=None, offset=0):
+    def view(self, path=None, offset=0, order='growth'):
         path = self.checked_path(path or self.root)
         if not isinstance(offset, int) or not 0 <= offset <= 1_000_000:
             raise ValueError('Invalid folder offset')
+        if order not in ('growth', 'usage', 'recent'):
+            raise ValueError('Invalid folder order')
         with self.connect() as db:
             latest = db.execute('''SELECT * FROM scans WHERE scope=? AND state IN ('complete','partial')
                 ORDER BY started DESC,id DESC LIMIT 1''', (self.scope,)).fetchone()
@@ -168,7 +174,8 @@ class FolderHistory:
                                     delta=str((now['bytes'] if now else 0)-(old['bytes'] if old else 0)) if valid else None,
                                     recent_bytes=str(now['recent']) if now else None,
                                     complete=complete(p, gaps), files=now['files'] if now else 0))
-            changes.sort(key=lambda r: (-int(r['delta'] or 0), -int(r['bytes'] or 0), r['path']))
+            sort_field = {'growth':'delta', 'usage':'bytes', 'recent':'recent_bytes'}[order]
+            changes.sort(key=lambda r: (-int(r[sort_field] or 0), -int(r['bytes'] or 0), r['path']))
             first = db.execute("SELECT MIN(started) FROM scans WHERE scope=? AND state IN ('complete','partial')", (self.scope,)).fetchone()[0]
             return dict(root=self.root, path=path, tree=node(path), changes=changes[offset:offset+100],
                         child_count=len(changes), offset=offset,

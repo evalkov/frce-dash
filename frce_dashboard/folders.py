@@ -34,7 +34,9 @@ class FolderMonitor:
             return dict(state='idle', running=False)
         alive = time.time()-status.get('updated', 0) < 120
         try:
-            os.kill(status.get('pid', -1), 0) if status.get('pid', 0) > 0 else (_ for _ in ()).throw(ProcessLookupError())
+            if status.get('pid', 0) <= 0:
+                raise ProcessLookupError()
+            os.kill(status['pid'], 0)
         except (ProcessLookupError, PermissionError):
             alive = False
         status['running'] = status['state'] == 'running' and alive
@@ -46,8 +48,8 @@ class FolderMonitor:
     def running(self):
         return self.status().get('running', False)
 
-    def view(self, path=None, offset=0):
-        result = self.history.view(path, offset)
+    def view(self, path=None, offset=0, order='usage'):
+        result = self.history.view(path, offset, order)
         result['scan'] = self.status()
         return result
 
@@ -84,6 +86,7 @@ class FolderMonitor:
     def _run(self, descriptor, state):
         scan = None
         batch, gaps = [], {}
+        last_checkpoint = [0]
         def stopped():
             try:
                 return json.loads(self.cancel_path.read_text()).get('token') == state['token']
@@ -107,6 +110,12 @@ class FolderMonitor:
                 state['gap_count'] = len(gaps)
             elif kind == 'progress':
                 state.update({k:event[k] for k in ('completed','total','path')})
+            elif kind == 'checkpoint' and time.time()-last_checkpoint[0] >= 60:
+                self.history.add_files(scan, batch)
+                batch.clear()
+                pending = [dict(path=self.history.checked_path(p), message='Not scanned yet') for p in event['pending']]
+                self.history.finish(scan, state='partial', gaps=[*gaps.values(), *pending], final=False)
+                last_checkpoint[0] = time.time()
             if time.time()-state['updated'] >= 2 or kind == 'progress':
                 state['updated'] = time.time()
                 atomic_json(self.progress_path, state)
@@ -117,6 +126,11 @@ class FolderMonitor:
             self.history.add_files(scan, batch)
             state['state'] = 'cancelled' if stopped() else 'partial' if gaps else 'complete'
             self.history.finish(scan, state=state['state'], gaps=list(gaps.values()))
+        except TimeoutError as exc:
+            state.update(state='partial', error=str(exc))
+            if scan is not None:
+                self.history.add_files(scan, batch)
+                self.history.finish(scan, state='partial', gaps=[*gaps.values(), dict(path=self.history.root,message=str(exc))])
         except Exception as exc:
             state.update(state='error', error=str(exc))
             if scan is not None:

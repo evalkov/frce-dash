@@ -31,6 +31,27 @@ await new Promise((resolve,reject) => {socket.addEventListener('open',resolve,{o
 let serial=0, sessionId;
 const pending = new Map(), errors=[], requests=[];
 let fixture=null, offlineFixture=false;
+let folderHistoryFixture=true, folderEmptyFixture=false;
+function folderFixture(requestUrl) {
+  const root='/mnt/beegfs/valkov', unit=1024n**4n;
+  const leaf=(parent,name,size)=>({path:parent+'/'+name,name,bytes:String(BigInt(size)*unit),direct_bytes:String(BigInt(size)*unit),recent_bytes:String(unit),files:12,complete:true,children:[]});
+  const cryo=leaf(root,'cryoem',65);
+  cryo.direct_bytes='0';
+  cryo.children=[leaf(cryo.path,'CS-not7-binders',35),leaf(cryo.path,'CS-drosha-dgcr8-sy',30)];
+  const tree={path:root,name:'valkov',bytes:String(102n*unit),direct_bytes:String(2n*unit),files:300,complete:false,
+    children:[cryo,leaf(root,'protein_design',20),leaf(root,'lea-collaborations',15)]};
+  const selected=new URL(requestUrl).searchParams.get('path') || root;
+  const nodes=[tree,...tree.children,...cryo.children];
+  const node=nodes.find(n=>n.path===selected) || tree;
+  const now=new Date().toISOString(), before=new Date(Date.now()-7*86400000).toISOString();
+  return {root,path:node.path,tree:folderEmptyFixture ? null : node,
+    observation:folderEmptyFixture ? null : {id:1,started_at:now,finished_at:now,state:'partial'},
+    baseline:folderHistoryFixture ? {started_at:before,finished_at:before} : null,
+    first_observed_at:before,history_state:folderHistoryFixture ? 'ready' : 'building',
+    scan:{state:'complete',running:false,started:Date.now()/1000},offset:0,child_count:node.children.length,
+    gap_count:1,gaps:[{path:root+'/private',message:'Fixture: permission denied'}],
+    changes:node.children.map((n,i)=>({...n,previous_bytes:String(BigInt(n.bytes)-unit),delta:folderHistoryFixture ? String(i ? -unit : unit) : null}))};
+}
 socket.addEventListener('message', event => {
   const message=JSON.parse(event.data);
   if(message.id) {
@@ -42,7 +63,7 @@ socket.addEventListener('message', event => {
       const route=new URL(message.params.request.url).pathname;
       if(offlineFixture) send('Fetch.failRequest',{requestId,errorReason:'ConnectionRefused'}).catch(error=>errors.push(error.message));
       else {
-        const body=route==='/api/status' ? fixture : route==='/api/session' ? {token:'browser-fixture-token',app_id:'frce-dashboard-v1'} : {started:[]};
+        const body=route==='/api/status' ? fixture : route==='/api/folders' ? folderFixture(message.params.request.url) : route==='/api/session' ? {token:'browser-fixture-token',app_id:'frce-dashboard-v1'} : {started:[]};
         send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')}).catch(error=>errors.push(error.message));
       }
     }
@@ -195,6 +216,36 @@ try {
   await send('Fetch.enable',{patterns:[{urlPattern:`${url}/api/*`,requestStage:'Request'}]});
   await send('Page.reload');
   await until("document.querySelector('#account-label')?.textContent.includes('Browser test fixture')");
+  await until("document.querySelectorAll('.sunburst-sector').length>3");
+  assert.equal(await evaluate("document.querySelector('#folders-content').textContent.includes('−1.0 TiB')"),true);
+  await send('DOM.enable');
+  const {root:domRoot}=await send('DOM.getDocument');
+  const {nodeId:cryoNode}=await send('DOM.querySelector',{nodeId:domRoot.nodeId,selector:'path[data-folder-path="/mnt/beegfs/valkov/cryoem"]'});
+  await send('DOM.focus',{nodeId:cryoNode});
+  await key('Enter');
+  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov/cryoem'");
+  assert.equal(await evaluate("document.querySelector('#table-pool-1-folders').textContent.includes('CS-not7-binders')"),true);
+  await click('#folder-up');
+  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov'");
+  await screenshot('folders-sunburst-fixture',true);
+  for(const width of [320,768,1024,1440]) {
+    await viewport(width,900);
+    assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,`Folder map overflow at ${width}`);
+  }
+  await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});
+  await screenshot('folders-dark-fixture',true);
+  await send('Emulation.setEmulatedMedia',{features:[]});
+  folderHistoryFixture=false;
+  await send('Page.reload');
+  await until("document.querySelector('#folder-history')?.textContent.includes('Building history')");
+  assert.equal(await evaluate("document.querySelector('#table-pool-1-folders').textContent.includes('—')"),true);
+  folderEmptyFixture=true;
+  await send('Page.reload');
+  await until("document.querySelector('#folder-results')?.textContent.includes('starts with an inventory')");
+  folderEmptyFixture=false;
+  folderHistoryFixture=true;
+  await send('Page.reload');
+  await until("document.querySelectorAll('.sunburst-sector').length>3");
   fixture.sections.policy.collection_state='error';
   fixture.sections.policy.data=null;
   fixture.sections.policy.diagnostics=['Fixture: policy source unavailable'];

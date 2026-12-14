@@ -12,7 +12,7 @@ from .service import Dashboard
 
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / 'web'
-ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'ui.js', 'compute.js', 'storage.js', 'favicon.svg'}
+ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'ui.js', 'compute.js', 'storage.js', 'folders.js', 'sunburst.js', 'favicon.svg'}
 
 
 def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer:
@@ -63,10 +63,10 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                 if not getattr(dashboard, 'folders', None):
                     return self.send_json(200, dict(tree=None, scan=dict(state='disabled', running=False)))
                 try:
-                    query = parse_qs(urlsplit(self.path).query, max_num_fields=2)
-                    if set(query) - {'path', 'offset'} or any(len(v) != 1 for v in query.values()):
+                    query = parse_qs(urlsplit(self.path).query, max_num_fields=3)
+                    if set(query) - {'path', 'offset', 'order'} or any(len(v) != 1 for v in query.values()):
                         raise ValueError('Invalid folder query')
-                    return self.send_json(200, dashboard.folders.view(query.get('path', [None])[0], int(query.get('offset', ['0'])[0])))
+                    return self.send_json(200, dashboard.folders.view(query.get('path', [None])[0], int(query.get('offset', ['0'])[0]), query.get('order', ['usage'])[0]))
                 except ValueError as exc:
                     return self.send_json(400, dict(error=str(exc)))
             asset = 'index.html' if path == '/' else path.removeprefix('/')

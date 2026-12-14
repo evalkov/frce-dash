@@ -1,7 +1,7 @@
 {
   "result": "passed",
-  "observedAt": "2026-12-09T20:52:59.255Z",
-  "buildId": "be9ad78483ced0781e85",
+  "observedAt": "2026-12-14T15:22:00.891Z",
+  "buildId": "20eba4ec2a0c0e6e3662",
   "widths": [
     1440,
     1024,
@@ -10,7 +10,7 @@
   ],
   "selectedModel": "h200",
   "accessibleControls": true,
-  "cachedRenderMs": 179,
+  "cachedRenderMs": 187,
   "fixtures": [
     "policy unavailable",
     "partial failure",
@@ -30,19 +30,19 @@
   "performance": [
     {
       "name": "LayoutDuration",
-      "value": 0.109731
+      "value": 0.132214
     },
     {
       "name": "ScriptDuration",
-      "value": 0.092067
+      "value": 0.09537
     },
     {
       "name": "TaskDuration",
-      "value": 0.46529
+      "value": 0.574919
     },
     {
       "name": "JSHeapUsedSize",
-      "value": 1937712
+      "value": 1516052
     }
   ]
 }

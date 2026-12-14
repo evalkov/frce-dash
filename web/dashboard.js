@@ -1,6 +1,7 @@
 import {el, count, bytes, age, fresh, stamp, metric, badge, dateTime} from './ui.js';
 import {computeSummary, renderCompute} from './compute.js';
 import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth} from './storage.js';
+import {startFolders} from './folders.js';
 
 let token = null, status = null, pending = false, signature = '';
 let serviceOnline = false, reading = null;
@@ -146,3 +147,4 @@ setInterval(() => {
   else readStatus().catch(disconnected);
 }, 15000);
 refresh(true);
+startFolders();

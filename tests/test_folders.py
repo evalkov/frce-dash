@@ -131,6 +131,16 @@ class HistoryTests(unittest.TestCase):
         changed = FolderHistory(self.db, ROOT, 'different-scope')
         self.assertIsNone(changed.view(ROOT)['tree'])
 
+    def test_checkpoints_keep_files_for_final_deduplication_and_mark_pending_scopes(self):
+        scan = self.history.begin(7_000_000)
+        self.history.add_files(scan, [record('b/file','shared',100)])
+        self.history.finish(scan, 7_000_060, 'partial', [dict(path=ROOT+'/a',message='Not scanned yet')], final=False)
+        self.assertFalse(self.history.view(ROOT)['tree']['complete'])
+        self.history.add_files(scan, [record('a/link','shared',100),record('a/new','new',50)])
+        self.history.finish(scan, 7_000_120)
+        self.assertEqual(self.history.view(ROOT)['tree']['bytes'],'150')
+        self.assertTrue(self.history.view(ROOT)['tree']['complete'])
+
 
 class MonitorTests(unittest.TestCase):
     def test_single_scan_daily_cadence_and_cancel_across_instances(self):

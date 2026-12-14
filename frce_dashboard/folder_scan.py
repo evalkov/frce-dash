@@ -133,6 +133,8 @@ def collect_inventory(config, stopped, emit):
             stream_probe(config, settings, discovery['host'], stopped, emit, deadline)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             emit(dict(kind='gap', path=path, message=str(exc)))
+        if not stopped():
+            emit(dict(kind='checkpoint', pending=[row['path'] for row in scopes[index+1:]]))
         if time.monotonic() >= deadline:
             raise TimeoutError('Folder scan reached its two-hour budget')
     if not stopped():

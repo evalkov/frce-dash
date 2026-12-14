@@ -14,6 +14,74 @@
   --soft-amber: #fff2dc;
   --soft-red: #fcecec;
   --radius: 10px;
+  --folder-0: #28669b;
+  --folder-1: #327b67;
+  --folder-2: #946323;
+  --folder-3: #586b83;
+  --folder-4: #a34c55;
+  --folder-5: #486f73;
+  --folder-6: #536ea0;
+  --folder-7: #806944;
+}
+
+.folder-controls,.folder-progress,.folder-breadcrumbs,.folder-scope,.folder-ranking-heading,.folder-pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.folder-controls {padding-bottom: 12px;}
+.folder-controls label {margin-right: auto;}
+.folder-progress {font-size: 13px; min-height: 42px; padding: 10px 12px; background: var(--bg); border-radius: 6px;}
+.folder-scan-path {flex-basis: 100%; overflow-wrap: anywhere; color: var(--muted);}
+.folder-breadcrumbs {margin: 16px 0 8px; gap: 6px;}
+.folder-breadcrumbs button {padding: 5px 9px; font-size: 13px; max-width: 100%; overflow-wrap: anywhere;}
+.folder-breadcrumbs button:disabled {cursor: default;}
+.folder-scope {justify-content: space-between; padding-bottom: 8px;}
+.folder-full-path {font-size: 12px; color: var(--muted); overflow-wrap: anywhere; min-width: 0; flex: 1;}
+.folder-explorer {display: grid; grid-template-columns: minmax(280px,1fr) minmax(0,1fr); gap: 24px; align-items: start;}
+.folder-chart {margin: 0; min-width: 0;}
+.sunburst {width: 100%; display: block; max-height: 560px;}
+.sunburst-center {fill: var(--bg); stroke: var(--line);}
+.sunburst-center-name {fill: var(--muted); font-size: 12px;}
+.sunburst-center-value {fill: var(--ink); font-size: 24px; font-weight: 650;}
+.sunburst-center-hint {fill: var(--muted); font-size: 11px;}
+.sunburst-sector {stroke: var(--surface); stroke-width: 1.5px;}
+.sunburst-sector[role=button] {cursor: pointer;}
+.sunburst-sector[role=button]:hover,.sunburst-sector[role=button]:focus {stroke: var(--ink); stroke-width: 3px; outline: none;}
+.sunburst-label {fill: #fff; font-size: 11px; font-weight: 550; pointer-events: none;}
+.folder-color-0 {fill: var(--folder-0);}
+.folder-color-1 {fill: var(--folder-1);}
+.folder-color-2 {fill: var(--folder-2);}
+.folder-color-3 {fill: var(--folder-3);}
+.folder-color-4 {fill: var(--folder-4);}
+.folder-color-5 {fill: var(--folder-5);}
+.folder-color-6 {fill: var(--folder-6);}
+.folder-color-7 {fill: var(--folder-7);}
+.folder-tooltip {padding: 10px 12px; min-height: 60px; background: var(--bg); border-radius: 6px; font-size: 12px; overflow-wrap: anywhere;}
+.folder-ranking {min-width: 0; padding-top: 16px;}
+.folder-ranking-heading {justify-content: space-between; margin-bottom: 8px;}
+.folder-ranking-heading select {max-width: 100%; font-size: 13px;}
+.folder-history {margin: 12px 0; font-size: 12px; color: var(--muted); padding-left: 10px; border-left: 3px solid var(--line);}
+.folder-ranking .table-scroll {max-height: 440px; margin: 12px 0;}
+.folder-link {border: 0; padding: 3px 0; text-align: left; color: var(--blue); background: transparent; font-size: 13px; max-width: 250px; overflow-wrap: anywhere;}
+.folder-link small {font-size: 11px; font-weight: 400;}
+.folder-pagination {justify-content: space-between; margin-bottom: 12px;}
+.folder-pagination button {font-size: 12px; padding: 5px 9px;}
+.folder-empty {display: flex; align-items: center; gap: 24px; padding: 40px 24px;}
+.folder-empty h3 {margin-bottom: 8px;}
+.folder-empty-ring {width: 120px; height: 120px; flex: 0 0 120px; border: 24px solid var(--line); border-radius: 50%; box-shadow: 0 0 0 12px var(--bg);}
+#folders-panel .panel-heading .help {margin-top: 4px;}
+@media(max-width:1024px) {
+  .folder-explorer {grid-template-columns: 1fr; gap: 8px;}
+  .folder-chart {max-width: 560px; width: 100%; margin: auto;}
+}
+@media(max-width:600px) {
+  .folder-empty {padding: 24px 0; gap: 16px; flex-direction: column; align-items: start;}
+  .folder-empty-ring {width: 80px; height: 80px; flex-basis: 80px; border-width: 16px;}
+  .folder-controls {gap: 8px;}
+  .folder-controls label {flex-basis: 100%;}
+  .folder-ranking-heading {align-items: start;}
 }
 
 * {
