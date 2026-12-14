@@ -26,7 +26,7 @@ history → controls and labels → integration verification.
    ranges, index progress, and manual full verification. Verify in Chrome with
    the existing harness and scoped fixtures.
    Files: folders.js, sunburst.js, browser.mjs, README.md.
-5. [ ] Benchmark bounded representative quiet/active cases, run appropriate
+5. [x] Benchmark bounded representative quiet/active cases, run appropriate
    suites, review the implementation, record evidence and limitations, and
    reopen the final dashboard. Enable future incremental collection while
    allowing the current legacy scan to finish.
@@ -41,3 +41,6 @@ previous index with explicit gaps. No cluster software installation is needed.
 Verification: 105 Python tests, 8 JavaScript tests, Chrome fixtures and bounded
 live checks through both accounts. Evidence and benchmark limitations are in
 [the verification record](../docs/verification/incremental-folders.md).
+The live active-path check forced cached-signature revalidation without changing
+remote files; no whole-lab speedup is claimed. Final independent review approved
+`efbb0ad`; the dashboard was reopened on port 8772 with all five sources current.

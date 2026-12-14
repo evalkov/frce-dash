@@ -35,6 +35,12 @@ timeout uncertainty, account failures starving remaining work, and missing
 baseline observation dates. Changes retain the legacy probe and history table
 layout so the already-running scan can finish.
 
+Final independent review approved `efbb0ad9069c4a768b8a5a17436f485158702185`
+with no remaining blockers after confirming a clean checkout and running 44
+focused Python tests plus eight JavaScript tests. The final dashboard was
+reopened on port 8772; all five status sources reported successful observations
+within the preceding 16 seconds. The legacy scan remained running.
+
 ## Bounded live benchmarks
 
 All remote work was read-only, through the configured transfer host and the
