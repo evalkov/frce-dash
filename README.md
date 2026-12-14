@@ -18,6 +18,12 @@ and local service versions. Large projects can take tens of minutes. Partial
 maps appear at checkpoints as scopes finish; unscanned or unreadable areas are
 listed in Coverage gaps. There is a two-hour overall collection budget.
 
+The live progress bar shows processed folder groups out of the discovered total,
+the percentage, and the current folder. It refreshes every 15 seconds while the
+page is visible. Groups cover the Valkov lab on BeeGFS, including CryoSPARC;
+nested directories are not counted separately. Groups differ in size and may
+contain coverage gaps, so the percentage does not estimate remaining time.
+
 An already-started inventory can finish after its tab is hidden or closed. New
 inventories require a visible page. The Mac must remain awake and connected to
 FRCE. No permanent remote agent or scheduled login job is installed.

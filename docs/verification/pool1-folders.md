@@ -64,3 +64,17 @@ No compatible seven-day baseline exists yet. The live explorer shows
 **Building history** and coverage gaps, rather than reconstructed growth.
 Recent activity is current allocation of recently modified files, not net
 growth. Permission errors and ambiguous placements remain unmeasured.
+
+## Progress bar follow-up
+
+On 14 December at 15:46 UTC, build `11b16cbf619ae66fb504` added a native,
+accessible progress bar with the processed/total group count, percentage, and
+current folder. The live view showed 41 of 107 groups processed (38%), matching
+the running inventory. Inspected [live screenshot](dashboard-full.png).
+The scope note distinguishes lab scan groups from individual nested folders
+and explains that groups differ in size and may have coverage gaps.
+
+The eight JavaScript checks and existing Chrome suite passed, including
+responsive widths 320/768/1024/1440 and clean browser diagnostics. The current
+browser results and screenshots correspond to this newer build. Reopened
+`http://127.0.0.1:8771/#folders-panel`; the existing inventory continued running.

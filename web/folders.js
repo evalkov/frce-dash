@@ -33,8 +33,7 @@ export function startFolders() {
     const parts=[];
     if(error) parts.push(el('p',{class:'warning-text'},error));
     if(state.running) {
-      parts.push(badge('Scanning folders','neutral'),el('span',{},`${count(state.completed)} / ${count(state.total)} scopes · ${count(state.files)} file observations`),
-        el('span',{class:'mono folder-scan-path'},state.path || 'Discovering lab folders…'));
+      parts.push(badge('Scanning folders','neutral'),el('span',{},`${count(state.files)} file observations`));
     } else if(['error','interrupted','cancelled'].includes(state.state)) {
       parts.push(badge(state.state==='error' ? 'Scan failed' : state.state==='cancelled' ? 'Scan cancelled' : 'Scan interrupted','warning'),
         el('span',{},state.error || 'Previous completed readings are retained.'));
@@ -42,6 +41,19 @@ export function startFolders() {
       parts.push(badge(data.observation.state==='complete' ? 'Scan complete' : 'Partial coverage',data.observation.state==='complete' ? 'good' : 'warning'),
         el('span',{},`Observed ${age(data.observation.finished_at)} · ${dateTime(data.observation.finished_at)}`));
     } else parts.push(el('span',{},'A folder inventory is needed. Large projects can take tens of minutes.'));
+    const total=Number.isFinite(state.total) && state.total>0 ? state.total : null;
+    if(state.running || total) {
+      const completed=total ? Math.min(total,Math.max(0,state.completed || 0)) : null;
+      const label=total ? `${count(completed)} of ${count(total)} folder groups processed` : 'Discovering folder groups…';
+      parts.push(el('div',{class:'folder-scan-meter'},
+        el('div',{class:'folder-progress-count'},el('span',{id:'folder-progress-label'},label),
+          total ? el('strong',{},`${Math.floor(completed/total*100)}%`) : null),
+        el('progress',{id:'folder-progress-bar',class:'folder-progress-bar',max:total || 1,value:completed,
+          'aria-labelledby':'folder-progress-label','aria-describedby':'folder-progress-help'},label),
+        el('p',{id:'folder-progress-help',class:'help'},
+          'Valkov lab on BeeGFS, including CryoSPARC. Nested folders are not counted separately. Groups vary in size and may contain coverage gaps.')));
+    }
+    if(state.running) parts.push(el('span',{class:'mono folder-scan-path'},`Current folder: ${state.path || 'discovering…'}`));
     progress.replaceChildren(...parts);
     document.getElementById('folders-stamp').textContent=state.running ? 'Inventory in progress' : data?.observation ? `Scanned ${age(data.observation.finished_at)}` : 'Awaiting first inventory';
   }

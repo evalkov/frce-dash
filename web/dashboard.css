@@ -33,6 +33,14 @@
 .folder-controls {padding-bottom: 12px;}
 .folder-controls label {margin-right: auto;}
 .folder-progress {font-size: 13px; min-height: 42px; padding: 10px 12px; background: var(--bg); border-radius: 6px;}
+.folder-scan-meter {flex-basis: 100%; min-width: 0; display: grid; gap: 8px;}
+.folder-progress-count {display: flex; justify-content: space-between; align-items: baseline; gap: 12px;}
+.folder-progress-bar {display: block; width: 100%; height: 10px; accent-color: var(--blue);}
+.folder-progress-bar[value] {appearance: none; border: 0; border-radius: 6px; overflow: hidden; background: var(--line);}
+.folder-progress-bar::-webkit-progress-bar {background: var(--line);}
+.folder-progress-bar::-webkit-progress-value {background: var(--blue);}
+.folder-progress-bar::-moz-progress-bar {background: var(--blue);}
+.folder-scan-meter .help {margin: 0;}
 .folder-scan-path {flex-basis: 100%; overflow-wrap: anywhere; color: var(--muted);}
 .folder-breadcrumbs {margin: 16px 0 8px; gap: 6px;}
 .folder-breadcrumbs button {padding: 5px 9px; font-size: 13px; max-width: 100%; overflow-wrap: anywhere;}
