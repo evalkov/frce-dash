@@ -1,0 +1,224 @@
+"""Read-only directory operations. Kept compatible with remote Python 3.6."""
+
+import json
+import os
+import queue
+import resource
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import time
+
+if __package__:
+    from .folder_probe import parse_entries, placement_state
+
+
+def signature(info):
+    return ':'.join(str(value) for value in (info.st_dev,info.st_ino,info.st_mode,
+        info.st_size,info.st_blocks,info.st_nlink,info.st_mtime_ns,info.st_ctime_ns))
+
+
+class Inspector:
+    def __init__(self,settings,placements):
+        self.root=settings['root']
+        self.root_info=os.lstat(self.root)
+        self.placements=placements
+
+    def checked(self,path):
+        if (not isinstance(path,str) or '\0' in path or os.path.normpath(path)!=path
+                or not (path==self.root or path.startswith(self.root+'/'))):
+            raise ValueError('Path is outside the lab root')
+        return path
+
+    def directory(self,path):
+        self.checked(path)
+        info=os.lstat(path)
+        if not stat.S_ISDIR(info.st_mode) or info.st_dev!=self.root_info.st_dev or os.path.realpath(path)!=path:
+            raise ValueError('Symlink or filesystem boundary is unmeasured')
+        self.metrics['directories_checked']+=1
+        return dict(path=path,stamp=signature(info),identity=str(info.st_dev)+':'+str(info.st_ino))
+
+    def file(self,path):
+        self.checked(path)
+        info=os.lstat(path)
+        self.metrics['files_checked']+=1
+        if not stat.S_ISREG(info.st_mode) or info.st_dev!=self.root_info.st_dev:
+            raise ValueError('File type or filesystem changed')
+        return dict(path=path,identity=str(info.st_dev)+':'+str(info.st_ino),allocated=info.st_blocks*512,
+                    logical=info.st_size,modified=info.st_mtime,stamp=signature(info))
+
+    def verify(self,records,emit):
+        if not records:
+            return
+        states=self.placements([r['path'] for r in records])
+        self.metrics['placement_files']+=len(records)
+        for record in records:
+            path=record['path']
+            try:
+                current=self.file(path)
+                if current['stamp']!=record['stamp']:
+                    raise ValueError('File changed during placement verification')
+                placement=states[path]
+                if placement=='pool1' or current['allocated']==0:
+                    emit(dict(current,kind='file',placement='pool1' if placement=='pool1' else 'watch',
+                              verified=time.time(),reused=False))
+                elif placement!='other':
+                    raise ValueError('Mixed-pool or mirrored placement is unmeasured')
+            except (OSError,ValueError) as exc:
+                emit(dict(kind='gap',path=os.path.dirname(path),message=str(exc)))
+
+    def execute(self,command,output):
+        self.metrics=dict(directories_checked=0,files_checked=0,placement_files=0,reused_files=0)
+        result=dict(kind='done',complete=True)
+        def emit(event):
+            if event['kind']=='gap':
+                result['complete']=False
+            output(event)
+        try:
+            current=os.lstat(self.root)
+            if (current.st_dev,current.st_ino)!=(self.root_info.st_dev,self.root_info.st_ino):
+                raise ValueError('Lab mount changed during collection')
+            op=command['op']
+            if op=='inspect':
+                if len(command['paths'])>64:
+                    raise ValueError('Directory batch exceeds limit')
+                for path in command['paths']:
+                    try:
+                        info=self.directory(path)
+                        emit(dict(info,kind='directory',state='present'))
+                    except (OSError,ValueError) as exc:
+                        missing=False
+                        if isinstance(exc,FileNotFoundError) and path!=self.root:
+                            try:
+                                parent=os.path.dirname(self.checked(path))
+                                self.directory(parent)
+                                with os.scandir(parent) as entries:
+                                    missing=not any(e.name==os.path.basename(path) for e in entries)
+                            except (OSError,ValueError):
+                                pass
+                        emit(dict(kind='directory',path=path,state='missing' if missing else 'error',message=str(exc)))
+            elif op=='files':
+                if len(command['files'])>64:
+                    raise ValueError('File batch exceeds limit')
+                changed=[]
+                for previous in command['files']:
+                    try:
+                        current=self.file(previous['path'])
+                        if current['stamp']==previous['stamp']:
+                            self.metrics['reused_files']+=1
+                            emit(dict(previous,kind='file',reused=True))
+                        else:
+                            changed.append(current)
+                    except FileNotFoundError:
+                        pass  # Parent stamp is revalidated before committing the directory.
+                    except (OSError,ValueError) as exc:
+                        emit(dict(kind='gap',path=os.path.dirname(previous['path']),message=str(exc)))
+                self.verify(changed,emit)
+            elif op in ('snapshot','validate'):
+                path=command['path']
+                before=self.directory(path)
+                if op=='snapshot':
+                    batch=[]
+                    with os.scandir(path) as entries:
+                        for entry in entries:
+                            if entry.is_dir(follow_symlinks=False):
+                                if not command.get('shallow'):
+                                    emit(dict(self.directory(entry.path),kind='child'))
+                            elif entry.is_file(follow_symlinks=False):
+                                batch.append(self.file(entry.path))
+                                if len(batch)==64:
+                                    self.verify(batch,emit)
+                                    batch=[]
+                    self.verify(batch,emit)
+                after=self.directory(path)
+                if after['stamp']!=(before['stamp'] if op=='snapshot' else command['stamp']):
+                    raise ValueError('Directory changed during collection; retry required')
+                result['stamp']=after['stamp']
+            else:
+                raise ValueError('Unknown index operation')
+        except (OSError,ValueError,subprocess.SubprocessError) as exc:
+            emit(dict(kind='gap',path=command.get('path',self.root),message=str(exc)))
+        result['metrics']=self.metrics
+        return result
+
+
+def run_index_probe(settings,placements=None,verify_mount=True):
+    resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+    done=threading.Event()
+    output_lock=threading.Lock()
+    commands=queue.Queue(maxsize=2)
+    active=[]
+    def emit(event):
+        with output_lock:
+            print(json.dumps(event,ensure_ascii=True),flush=True)
+    def stop(*unused):
+        raise SystemExit(2)
+    def read_commands():
+        buffer=b''
+        try:
+            while not done.is_set():
+                chunk=os.read(sys.stdin.fileno(),65536)
+                if not chunk:
+                    break
+                buffer+=chunk
+                if len(buffer)>1000000:
+                    raise ValueError('Oversized index request')
+                while b'\n' in buffer:
+                    line,buffer=buffer.split(b'\n',1)
+                    commands.put(json.loads(line))
+        finally:
+            if not done.is_set():
+                os.kill(os.getpid(),signal.SIGTERM)
+    def heartbeat():
+        while not done.wait(10):
+            try:
+                emit(dict(kind='heartbeat'))
+            except OSError:
+                os.kill(os.getpid(),signal.SIGTERM)
+                return
+    def invoke(arguments,input_text=None):
+        base=['/usr/bin/beegfs-ctl','--cfgFile='+settings['beegfs_config'],'--sysNoEnterpriseFeatureMsg=true']
+        process=subprocess.Popen(base+arguments,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                                 universal_newlines=True,start_new_session=True)
+        active.append(process)
+        try:
+            out,err=process.communicate(input_text,timeout=30)
+            if process.returncode or err.strip():
+                raise ValueError(err.strip() or 'BeeGFS metadata query failed')
+            return out
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid,signal.SIGKILL)
+            process.wait()
+            active.remove(process)
+    def lookup(paths):
+        entries=parse_entries(invoke(['--getentryinfo','--nomappings','--null','-'],'\0'.join(paths)+'\0'),len(paths))
+        return {path:placement_state(entry,set(settings['targets'])) for path,entry in zip(paths,entries)}
+    signal.signal(signal.SIGTERM,stop)
+    signal.signal(signal.SIGINT,stop)
+    threading.Thread(target=read_commands,daemon=True).start()
+    pulse=threading.Thread(target=heartbeat,daemon=True)
+    pulse.start()
+    try:
+        if verify_mount:
+            output=invoke(['--getentryinfo','--nomappings',settings['root']])
+            if 'Entry type: directory' not in output:
+                raise ValueError('Lab root is not a verified BeeGFS directory')
+        inspector=Inspector(settings,placements or lookup)
+        emit(dict(kind='ready',uid=os.getuid()))
+        while True:
+            command=commands.get()
+            if command.get('op')=='close':
+                break
+            emit(inspector.execute(command,emit))
+    except (OSError,ValueError,subprocess.SubprocessError) as exc:
+        emit(dict(kind='fatal',message=str(exc)))
+    finally:
+        done.set()
+        pulse.join(timeout=1)
+        for process in active:
+            if process.poll() is None:
+                os.killpg(process.pid,signal.SIGKILL)
+            process.wait()
