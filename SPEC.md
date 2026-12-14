@@ -90,7 +90,7 @@ Initial inventory:
 - Query limits for a specific filesystem where supported. Exit status zero with quota diagnostics is not automatically success. Preserve unknown, unlimited, finite, unsupported, inaccessible, missing path, and host-unreachable states separately.
 - Permission checks are observations without creating files. A readable mount root may contain writable subdirectories; a root permission result is not a claim about every child path.
 - Detect duplicate underlying exports/mounts and show aliases. Never add repeated paths, BeeGFS pool rows, and their parent mount together into a misleading “total space available to you.”
-- Use bounded metadata/statfs/`df`/quota reads. Automatic refresh must not run recursive `du`, file inventory scans, or scans of every mounted share.
+- Use bounded metadata/statfs/`df`/quota reads for frequent status refresh. The separately controlled lab inventory in [the folder-growth delta](SPEC-pool1-folder-growth.md) is the sole exception for directory scans; it is not part of status refresh.
 
 ### F3. Pool 1 SSD capacity for you and everyone
 
@@ -120,7 +120,7 @@ Make this a first-class panel, visible without opening details:
 - Browser polling reads the local cache; it must not issue a remote command per panel or browser tab. Background/hidden pages pause periodic requests. Returning to the page checks whether data is due.
 - Give each collector an independent result and deadline. A slow storage host must not block compute rendering. Commands get bounded timeouts; a collection group completes or reports failure within 30 seconds. Stop its SSH/process group on deadline to avoid accumulation.
 - Keep the last successful value after a failure, visibly marking the failed refresh and previous reading time immediately. Never change its timestamp to the latest attempt. Mark otherwise successful data stale after two refresh intervals. Show no-data when no previous value exists.
-- Persist only the latest snapshot locally and atomically, with user-only permissions. No time-series history is required in V1. A closed page must not leave remote monitoring running; the local service exits after a defined inactivity period, initially 15 minutes.
+- Persist the latest status snapshot locally and atomically, with user-only permissions. The implemented folder-growth delta additionally retains 30 days of directory observations. Closing the page stops new remote checks; an already-started bounded folder inventory can finish before the local service retires after 15 minutes of inactivity.
 - Every panel exposes collected-at, last-attempt, source, duration, and collection status in details. Browser display uses local time with an explicit zone; the data contract uses UTC timestamps.
 
 ## Architecture and data contract
@@ -198,13 +198,13 @@ Use standard-library unit tests with captured, sanitized command fixtures and pu
 7. Independent timeouts, repeated refresh coalescing, stale-cache preservation, and reconnection are verified without submitting jobs or changing storage.
 8. A read-only live comparison matches Slurm counts and quota bytes at their recorded sample times, and rounded target capacities within source precision.
 9. Browser verification covers load, refreshing, cached/offline, partial failure, empty and permission states; keyboard navigation; 320/768/1024/1440 px; and no console errors. Save representative screenshots during implementation.
-10. Cached content renders promptly (target under one second locally); a failed collector is reported within its 30-second deadline without holding other panels. No periodic directory walks or commands on every compute node occur.
+10. Cached status content renders promptly (target under one second locally); a failed status collector is reported within its 30-second deadline without holding other panels. The separate folder inventory has its own controls and budget. No commands on every compute node occur.
 
 ## Boundaries and deferred scope
 
 - **Always:** preserve source timestamps, raw state meaning, ownership scope, units, and partial failures; verify against installed versions and keep the cluster integration read-only.
 - **Ask first:** review this package before implementation; resolve later changes to public/shared hosting, persistent remote services, or monitoring software installation as scope changes. V1 needs none of those deployment changes.
-- **Never:** modify jobs, migrate data, change quotas or permissions, expose SSH credentials, run automatic recursive size scans, or overwrite the original script or unrelated files.
+- **Never:** modify jobs, migrate data, change quotas or permissions, expose SSH credentials, run directory scans beyond the approved bounded lab inventory, or overwrite the original script or unrelated files.
 
 Deferred: hardware CPU/GPU utilization, I/O performance history, storage forecasts, notifications, arbitrary per-directory size scans, job submission/cancellation, migrations, and an all-user ownership leaderboard. Each requires additional data, cost, or behavior beyond the requested current overview.
 

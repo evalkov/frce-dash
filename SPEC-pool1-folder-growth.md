@@ -1,6 +1,6 @@
 # Spec Delta: Valkov lab Pool 1 folder growth and sunburst
 
-Status: approved for implementation
+Status: implemented; first full live inventory in progress
 
 Date: 14 December 2026
 

@@ -27,8 +27,13 @@ def parse_entries(output, count):
     return entries
 
 
-def pool_one(entry, targets):
-    return entry['kind'] == 'RAID0' and bool(entry['targets']) and set(entry['targets']) <= targets
+def placement_state(entry, targets):
+    if entry['kind'] != 'RAID0' or not entry['targets']:
+        return 'unmeasured'
+    assigned = set(entry['targets'])
+    if assigned <= targets:
+        return 'pool1'
+    return 'unmeasured' if assigned & targets else 'other'
 
 
 def run_probe(settings):
@@ -72,7 +77,7 @@ def run_probe(settings):
         # NUL input preserves spaces/newlines. Any failed batch stays unmeasured.
         process = subprocess.Popen(base + ['--getentryinfo', '--nomappings', '--null', '-'],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   text=True, start_new_session=True)
+                                   universal_newlines=True, start_new_session=True)
         active.append(process)
         try:
             out, err = process.communicate('\0'.join(paths)+'\0', timeout=30)
@@ -84,10 +89,11 @@ def run_probe(settings):
                     info = os.lstat(path)
                     if not stat.S_ISREG(info.st_mode):
                         continue
-                    if pool_one(entry, targets):
+                    placement = placement_state(entry, targets)
+                    if placement == 'pool1':
                         emit(dict(kind='file', path=path, identity=f'{info.st_dev}:{info.st_ino}',
                                   allocated=info.st_blocks*512, logical=info.st_size, modified=info.st_mtime))
-                    elif set(entry['targets']) & targets:
+                    elif placement == 'unmeasured':
                         gap(os.path.dirname(path), 'Mixed-pool or mirrored placement is unmeasured')
                 except OSError as exc:
                     gap(os.path.dirname(path), str(exc))
@@ -112,7 +118,7 @@ def run_probe(settings):
             candidates = (entry.path for entry in os.scandir(scope) if entry.is_file(follow_symlinks=False))
         else:
             finder = subprocess.Popen(base + ['--find', '--storagepoolid=1', '--onlyallocated', scope],
-                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
                                       start_new_session=True, bufsize=1)
             active.append(finder)
 

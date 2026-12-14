@@ -31,7 +31,9 @@ await new Promise((resolve,reject) => {socket.addEventListener('open',resolve,{o
 let serial=0, sessionId;
 const pending = new Map(), errors=[], requests=[];
 let fixture=null, offlineFixture=false;
-let folderHistoryFixture=true, folderEmptyFixture=false;
+let folderHistoryFixture=true, folderEmptyFixture=false, folderMissingTreeFixture=false;
+let holdNextFolderRead=false, heldFolderResponse=null;
+const folderFixtureTime=Date.now();
 function folderFixture(requestUrl) {
   const root='/mnt/beegfs/valkov', unit=1024n**4n;
   const leaf=(parent,name,size)=>({path:parent+'/'+name,name,bytes:String(BigInt(size)*unit),direct_bytes:String(BigInt(size)*unit),recent_bytes:String(unit),files:12,complete:true,children:[]});
@@ -43,14 +45,19 @@ function folderFixture(requestUrl) {
   const selected=new URL(requestUrl).searchParams.get('path') || root;
   const nodes=[tree,...tree.children,...cryo.children];
   const node=nodes.find(n=>n.path===selected) || tree;
-  const now=new Date().toISOString(), before=new Date(Date.now()-7*86400000).toISOString();
-  return {root,path:node.path,tree:folderEmptyFixture ? null : node,
+  const now=new Date(folderFixtureTime).toISOString(), before=new Date(folderFixtureTime-7*86400000).toISOString();
+  const changes=folderEmptyFixture ? [] : node.children.map((n,i)=>{
+    const delta=(i===0 ? 1n : i===1 ? 4n : -1n)*unit;
+    return {...n,previous_bytes:String(BigInt(n.bytes)-delta),delta:folderHistoryFixture ? String(delta) : null};
+  });
+  if(new URL(requestUrl).searchParams.get('order')==='growth') changes.sort((a,b)=>Number(BigInt(b.delta || 0)-BigInt(a.delta || 0)));
+  return {root,path:node.path,tree:folderEmptyFixture || folderMissingTreeFixture ? null : node,
     observation:folderEmptyFixture ? null : {id:1,started_at:now,finished_at:now,state:'partial'},
     baseline:folderHistoryFixture ? {started_at:before,finished_at:before} : null,
     first_observed_at:before,history_state:folderHistoryFixture ? 'ready' : 'building',
     scan:{state:'complete',running:false,started:Date.now()/1000},offset:0,child_count:node.children.length,
     gap_count:1,gaps:[{path:root+'/private',message:'Fixture: permission denied'}],
-    changes:node.children.map((n,i)=>({...n,previous_bytes:String(BigInt(n.bytes)-unit),delta:folderHistoryFixture ? String(i ? -unit : unit) : null}))};
+    changes};
 }
 socket.addEventListener('message', event => {
   const message=JSON.parse(event.data);
@@ -64,6 +71,9 @@ socket.addEventListener('message', event => {
       if(offlineFixture) send('Fetch.failRequest',{requestId,errorReason:'ConnectionRefused'}).catch(error=>errors.push(error.message));
       else {
         const body=route==='/api/status' ? fixture : route==='/api/folders' ? folderFixture(message.params.request.url) : route==='/api/session' ? {token:'browser-fixture-token',app_id:'frce-dashboard-v1'} : {started:[]};
+        if(route==='/api/folders' && holdNextFolderRead) {
+          heldFolderResponse={requestId,body};holdNextFolderRead=false;return;
+        }
         send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')}).catch(error=>errors.push(error.message));
       }
     }
@@ -227,6 +237,19 @@ try {
   assert.equal(await evaluate("document.querySelector('#table-pool-1-folders').textContent.includes('CS-not7-binders')"),true);
   await click('#folder-up');
   await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov'");
+  holdNextFolderRead=true;
+  await click('.folder-breadcrumbs button:nth-of-type(2)');
+  for(let i=0;i<40 && !heldFolderResponse;i++) await delay(50);
+  assert(heldFolderResponse,'An in-flight folder read is held for the ordering regression');
+  await click('#folder-rank');
+  await key('Escape');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',text:'a',windowsVirtualKeyCode:65});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65});
+  assert.equal(await evaluate("document.querySelector('#folder-rank').value"),'changes');
+  await send('Fetch.fulfillRequest',{requestId:heldFolderResponse.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(heldFolderResponse.body)).toString('base64')});
+  heldFolderResponse=null;
+  await until("document.querySelector('#table-pool-1-folders tbody tr button')?.textContent.startsWith('protein_design')");
+  assert.equal(await evaluate("document.querySelector('#table-pool-1-folders thead').textContent.includes('Previous')"),true);
   await screenshot('folders-sunburst-fixture',true);
   for(const width of [320,768,1024,1440]) {
     await viewport(width,900);
@@ -235,6 +258,10 @@ try {
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});
   await screenshot('folders-dark-fixture',true);
   await send('Emulation.setEmulatedMedia',{features:[]});
+  folderMissingTreeFixture=true;
+  await send('Page.reload');
+  await until("document.querySelector('#table-pool-1-folders tbody tr') && !document.querySelector('.sunburst')");
+  folderMissingTreeFixture=false;
   folderHistoryFixture=false;
   await send('Page.reload');
   await until("document.querySelector('#folder-history')?.textContent.includes('Building history')");
@@ -364,7 +391,7 @@ try {
   const unexpectedErrors=errors.filter(error=>!error.includes('net::ERR_CONNECTION_REFUSED'));
   assert.deepEqual(unexpectedErrors,[],'Only the deliberate offline fixture may produce network errors');
   const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,
-    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume'],
+    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));

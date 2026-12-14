@@ -4,6 +4,36 @@ Double-click **[Open FRCE Dashboard.command](Open%20FRCE%20Dashboard.command)** 
 
 The page shows CPU/GPU allocation and maintenance, your allocations and reported policy limits, Pool 1 SSD capacity and ownership quotas, five storage locations, and observed BeeGFS health. Expand the node, target, quota, location and collection details to see the evidence behind each reading.
 
+The **Valkov lab / Pool 1 folders** panel adds a clickable sunburst and folder
+tables for all owners under `/mnt/beegfs/valkov`, including CryoSPARC. Select a
+sector or folder to drill down; use the breadcrumbs to return. The ranking
+selector shows current usage, seven-day increases, all signed changes, or recent
+file activity. Paths can be copied directly.
+
+Folder scans are separate from the frequent status checks. The initial scan
+starts when the visible dashboard has Auto-refresh and Daily scan while open
+enabled. Subsequent scans are due once per 24 hours; **Scan folders** requests
+one sooner, and **Cancel scan** stops it. One scan runs at a time, across tabs
+and local service versions. Large projects can take tens of minutes. Partial
+maps appear at checkpoints as scopes finish; unscanned or unreadable areas are
+listed in Coverage gaps. There is a two-hour overall collection budget.
+
+An already-started inventory can finish after its tab is hidden or closed. New
+inventories require a visible page. The Mac must remain awake and connected to
+FRCE. No permanent remote agent or scheduled login job is installed.
+
+The map estimates allocated regular-file bytes verified against Pool 1 targets.
+It counts hard links once under a canonical observed path, excludes directory
+symlink targets, and reports ambiguous/mirrored/mixed-pool placements as gaps.
+It is not a reconciliation of shared target capacity or ownership quotas.
+Collection spans an interval during which files may change.
+
+Seven-day changes require a compatible observation from seven to eight days
+earlier; both actual dates are displayed. **Building history** means the
+baseline is missing, not zero growth. Deletions, renames and tier migrations can
+affect folder deltas. **Recent activity** instead shows the current allocation
+of recently modified files; it does not establish new bytes or net growth.
+
 For the next development session, start with the [next-iteration guide](docs/next-iteration.md) and its [task checklist](tasks/todo.md#next-iteration--storage-allowances).
 
 ## Requirements and launch
@@ -67,14 +97,22 @@ Opening the page or pressing Refresh requests every source, with a 15-second min
 
 Failed checks retain prior valid values and their original dates, including after a service restart. Partial results and unknown values stay visible. Otherwise successful data becomes stale after two cadence intervals. Each collection group has a 28-second budget with bounded process cleanup; only two SSH batches run concurrently.
 
-Close all dashboard tabs to stop requests. The local service exits after 15 minutes without page activity. There is no login item, scheduled job or cluster-side monitoring daemon.
+Close all dashboard tabs to stop new requests. An already-started folder scan
+may finish within its budget. The local service exits after 15 minutes without
+page activity once the inventory is no longer running. There is no login item,
+scheduled job or cluster-side monitoring daemon.
 
-Only the latest normalized snapshot is saved, with user-only permissions:
+The status collectors save their latest normalized snapshot, with user-only permissions:
 
 ```text
 ~/Library/Caches/FRCE Dashboard/latest.json
 ~/Library/Caches/FRCE Dashboard/service-<port>.log
 ```
+
+Folder observations live in a separate `folders-<scope>/history.sqlite` beneath
+that cache directory. Directory history is pruned to 30 days when scans are
+saved. Temporary per-file records support deduplication during a scan and are
+removed after it finishes. Progress and cancellation files are also private.
 
 Logs contain local startup/error information. SSH keys and session tokens are not saved in the snapshot. An optional `--cache /path/to/file.json` selects a separate snapshot file for testing.
 
@@ -92,6 +130,7 @@ Capacity warnings default to below 15% free, and critical below 5%, for pools an
 python3 -m unittest discover -s tests -v
 python3 -m compileall -q frce_dashboard
 node --test tests/ui.test.mjs
+node --test tests/folders.test.mjs
 node tests/browser.mjs
 ```
 

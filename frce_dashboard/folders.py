@@ -32,15 +32,16 @@ class FolderMonitor:
             status = json.loads(self.progress_path.read_text())
         except (OSError, ValueError):
             return dict(state='idle', running=False)
-        alive = time.time()-status.get('updated', 0) < 120
+        descriptor = os.open(self.directory/'scan.lock', os.O_CREAT | os.O_RDWR, 0o600)
+        locked = False
         try:
-            if status.get('pid', 0) <= 0:
-                raise ProcessLookupError()
-            os.kill(status['pid'], 0)
-        except (ProcessLookupError, PermissionError):
-            alive = False
-        status['running'] = status['state'] == 'running' and alive
-        if status['state'] == 'running' and not alive:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            locked = True
+        finally:
+            os.close(descriptor)
+        status['running'] = status['state'] == 'running' and locked
+        if status['state'] == 'running' and not locked:
             status['state'] = 'interrupted'
         return status
 
@@ -50,7 +51,7 @@ class FolderMonitor:
 
     def view(self, path=None, offset=0, order='usage'):
         result = self.history.view(path, offset, order)
-        result['scan'] = self.status()
+        result['scan'] = {k:v for k,v in self.status().items() if k not in ('token','pid')}
         return result
 
     def start(self, force=False):
@@ -70,6 +71,7 @@ class FolderMonitor:
                          started_at=iso(time.time()), pid=os.getpid(), token=uuid.uuid4().hex,
                          files=0, completed=0, total=None, path=self.config['beegfs_path'], gap_count=0)
             try:
+                self.history.recover()
                 atomic_json(self.progress_path, state)
                 self.thread = threading.Thread(target=self._run, args=(descriptor, state), name='folder-inventory', daemon=True)
                 self.thread.start()

@@ -63,6 +63,7 @@ export function renderSunburst(tree,onSelect,onOther) {
     const label=`${node.path || node.name} · ${bytes(node.bytes)} · ${share.toFixed(1)}% of selected folder`;
     const interactive=!!(node.path || node.other);
     const path=svgNode('path',{d:arcPath(arc),class:`sunburst-sector folder-color-${color}`,
+      id:`folder-sector-${encodeURIComponent(node.path || node.parent+'/'+node.name)}`,
       'data-folder-path':node.path || '',role:interactive ? 'button' : 'img',
       tabindex:interactive ? '0' : '-1','aria-label':label});
     path.append(svgNode('title',{},label));

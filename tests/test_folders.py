@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from frce_dashboard.folder_history import FolderHistory
-from frce_dashboard.folder_probe import parse_entries, pool_one
+from frce_dashboard.folder_probe import parse_entries, placement_state
 from frce_dashboard.folders import FolderMonitor
 
 
@@ -26,32 +26,52 @@ class PlacementTests(unittest.TestCase):
                   '+ Number of storage targets: desired: 2; actual: 2\n'
                   '+ Storage targets:\n  + 11\n  + 12\n\n')
         entries = parse_entries(output, 1)
-        self.assertTrue(pool_one(entries[0], {11, 12}))
-        self.assertFalse(pool_one(entries[0], {11}))
+        self.assertEqual(placement_state(entries[0], {11, 12}), 'pool1')
+        self.assertEqual(placement_state(entries[0], {11}), 'unmeasured')
+        self.assertEqual(placement_state(entries[0], {99}), 'other')
         with self.assertRaises(ValueError):
             parse_entries(output, 2)
         with self.assertRaises(ValueError):
             parse_entries(output.replace('  + 12\n', ''), 1)
 
+    def test_mirror_group_ids_cannot_be_treated_as_other_pool_target_ids(self):
+        self.assertEqual(placement_state(dict(kind='BuddyMirror',targets=[900]),{11,12}), 'unmeasured')
+
     def test_worker_exits_cleanly_while_cancel_channel_is_still_open(self):
         with tempfile.TemporaryDirectory() as directory:
-            Path(directory, 'file').write_text('data')
+            directory=str(Path(directory).resolve())
+            allocated_file=Path(directory, 'file')
+            with allocated_file.open('wb') as handle:
+                handle.write(b'data')
+                handle.truncate(8*1024*1024)
+            Path(directory, 'alias').symlink_to(allocated_file)
+            with Path(directory, 'empty-sparse').open('wb') as handle:
+                handle.truncate(8*1024*1024)
+            output='Entry type: file\n+ Type: RAID0\n+ Number of storage targets: desired: 1; actual: 1\n+ Storage targets:\n  + 11\n'
+            fake_script='import sys; paths=sys.stdin.read().split(chr(0))[:-1]; print('+repr(output)+'*len(paths))'
             program = '''import subprocess,sys
 from frce_dashboard.folder_probe import run_probe
 original=subprocess.Popen
 def fake(argv, **kwargs):
-    script="import sys; paths=sys.stdin.read().split('\\\\0')[:-1]; print(('Entry type: file\\\\n+ Type: RAID0\\\\n+ Number of storage targets: desired: 1; actual: 1\\\\n+ Storage targets:\\\\n  + 11\\\\n')*len(paths))"
-    return original([sys.executable,'-c',script], **kwargs)
+    if 'text' in kwargs: raise TypeError('Python 3.6 Popen does not accept text')
+    return original([sys.executable,'-c',FAKE_SCRIPT], **kwargs)
 subprocess.Popen=fake
 run_probe(SETTINGS)
-'''.replace('SETTINGS', repr(dict(root=directory, path=directory, shallow=True, targets=[11], beegfs_config='/ignored')))
+'''.replace('FAKE_SCRIPT', repr(fake_script)).replace('SETTINGS', repr(dict(root=directory, path=directory, shallow=True, targets=[11], beegfs_config='/ignored')))
             process = subprocess.Popen([sys.executable, '-u', '-c', program], stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             try:
+                events=[]
                 for line in process.stdout:
-                    if json.loads(line).get('kind') == 'finished':
+                    event=json.loads(line)
+                    events.append(event)
+                    if event.get('kind') == 'finished':
                         break
                 self.assertEqual(process.wait(timeout=5), 0, process.stderr.read())
+                files=[e for e in events if e['kind']=='file']
+                self.assertEqual(len(files),1)
+                self.assertEqual(files[0]['allocated'],allocated_file.stat().st_blocks*512)
+                self.assertEqual(files[0]['logical'],8*1024*1024)
             finally:
                 if process.poll() is None:
                     process.kill()
@@ -141,6 +161,33 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(self.history.view(ROOT)['tree']['bytes'],'150')
         self.assertTrue(self.history.view(ROOT)['tree']['complete'])
 
+    def test_usable_baseline_is_not_hidden_by_a_more_recent_incomplete_scan(self):
+        start=8_000_000
+        self.scan(start, [record('a/file','a',100)])
+        self.scan(start+3600, [], [dict(path=ROOT+'/a',message='Permission denied')], 'partial')
+        self.scan(start+7*86400+3600, [record('a/file','a',150)])
+        row=self.history.view(ROOT)['changes'][0]
+        self.assertEqual(row['delta'],'50')
+
+    def test_restart_discards_abandoned_file_records_but_keeps_checkpoint(self):
+        scan=self.history.begin(9_000_000)
+        self.history.add_files(scan,[record('a/file','a',100)])
+        self.history.finish(scan,9_000_060,'partial',[dict(path=ROOT+'/b',message='Not scanned yet')],final=False)
+        self.history.recover()
+        with self.history.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM files').fetchone()[0],0)
+        self.assertEqual(self.history.view(ROOT)['tree']['bytes'],'100')
+
+    def test_history_retention_removes_expired_observations_and_aggregates(self):
+        start=10_000_000
+        expired=self.scan(start,[record('a/file','a',100)])
+        current=self.scan(start+31*86400,[record('a/file','a',200)])
+        with self.history.connect() as db:
+            self.assertIsNone(db.execute('SELECT id FROM scans WHERE id=?',(expired,)).fetchone())
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM dirs WHERE scan=?',(expired,)).fetchone()[0],0)
+            self.assertEqual(db.execute('SELECT id FROM scans').fetchone()[0],current)
+        self.assertEqual(self.history.view(ROOT)['tree']['bytes'],'200')
+
 
 class MonitorTests(unittest.TestCase):
     def test_single_scan_daily_cadence_and_cancel_across_instances(self):
@@ -157,6 +204,10 @@ class MonitorTests(unittest.TestCase):
             other = FolderMonitor(config, Path(directory), collect=collect)
             self.assertTrue(monitor.start())
             self.assertTrue(entered.wait(2))
+            state=json.loads(monitor.progress_path.read_text())
+            state['updated']=time.time()-121
+            monitor.progress_path.write_text(json.dumps(state))
+            self.assertTrue(other.running, 'A held scan lock remains live during long local aggregation')
             self.assertFalse(other.start(True))
             other.cancel()
             monitor.close()

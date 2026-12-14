@@ -57,6 +57,12 @@ class FolderHistory:
             return db.execute('INSERT INTO scans(scope,started,state) VALUES (?,?,?)',
                               (self.scope, time.time() if when is None else when, 'running')).lastrowid
 
+    def recover(self):
+        """Called only while holding the exclusive scan lock; retain saved maps."""
+        with self.connect() as db:
+            db.execute("UPDATE scans SET state='interrupted',finished=? WHERE state='running'", (time.time(),))
+            db.execute('DELETE FROM files')
+
     def add_files(self, scan, records):
         rows = []
         for item in records:
@@ -127,15 +133,18 @@ class FolderHistory:
                          history_state='building', observation=None, gaps=[], first_observed_at=None)
             if latest is None:
                 return empty
-            base = db.execute('''SELECT * FROM scans WHERE scope=? AND state IN ('complete','partial')
-                AND started BETWEEN ? AND ? ORDER BY started DESC LIMIT 1''',
-                              (self.scope, latest['started']-8*86400, latest['started']-7*86400)).fetchone()
+            candidates = db.execute('''SELECT * FROM scans WHERE scope=? AND state IN ('complete','partial')
+                AND started BETWEEN ? AND ? ORDER BY started DESC''',
+                                   (self.scope, latest['started']-8*86400, latest['started']-7*86400)).fetchall()
             gaps = json.loads(latest['gaps'])
-            old_gaps = json.loads(base['gaps']) if base else []
 
             def complete(p, errors):
                 return not any(p == g['path'] or p.startswith(g['path']+'/') or
                                g['path'].startswith(p+'/') for g in errors)
+
+            base = next((candidate for candidate in candidates if complete(path, json.loads(candidate['gaps']))),
+                        candidates[0] if candidates else None)
+            old_gaps = json.loads(base['gaps']) if base else []
 
             budget = [120]
 
