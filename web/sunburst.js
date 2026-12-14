@@ -51,12 +51,12 @@ export function renderSunburst(tree,onSelect,onOther) {
   const figure=el('figure',{class:'folder-chart'});
   const svg=svgNode('svg',{viewBox:'0 0 560 560',class:'sunburst','aria-label':'Pool 1 allocated file space by folder'});
   const caption=el('figcaption',{class:'folder-tooltip','aria-live':'polite'},'Select a segment to explore its folders.');
-  svg.append(svgNode('title',{},`Measured Pool 1 file usage: ${bytes(tree.bytes)}`));
+  svg.append(svgNode('title',{},`${tree.estimated ? 'Estimated' : 'Measured'} Pool 1 file usage: ${bytes(tree.bytes)}`));
   const name=tree.name || 'valkov';
   svg.append(svgNode('circle',{cx:280,cy:280,r:78,class:'sunburst-center'}),
     svgNode('text',{x:280,y:265,'text-anchor':'middle',class:'sunburst-center-name'},name.length>19 ? name.slice(0,17)+'…' : name),
     svgNode('text',{x:280,y:295,'text-anchor':'middle',class:'sunburst-center-value'},bytes(tree.bytes)),
-    svgNode('text',{x:280,y:318,'text-anchor':'middle',class:'sunburst-center-hint'},tree.complete ? 'allocated · Pool 1' : 'measured · partial'));
+    svgNode('text',{x:280,y:318,'text-anchor':'middle',class:'sunburst-center-hint'},tree.estimated ? (tree.complete ? 'estimated · Pool 1' : 'estimate · partial') : tree.complete ? 'allocated · Pool 1' : 'measured · partial'));
   for(const arc of sunburstLayout(tree)) {
     const {node,depth,color,start,end}=arc;
     const share=Number(BigInt(node.bytes)*1000n/BigInt(tree.bytes))/10;

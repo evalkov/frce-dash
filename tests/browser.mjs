@@ -32,6 +32,7 @@ let serial=0, sessionId;
 const pending = new Map(), errors=[], requests=[];
 let fixture=null, offlineFixture=false;
 let folderHistoryFixture=true, folderEmptyFixture=false, folderMissingTreeFixture=false;
+let folderEstimatedFixture=false, folderRunningFixture=false;
 let holdNextFolderRead=false, heldFolderResponse=null;
 const folderFixtureTime=Date.now();
 function folderFixture(requestUrl) {
@@ -45,6 +46,7 @@ function folderFixture(requestUrl) {
   const selected=new URL(requestUrl).searchParams.get('path') || root;
   const nodes=[tree,...tree.children,...cryo.children];
   const node=nodes.find(n=>n.path===selected) || tree;
+  node.estimated=folderEstimatedFixture;
   const now=new Date(folderFixtureTime).toISOString(), before=new Date(folderFixtureTime-7*86400000).toISOString();
   const changes=folderEmptyFixture ? [] : node.children.map((n,i)=>{
     const delta=(i===0 ? 1n : i===1 ? 4n : -1n)*unit;
@@ -53,9 +55,16 @@ function folderFixture(requestUrl) {
   if(new URL(requestUrl).searchParams.get('order')==='growth') changes.sort((a,b)=>Number(BigInt(b.delta || 0)-BigInt(a.delta || 0)));
   return {root,path:node.path,tree:folderEmptyFixture || folderMissingTreeFixture ? null : node,
     observation:folderEmptyFixture ? null : {id:1,started_at:now,finished_at:now,state:'partial'},
-    baseline:folderHistoryFixture ? {started_at:before,finished_at:before} : null,
+    baseline:folderHistoryFixture ? {started_at:before,finished_at:before,measurement:{last_full_at:before,
+      scope_dates:[{path:root+'/cryoem',oldest_check:before,newest_check:before,oldest_full_check:before,unindexed:0}]}} : null,
     first_observed_at:before,history_state:folderHistoryFixture ? 'ready' : 'building',
-    scan:{state:'complete',running:false,started:Date.now()/1000},offset:0,child_count:node.children.length,
+    scan:{state:folderRunningFixture ? 'running' : 'complete',running:folderRunningFixture,started:Date.now()/1000,
+      mode:'incremental',unit:'directories',completed:12,total:24,files:500,reused_files:480,placement_files:3,path:root+'/cryoem'},
+    index:{ready:true,last_full_at:before,next_full_at:now,last_full_complete:false,unfinished:folderRunningFixture,pending:12},
+    measurement:{mode:folderEstimatedFixture ? 'incremental' : 'full',estimated:folderEstimatedFixture,cached_files:folderEstimatedFixture ? 480 : 0,last_full_at:before,last_full_complete:false,
+      scope_dates:[{path:root+'/cryoem',oldest_check:before,newest_check:now,oldest_full_check:before,unindexed:0}]},
+    comparison_estimated:folderEstimatedFixture,
+    offset:0,child_count:node.children.length,
     gap_count:1,gaps:[{path:root+'/private',message:'Fixture: permission denied'}],
     changes};
 }
@@ -79,7 +88,7 @@ socket.addEventListener('message', event => {
     }
     if(message.method==='Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.text + ': ' + (message.params.exceptionDetails.exception?.description || ''));
     if(message.method==='Log.entryAdded' && ['error','warning'].includes(message.params.entry.level)) errors.push(message.params.entry.text);
-    if(message.method==='Network.requestWillBeSent') requests.push({url:message.params.request.url,method:message.params.request.method});
+    if(message.method==='Network.requestWillBeSent') requests.push({url:message.params.request.url,method:message.params.request.method,postData:message.params.request.postData});
   }
 });
 function send(method,params={},targetSession=sessionId) {
@@ -250,6 +259,20 @@ try {
   heldFolderResponse=null;
   await until("document.querySelector('#table-pool-1-folders tbody tr button')?.textContent.startsWith('protein_design')");
   assert.equal(await evaluate("document.querySelector('#table-pool-1-folders thead').textContent.includes('Previous')"),true);
+  folderEstimatedFixture=true;
+  await click('.folder-breadcrumbs button:nth-of-type(2)');
+  await until("document.querySelector('#folder-measurement')?.textContent.includes('480')");
+  assert.equal(await evaluate("document.querySelector('.sunburst-center-hint').textContent.includes('estimate')"),true);
+  assert.equal(await evaluate("document.querySelector('#table-pool-1-folders thead').textContent.includes('Estimated 7-day change')"),true);
+  assert.equal(await evaluate("document.querySelector('#folder-dates-baseline').textContent.includes('Earliest full check')"),true);
+  assert.equal(await evaluate("document.querySelector('#folder-dates-current').textContent.includes('Earliest metadata check')"),true);
+  await click('#folder-full');
+  await delay(150);
+  assert(requests.some(r=>r.url.endsWith('/api/folders/scan') && r.method==='POST' && JSON.parse(r.postData || '{}').full===true),'Full verification must be explicitly requested');
+  folderRunningFixture=true;
+  await click('.folder-breadcrumbs button:nth-of-type(2)');
+  await until("document.querySelector('#folder-full').disabled && document.querySelector('#folder-progress-bar').value===12");
+  assert.equal(await evaluate("document.querySelector('#folder-progress').textContent.includes('480 reused')"),true);
   await screenshot('folders-sunburst-fixture',true);
   for(const width of [320,768,1024,1440]) {
     await viewport(width,900);
@@ -258,6 +281,7 @@ try {
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});
   await screenshot('folders-dark-fixture',true);
   await send('Emulation.setEmulatedMedia',{features:[]});
+  folderRunningFixture=false;
   folderMissingTreeFixture=true;
   await send('Page.reload');
   await until("document.querySelector('#table-pool-1-folders tbody tr') && !document.querySelector('.sunburst')");
@@ -391,7 +415,7 @@ try {
   const unexpectedErrors=errors.filter(error=>!error.includes('net::ERR_CONNECTION_REFUSED'));
   assert.deepEqual(unexpectedErrors,[],'Only the deliberate offline fixture may produce network errors');
   const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,
-    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing'],
+    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));
