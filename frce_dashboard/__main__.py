@@ -9,6 +9,7 @@ from .launch import CACHE_DIR, ensure_service
 from .server import create_server, run_server
 from .service import Dashboard
 from .sources import Sources
+from .folders import FolderMonitor
 
 
 def main():
@@ -33,6 +34,7 @@ def main():
     sources = Sources(config)
     dashboard = Dashboard(config, args.cache, collect=sources)
     sources.seed(dashboard.snapshot()['sections'])
+    folders = None
     try:
         if args.command == 'collect':
             dashboard.refresh(True)
@@ -41,12 +43,16 @@ def main():
             print(args.output)
             return
         server = create_server(dashboard, args.port)
+        folders = FolderMonitor(config, args.cache.parent)
+        dashboard.folders = folders
         url = f'http://127.0.0.1:{server.server_port}'
         print(f'FRCE dashboard: {url}', flush=True)
         if args.open:
             webbrowser.open(url)
         run_server(server, dashboard, args.idle_seconds)
     finally:
+        if folders:
+            folders.close()
         dashboard.close()
 
 

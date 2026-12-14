@@ -6,7 +6,7 @@ import mimetypes
 from pathlib import Path
 import secrets
 import threading
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 from .service import Dashboard
 
@@ -59,6 +59,16 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                 return self.send_json(200, dict(token=token, app_id='frce-dashboard-v1', config_id=dashboard.config_id))
             if path == '/api/status':
                 return self.send_json(200, dashboard.snapshot())
+            if path == '/api/folders':
+                if not getattr(dashboard, 'folders', None):
+                    return self.send_json(200, dict(tree=None, scan=dict(state='disabled', running=False)))
+                try:
+                    query = parse_qs(urlsplit(self.path).query, max_num_fields=2)
+                    if set(query) - {'path', 'offset'} or any(len(v) != 1 for v in query.values()):
+                        raise ValueError('Invalid folder query')
+                    return self.send_json(200, dashboard.folders.view(query.get('path', [None])[0], int(query.get('offset', ['0'])[0])))
+                except ValueError as exc:
+                    return self.send_json(400, dict(error=str(exc)))
             asset = 'index.html' if path == '/' else path.removeprefix('/')
             if asset not in ASSETS or not (WEB_ROOT / asset).is_file():
                 return self.send_json(404, {'error': 'Not found'})
@@ -71,13 +81,23 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
             supplied = self.headers.get('X-Dashboard-Token', '')
             if not self.allowed_host() or origin not in valid_origins or not secrets.compare_digest(supplied, token):
                 return self.send_json(403, {'error': 'Refresh requires the local dashboard session'})
-            if self.path != '/api/refresh':
+            if self.path not in ('/api/refresh', '/api/folders/scan', '/api/folders/cancel'):
                 return self.send_json(404, {'error': 'Not found'})
             try:
                 size = int(self.headers.get('Content-Length', '0'))
                 if size < 0 or size > 4096 or self.headers.get('Transfer-Encoding'):
                     return self.send_json(413, {'error': 'Request too large'})
                 data = json.loads(self.rfile.read(size) or b'{}')
+                if self.path.startswith('/api/folders/'):
+                    if not isinstance(data, dict) or set(data) - {'force'} or not isinstance(data.get('force', False), bool):
+                        raise ValueError('Invalid folder action')
+                    if not getattr(dashboard, 'folders', None):
+                        return self.send_json(503, {'error':'Folder inventory is unavailable'})
+                    dashboard.touch()
+                    if self.path.endswith('/cancel'):
+                        dashboard.folders.cancel()
+                        return self.send_json(202, {'cancel_requested':True})
+                    return self.send_json(202, {'started':dashboard.folders.start(data.get('force', False))})
                 if not isinstance(data, dict) or set(data) - {'force', 'groups'}:
                     raise ValueError('Invalid refresh request')
                 dashboard.touch()
@@ -94,7 +114,8 @@ def run_server(server: ThreadingHTTPServer, dashboard: Dashboard, idle_seconds: 
 
     def retire_when_idle():
         while not stopped.wait(min(5, max(0.05, idle_seconds/4))):
-            if dashboard.clock() - dashboard.last_seen >= idle_seconds:
+            if dashboard.clock() - dashboard.last_seen >= idle_seconds and not (
+                    getattr(dashboard, 'folders', None) and dashboard.folders.running):
                 server.shutdown()
                 return
 

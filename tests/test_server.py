@@ -143,6 +143,23 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request('POST', '/api/refresh', '{"groups":["shell"]}', headers)[0], 400)
         self.assertEqual(self.request('POST', '/api/refresh', '{"groups":["compute"]}', headers)[0], 202)
 
+    def test_folder_endpoints_validate_actions_and_paths(self):
+        from frce_dashboard.folders import FolderMonitor
+        monitor = FolderMonitor(self.dashboard.config, Path(self.folder.name), collect=lambda *args: None)
+        self.dashboard.folders = monitor
+        try:
+            self.assertEqual(self.request('GET', '/api/folders')[0], 200)
+            self.assertEqual(self.request('GET', '/api/folders?path=/etc')[0], 400)
+            self.assertEqual(self.request('POST', '/api/folders/scan', '{}')[0], 403)
+            _, data = self.request('GET', '/api/session')
+            headers = {'Origin':self.origin, 'X-Dashboard-Token':json.loads(data)['token']}
+            self.assertEqual(self.request('POST', '/api/folders/scan', '{"path":"/etc"}', headers)[0], 400)
+            self.assertEqual(self.request('POST', '/api/folders/scan', '{"force":"yes"}', headers)[0], 400)
+            self.assertEqual(self.request('POST', '/api/folders/scan', '{}', headers)[0], 202)
+            self.assertEqual(self.request('POST', '/api/folders/cancel', '{}', headers)[0], 202)
+        finally:
+            monitor.close()
+
 
 if __name__ == '__main__':
     unittest.main()

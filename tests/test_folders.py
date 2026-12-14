@@ -1,0 +1,159 @@
+import tempfile
+import unittest
+import threading
+import time
+import subprocess
+import sys
+import json
+from pathlib import Path
+
+from frce_dashboard.folder_history import FolderHistory
+from frce_dashboard.folder_probe import parse_entries, pool_one
+from frce_dashboard.folders import FolderMonitor
+
+
+ROOT = '/mnt/beegfs/valkov'
+
+
+def record(path, key, allocated, modified=100):
+    return dict(kind='file', path=ROOT + '/' + path, identity=key,
+                allocated=allocated, logical=allocated * 2, modified=modified)
+
+
+class PlacementTests(unittest.TestCase):
+    def test_file_patterns_are_parsed_in_order_and_mixed_pools_excluded(self):
+        output = ('Entry type: file\nEntryID: abc\n+ Type: RAID0\n'
+                  '+ Number of storage targets: desired: 2; actual: 2\n'
+                  '+ Storage targets:\n  + 11\n  + 12\n\n')
+        entries = parse_entries(output, 1)
+        self.assertTrue(pool_one(entries[0], {11, 12}))
+        self.assertFalse(pool_one(entries[0], {11}))
+        with self.assertRaises(ValueError):
+            parse_entries(output, 2)
+        with self.assertRaises(ValueError):
+            parse_entries(output.replace('  + 12\n', ''), 1)
+
+    def test_worker_exits_cleanly_while_cancel_channel_is_still_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, 'file').write_text('data')
+            program = '''import subprocess,sys
+from frce_dashboard.folder_probe import run_probe
+original=subprocess.Popen
+def fake(argv, **kwargs):
+    script="import sys; paths=sys.stdin.read().split('\\\\0')[:-1]; print(('Entry type: file\\\\n+ Type: RAID0\\\\n+ Number of storage targets: desired: 1; actual: 1\\\\n+ Storage targets:\\\\n  + 11\\\\n')*len(paths))"
+    return original([sys.executable,'-c',script], **kwargs)
+subprocess.Popen=fake
+run_probe(SETTINGS)
+'''.replace('SETTINGS', repr(dict(root=directory, path=directory, shallow=True, targets=[11], beegfs_config='/ignored')))
+            process = subprocess.Popen([sys.executable, '-u', '-c', program], stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                for line in process.stdout:
+                    if json.loads(line).get('kind') == 'finished':
+                        break
+                self.assertEqual(process.wait(timeout=5), 0, process.stderr.read())
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.wait()
+                process.stdin.close()
+                process.stdout.close()
+                process.stderr.close()
+
+
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.db = Path(self.temp.name) / 'folders.sqlite'
+        self.history = FolderHistory(self.db, ROOT, 'test-scope')
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def scan(self, when, files, gaps=None, state='complete'):
+        scan = self.history.begin(when)
+        self.history.add_files(scan, files)
+        self.history.finish(scan, when + 60, state, gaps or [])
+        return scan
+
+    def test_deduplicates_hardlinks_by_canonical_path_and_keeps_exact_bytes(self):
+        self.scan(1_000_000, [record('b/link', 'same', 2**54),
+                              record('a/original', 'same', 2**54),
+                              record('a/sparse', 'sparse', 4096)])
+        view = self.history.view(ROOT)
+        self.assertEqual(int(view['tree']['bytes']), 2**54 + 4096)
+        self.assertEqual(view['tree']['files'], 2)
+        a = self.history.view(ROOT + '/a')['tree']
+        self.assertEqual(int(a['direct_bytes']), 2**54 + 4096)
+        self.assertIsNone(view['baseline'])
+        self.assertEqual(view['history_state'], 'building')
+
+    def test_comparison_handles_new_deleted_and_shrinking_directories(self):
+        start = 2_000_000
+        self.scan(start, [record('old/file', 'old', 400), record('grow/file', 'g', 100)])
+        self.scan(start + 7*86400, [record('new/file', 'n', 200), record('grow/file', 'g', 500)])
+        view = self.history.view(ROOT)
+        changes = {row['path']: row['delta'] for row in view['changes']}
+        self.assertEqual(changes[ROOT + '/old'], '-400')
+        self.assertEqual(changes[ROOT + '/grow'], '400')
+        self.assertEqual(changes[ROOT + '/new'], '200')
+        self.assertEqual(view['history_state'], 'ready')
+
+    def test_permission_gap_never_becomes_zero_or_growth(self):
+        start = 3_000_000
+        self.scan(start, [record('private/file', 'p', 400), record('public/file', 'u', 100)])
+        self.scan(start + 7*86400, [record('public/file', 'u', 200)],
+                  [dict(path=ROOT + '/private', message='Permission denied')], 'partial')
+        view = self.history.view(ROOT)
+        changes = {row['path']: row['delta'] for row in view['changes']}
+        self.assertIsNone(changes[ROOT + '/private'])
+        self.assertEqual(changes[ROOT + '/public'], '100')
+        self.assertFalse(view['tree']['complete'])
+
+    def test_cancelled_scan_does_not_replace_last_measurement_and_restart_keeps_it(self):
+        self.scan(4_000_000, [record('kept/file', 'k', 500)])
+        self.scan(4_001_000, [], state='cancelled')
+        reloaded = FolderHistory(self.db, ROOT, 'test-scope')
+        self.assertEqual(reloaded.view(ROOT)['tree']['bytes'], '500')
+
+    def test_outside_paths_and_invalid_sizes_are_rejected(self):
+        scan = self.history.begin(5_000_000)
+        bad = record('../outside', 'x', 10)
+        with self.assertRaises(ValueError):
+            self.history.add_files(scan, [bad])
+        with self.assertRaises(ValueError):
+            self.history.add_files(scan, [record('a', 'x', -1)])
+
+    def test_scope_changes_and_stale_baselines_do_not_generate_deltas(self):
+        self.scan(6_000_000, [record('a/file', 'a', 10)])
+        self.scan(6_000_000 + 10*86400, [record('a/file', 'a', 20)])
+        self.assertIsNone(self.history.view(ROOT)['baseline'])
+        changed = FolderHistory(self.db, ROOT, 'different-scope')
+        self.assertIsNone(changed.view(ROOT)['tree'])
+
+
+class MonitorTests(unittest.TestCase):
+    def test_single_scan_daily_cadence_and_cancel_across_instances(self):
+        with tempfile.TemporaryDirectory() as directory:
+            entered = threading.Event()
+            def collect(config, stopped, emit):
+                entered.set()
+                emit(record('a/file', 'a', 50))
+                while not stopped():
+                    time.sleep(.01)
+            config = dict(beegfs_path=ROOT, hosts={'storage':'frce-xfer'},
+                          beegfs_config='/etc/beegfs/beegfs-client.conf', service_account='cryosparc')
+            monitor = FolderMonitor(config, Path(directory), collect=collect)
+            other = FolderMonitor(config, Path(directory), collect=collect)
+            self.assertTrue(monitor.start())
+            self.assertTrue(entered.wait(2))
+            self.assertFalse(other.start(True))
+            other.cancel()
+            monitor.close()
+            self.assertEqual(monitor.status()['state'], 'cancelled')
+            self.assertFalse(other.start())
+            self.assertIsNone(monitor.view()['tree'])
+
+
+if __name__ == '__main__':
+    unittest.main()
