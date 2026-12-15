@@ -1,7 +1,7 @@
 # Automatic folder continuation
 
-Approved and verified 15 December 2026. Build `0d73ccaf3668eb20bfaa` was tested
-at `http://127.0.0.1:8766` while the existing production scan kept running.
+Approved and verified 15 December 2026. Build `b538f777330d84e63bc5` was tested
+at `http://127.0.0.1:8767` while the existing production scan kept running.
 
 An unfinished indexed scan now exposes `scan.resume_at` after a timed-out batch.
 The next batch becomes eligible one minute after the previous batch finishes.
@@ -11,18 +11,20 @@ Both automatic controls must remain enabled. Visibility and checkbox state
 are checked again after obtaining the session token, before sending the request.
 
 Completed scans return to daily scheduling. Cancellation stops continuation,
-including cancellation received as the batch reaches its deadline. Failed or
+including cancellation received as the batch reaches its deadline, during
+partial-result publication, or after the batch has paused. A matching persisted
+cancel marker also prevents continuation across service restarts. Failed or
 interrupted scans and completed observations with coverage gaps do not enter
 the continuation loop. The next daily update or a manual request can retry.
 The initial index and full verification still retain their durable work queues.
 
 Verification:
 
-- 108 Python tests passed; compileall passed.
+- 110 Python tests passed; compileall passed.
 - Eight JavaScript unit tests passed.
 - Chrome checks passed at 320/768/1024/1440 pixels with no unexpected console
   errors. New scenarios cover the pause label, resume button, delay, automatic
-  resume requests, both pause controls, cancellation, hidden tabs, and continuation
+  resume requests, both pause controls, cancellation of paused work, hidden tabs, and continuation
   when the tab becomes visible again. [Results](browser-results.json).
 - The backend regression failed before implementation, then passed: a saved
   child directory continues after one minute across monitor recreation, without

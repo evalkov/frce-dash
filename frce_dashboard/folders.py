@@ -45,6 +45,8 @@ class FolderMonitor:
         status['running'] = status['state'] == 'running' and locked
         if status['state'] == 'running' and not locked:
             status['state'] = 'interrupted'
+        if status['state'] == 'partial' and self._cancelled(status.get('token')):
+            status['state'] = 'cancelled'
         # Partial + active index means a timed-out batch with durable work left.
         # Completed coverage gaps and explicit cancellation keep the daily cadence.
         status['resume_at'] = None
@@ -98,19 +100,23 @@ class FolderMonitor:
             return True
 
     def cancel(self):
-        status = self.status()
-        if status.get('running'):
-            atomic_json(self.cancel_path, dict(token=status['token']))
+        with self.mutex:
+            status = self.status()
+            if status.get('running') or status.get('resume_at') is not None:
+                atomic_json(self.cancel_path, dict(token=status['token']))
+
+    def _cancelled(self, token):
+        try:
+            return bool(token) and json.loads(self.cancel_path.read_text()).get('token') == token
+        except (OSError, ValueError):
+            return False
 
     def _run(self, descriptor, state):
         scan = None
         batch, gaps = [], {}
         last_checkpoint = [0]
         def stopped():
-            try:
-                return json.loads(self.cancel_path.read_text()).get('token') == state['token']
-            except (OSError, ValueError):
-                return False
+            return self._cancelled(state['token'])
 
         def emit(event):
             kind = event.get('kind')
@@ -182,9 +188,16 @@ class FolderMonitor:
             if scan is not None:
                 self.history.finish(scan, state='error')
         finally:
-            state.update(running=False, updated=time.time(), finished_at=iso(time.time()))
-            atomic_json(self.progress_path, state)
-            os.close(descriptor)
+            try:
+                if stopped() and state['state'] != 'cancelled':
+                    state['state'] = 'cancelled'
+                    state.pop('error', None)
+                    if scan is not None:
+                        self.history.finish(scan, state='cancelled')
+                state.update(running=False, updated=time.time(), finished_at=iso(time.time()))
+                atomic_json(self.progress_path, state)
+            finally:
+                os.close(descriptor)
 
     def close(self):
         if self.thread and self.thread.is_alive():

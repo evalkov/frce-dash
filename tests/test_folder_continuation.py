@@ -83,6 +83,37 @@ class ContinuationTests(unittest.TestCase):
         self.assertIsNone(self.monitor.view()['scan']['resume_at'])
         self.assertFalse(self.monitor.start())
 
+    def test_cancel_during_timeout_publication_stops_continuation(self):
+        def collect(config, index, stopped, emit, full=False):
+            index.begin([11], [SCOPE])
+            emit(dict(kind='progress', path=ROOT, completed=0, total=1, mode='full'))
+            raise TimeoutError('Folder update reached its two-hour budget')
+        publish = self.monitor.history.publish_index
+        running = []
+        def cancel_while_publishing(*args, **kwargs):
+            running.append(self.monitor.running)
+            self.monitor.cancel()
+            return publish(*args, **kwargs)
+        with patch('frce_dashboard.folders.collect_indexed', collect), patch.object(self.monitor.history, 'publish_index', cancel_while_publishing):
+            self.assertTrue(self.monitor.start())
+            self.monitor.thread.join(timeout=3)
+        self.assertEqual(running, [True])
+        self.assertEqual(self.monitor.status()['state'], 'cancelled')
+        self.assertIsNone(self.monitor.view()['scan']['resume_at'])
+        self.assertIsNone(self.monitor.history.view()['observation'])
+        self.assertFalse(self.monitor.start())
+
+    def test_cancel_already_paused_batch_survives_service_restart(self):
+        self.monitor.index.begin([11], [SCOPE])
+        self.monitor.progress_path.write_text(json.dumps(dict(state='partial', token='previous-batch',
+            started=time.time()-7200, updated=time.time()-61)))
+        self.assertIsNotNone(self.monitor.view()['scan']['resume_at'])
+        self.monitor.cancel()
+        restored = FolderMonitor(CONFIG, Path(self.temp.name))
+        self.assertEqual(restored.status()['state'], 'cancelled')
+        self.assertIsNone(restored.view()['scan']['resume_at'])
+        self.assertFalse(restored.start())
+
 
 if __name__ == '__main__':
     unittest.main()

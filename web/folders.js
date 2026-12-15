@@ -34,7 +34,8 @@ export function startFolders() {
     scan.textContent=continuing ? 'Resume scan' : 'Update folders';
     scan.disabled=!!state.running;
     full.disabled=!!state.running;
-    cancel.hidden=!state.running;
+    cancel.hidden=!state.running && !continuing;
+    cancel.textContent=continuing ? 'Cancel continuation' : 'Cancel scan';
     const parts=[];
     if(error) parts.push(el('p',{class:'warning-text'},error));
     if(state.running) {

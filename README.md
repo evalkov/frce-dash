@@ -24,7 +24,8 @@ pause while the dashboard is visible and both automatic controls are enabled.
 Completed directory work persists across batches and local service restarts.
 **Cancel scan** stops continuation; the next daily update or a manual request
 can resume later. Unchecking either automatic control pauses new batches.
-The panel labels a time-limit pause explicitly and offers **Resume scan**.
+The panel labels a time-limit pause explicitly and offers **Resume scan** and
+**Cancel continuation**.
 Partial maps appear at checkpoints; unchecked or unreadable areas are
 listed in Coverage gaps. An older scan already in progress can finish normally,
 but its aggregates do not replace the initial indexing pass.

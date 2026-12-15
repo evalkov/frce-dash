@@ -84,6 +84,7 @@ socket.addEventListener('message', event => {
         if(route==='/api/folders/scan' && folderResumeFixture==='ready') {
           folderResumeFixture=null;folderRunningFixture=true;
         }
+        if(route==='/api/folders/cancel' && folderResumeFixture) folderResumeFixture='cancelled';
         const body=route==='/api/status' ? fixture : route==='/api/folders' ? folderFixture(message.params.request.url) : route==='/api/session' ? {token:'browser-fixture-token',app_id:'frce-dashboard-v1'} : {started:[]};
         if(route==='/api/folders' && holdNextFolderRead) {
           heldFolderResponse={requestId,body};holdNextFolderRead=false;return;
@@ -297,6 +298,13 @@ try {
   await delay(200);
   assert.equal(folderPosts().length,beforeContinuation,'Continuation must wait for its due time');
   await screenshot('folders-paused-fixture',true);
+  assert.equal(await evaluate("document.querySelector('#folder-cancel').textContent"),'Cancel continuation');
+  await click('#folder-cancel');
+  await until("document.querySelector('#folder-progress').textContent.includes('Scan cancelled')");
+  assert.equal(folderPosts().length,beforeContinuation,'A paused continuation can be cancelled');
+  folderResumeFixture='waiting';
+  await click('.folder-breadcrumbs button:nth-of-type(2)');
+  await until("document.querySelector('#folder-scan').textContent==='Resume scan'");
   await click('#folder-daily');
   folderResumeFixture='ready';
   await evaluate("document.dispatchEvent(new Event('visibilitychange'))");
