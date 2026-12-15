@@ -53,6 +53,11 @@ remote files; no whole-lab speedup is claimed. Final independent review approved
 - [x] Show the time-limit pause, saved progress, resume control and automatic
   continuation status. Request continuation only while visible with both
   automatic controls enabled, including a visibility recheck after authentication.
-- [ ] Verify backend scheduling, browser pause/visibility/cancellation behavior,
+- [x] Verify backend scheduling, browser pause/visibility/cancellation behavior,
   review and publish the change, and reopen the updated dashboard while the
   current batch keeps running.
+
+Completed: 110 Python tests, eight JavaScript tests and Chrome checks passed.
+Independent review approved `8635d82` after the publication and paused-cancellation
+regressions were fixed. Final dashboard: `http://127.0.0.1:8767/#folders-panel`.
+See [continuation verification](../docs/verification/folder-continuation.md).

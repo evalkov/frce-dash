@@ -38,3 +38,9 @@ The production batch was not cancelled or restarted to deploy the change. At
 the post-test check it had processed 79,516 discovered directories with a fresh
 heartbeat. A live two-hour cutoff was not forced; timed-out-state compatibility
 is covered by the monitor regression and browser fixtures.
+
+Independent review approved `8635d820fe5fb7613bdd5fc9953b4dd924a78ac9` after
+the cancellation findings were fixed, with 30 focused Python and eight
+JavaScript tests passing on that clean ref. The final dashboard was reopened
+on port 8767 with all five status sources healthy and the unchanged running
+batch at 84,651 processed directories.
