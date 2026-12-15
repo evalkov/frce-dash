@@ -1,0 +1,98 @@
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from frce_dashboard.collector import load_config
+from frce_dashboard.sources import Sources
+
+
+class ProjectHintsTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve() / 'lab'
+        (self.root / 'cryoem').mkdir(parents=True)
+        self.config = dict(load_config(Path(__file__).resolve().parents[1] / 'config.json'),
+                           beegfs_path=str(self.root))
+        self.sources = Sources(self.config)
+
+    def probe(self):
+        argv = dict(self.sources.commands('quotas'))['project_hints']
+        self.assertEqual(argv[:3], ['python3', '-I', '-c'])
+        return subprocess.check_output(argv, text=True, timeout=5)
+
+    def hints(self):
+        return self.sources._parse('quotas', 'project_hints', self.probe())
+
+    def test_only_immediate_recent_project_folders_are_ranked(self):
+        (self.root/'cryoem'/'CS-project'/'new-job').mkdir(parents=True)
+        (self.root/'__pycache__').mkdir()
+        (self.root/'file').touch()
+        (self.root/'alias').symlink_to(self.root/'cryoem'/'CS-project')
+        now = int(time.time())
+        for name, age in [('cryoem/CS-project', 30), ('old', 8*86400), ('future', -3600), ('active', 50)]:
+            folder = self.root/name
+            folder.mkdir(exist_ok=True)
+            os.utime(folder, (now-age, now-age))
+        hints = self.hints()
+        self.assertEqual(hints['root'], str(self.root))
+        self.assertEqual([r['path'] for r in hints['rows']], [str(self.root/'cryoem/CS-project'), str(self.root/'active')])
+        self.assertEqual(hints['rows'][0]['modified_at'], datetime.fromtimestamp(now-30, timezone.utc).isoformat())
+        self.assertFalse(hints['partial'])
+
+    def test_five_newest_survive_and_symlinked_scope_is_never_traversed(self):
+        (self.root/'cryoem').rmdir()
+        outside = self.root.parent / 'outside'
+        (outside/'secret').mkdir(parents=True)
+        (self.root/'cryoem').symlink_to(outside)
+        for i in range(7):
+            folder = self.root / str(i)
+            folder.mkdir()
+            when = time.time() - (100 - i)
+            os.utime(folder, (when, when))
+        hints = self.hints()
+        self.assertTrue(hints['partial'])
+        self.assertEqual([Path(row['path']).name for row in hints['rows']], ['6', '5', '4', '3', '2'])
+
+    def test_entry_limit_in_one_scope_still_allows_the_other(self):
+        for i in range(513):
+            (self.root / str(i)).touch()
+        (self.root/'cryoem'/'recent').mkdir()
+        hints = self.hints()
+        self.assertTrue(hints['partial'])
+        self.assertEqual([row['path'] for row in hints['rows']], [str(self.root/'cryoem/recent')])
+
+    def test_invalid_timestamp_in_a_hint_does_not_break_the_quota_batch(self):
+        text = json.dumps(dict(root=str(self.root), partial=False, rows=[
+            dict(path=str(self.root/'project'), modified=10**400)]))
+        with self.assertRaises(ValueError):
+            self.sources._parse('quotas', 'project_hints', text)
+
+    def test_untrusted_response_cannot_escape_the_two_project_levels(self):
+        for name in ('../outside', 'cryoem', 'cryoem/p/job', 'p/job', '__pycache__'):
+            with self.subTest(name=name):
+                text = json.dumps(dict(root=str(self.root), partial=False, rows=[
+                    dict(path=str(self.root/name), modified=time.time())]))
+                with self.assertRaises(ValueError):
+                    self.sources._parse('quotas', 'project_hints', text)
+
+    @patch('frce_dashboard.sources.collect_ssh')
+    def test_failed_check_retains_hints_and_original_observation_after_restart(self, ssh):
+        (self.root/'recent').mkdir()
+        result = dict(stdout=self.probe(), exit_code=0, stderr='', timed_out=False, duration_ms=50,
+                      observed_at='2026-12-15T12:00:00+00:00')
+        ssh.return_value = {'project_hints': result}
+        previous = self.sources('quotas')
+        restarted = Sources(self.config)
+        restarted.seed({'quotas': previous})
+        result.update(exit_code=124, timed_out=True, observed_at='2026-12-15T13:00:00+00:00')
+        data = restarted('quotas')['data']
+        self.assertEqual(data['project_hints'], previous['data']['project_hints'])
+        self.assertEqual(data['checks']['project_hints']['last_success_at'], '2026-12-15T12:00:00+00:00')
+        self.assertEqual(data['checks']['project_hints']['state'], 'error')

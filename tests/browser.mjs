@@ -36,6 +36,10 @@ let folderEstimatedFixture=false, folderRunningFixture=false;
 let folderResumeFixture=null;
 let holdNextFolderRead=false, heldFolderResponse=null;
 const folderFixtureTime=Date.now();
+const rootPath='/mnt/beegfs/valkov';
+const projectFixture={root:rootPath,partial:true,estimated:false,baseline_at:null,
+  finished_at:new Date(folderFixtureTime).toISOString(),recent_since:new Date(folderFixtureTime-7*86400000).toISOString(),
+  rows:[{path:rootPath+'/cryoem/CS-not7-binders',bytes:'2199023255552',recent_bytes:'1073741824',delta:null}]};
 function folderFixture(requestUrl) {
   const root='/mnt/beegfs/valkov', unit=1024n**4n;
   const leaf=(parent,name,size)=>({path:parent+'/'+name,name,bytes:String(BigInt(size)*unit),direct_bytes:String(BigInt(size)*unit),recent_bytes:String(unit),files:12,complete:true,children:[]});
@@ -85,7 +89,9 @@ socket.addEventListener('message', event => {
           folderResumeFixture=null;folderRunningFixture=true;
         }
         if(route==='/api/folders/cancel' && folderResumeFixture) folderResumeFixture='cancelled';
-        const body=route==='/api/status' ? fixture : route==='/api/folders' ? folderFixture(message.params.request.url) : route==='/api/session' ? {token:'browser-fixture-token',app_id:'frce-dashboard-v1'} : {started:[]};
+        const body=route==='/api/status' ? fixture : route==='/api/folders' ? folderFixture(message.params.request.url)
+          : route==='/api/project-activity' ? (folderEmptyFixture ? null : projectFixture)
+          : route==='/api/session' ? {token:'browser-fixture-token',app_id:'frce-dashboard-v1'} : {started:[]};
         if(route==='/api/folders' && holdNextFolderRead) {
           heldFolderResponse={requestId,body};holdNextFolderRead=false;return;
         }
@@ -165,6 +171,12 @@ async function screenshot(name,full=false) {
 function freshFixture(snapshot) {
   const copy=structuredClone(snapshot), now=new Date().toISOString();
   copy.account='Browser test fixture';
+  const quotas=copy.sections.quotas.data;
+  quotas.usage_1={observed_at:now,requested:3,source:'members_1',used_bytes:'3298534883328',
+    baseline_at:new Date(Date.now()-5*86400000).toISOString(),matched:1,delta:'1073741824',
+    rows:[{name:copy.account,used_bytes:'2199023255552',delta:'1073741824'},
+          {name:quotas.pools['1'].service.name,used_bytes:'1099511627776',delta:null}]};
+  quotas.project_hints={root:rootPath,partial:true,rows:[{path:rootPath+'/cryoem/<img onerror=alert()>',modified_at:now}]};
   for(const section of Object.values(copy.sections)) {
     Object.assign(section,{collection_state:'ok',refreshing:false,last_success_at:now,last_attempt_at:now,diagnostics:[]});
     for(const check of Object.values(section.data?.checks || {})) Object.assign(check,{state:'ok',last_success_at:now,last_attempt_at:now,error:null});
@@ -182,6 +194,9 @@ try {
   await until("document.querySelector('#metric-cpu-allocation .metric-value')?.textContent && !document.querySelector('#metric-cpu-allocation .metric-value').textContent.includes('—')");
   const cachedRenderMs=Math.round(performance.now()-navigationStarted);
   assert(cachedRenderMs<1000,`Cached overview exceeded the 1-second target: ${cachedRenderMs}ms`);
+  await until("Date.parse(document.querySelector('#usage-time')?.dateTime) >= performance.timeOrigin - 15000 && !document.querySelector('#usage-cached')?.textContent",60000);
+  const usageRenderMs=Math.round(performance.now()-navigationStarted);
+  assert(usageRenderMs<60000,'Pool 1 estimate exceeded one minute');
   await until("document.querySelector('#connection')?.textContent === 'Sources current'",30000);
   assert.equal(await evaluate("document.querySelectorAll('.metric').length"),5);
   assert.equal(await evaluate("document.querySelectorAll('#storage-content tbody:first-of-type tr').length >= 5"),true);
@@ -242,7 +257,20 @@ try {
   await send('Page.reload');
   await until("document.querySelector('#account-label')?.textContent.includes('Browser test fixture')");
   await until("document.querySelectorAll('.sunburst-sector').length>3");
+  await until("document.querySelector('#project-content .folder-link')");
+  assert.match(await evaluate("document.querySelector('#usage-accounts').innerText"),/3.0 TiB[\s\S]*2 of 3[\s\S]*\+1.0 GiB[\s\S]*CryoSPARC[\s\S]*—/);
+  assert.match(await evaluate("document.querySelector('#project-content').innerText"),/Partial[\s\S]*1.0 GiB/);
+  assert.equal(await evaluate("document.querySelector('#project-content').innerText.includes('+1.0 GiB')"),false);
+  await click('#project-content .folder-link');
+  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov/cryoem/CS-not7-binders'");
+  await click('.folder-breadcrumbs button:nth-of-type(2)');
+  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov'");
   assert.equal(await evaluate("document.querySelector('#folders-content').textContent.includes('−1.0 TiB')"),true);
+  projectFixture.baseline_at=new Date(folderFixtureTime-2*86400000).toISOString();
+  projectFixture.rows[0].delta='536870912';
+  await click('#refresh');
+  await until("document.querySelector('#project-content').innerText.includes('+512.0 MiB')");
+  assert.match(await evaluate("document.querySelector('#project-content').innerText"),/Net since/);
   await send('DOM.enable');
   const {root:domRoot}=await send('DOM.getDocument');
   const {nodeId:cryoNode}=await send('DOM.querySelector',{nodeId:domRoot.nodeId,selector:'path[data-folder-path="/mnt/beegfs/valkov/cryoem"]'});
@@ -330,6 +358,8 @@ try {
   folderEmptyFixture=true;
   await send('Page.reload');
   await until("document.querySelector('#folder-results')?.textContent.includes('starts with an inventory')");
+  await until("document.querySelector('#project-hints')?.textContent.includes('cryoem/<img onerror=alert()>')");
+  assert.equal(await evaluate("document.querySelectorAll('#project-hints img, #project-content .folder-link').length"),0);
   folderEmptyFixture=false;
   folderHistoryFixture=true;
   await send('Page.reload');
@@ -394,6 +424,7 @@ try {
   offlineFixture=true;
   await click('#refresh');
   await until("document.querySelector('#connection').textContent==='Local service offline'");
+  assert.match(await evaluate("document.querySelector('#usage-cached').textContent"),/cached/i);
   await delay(1800);
   assert.equal(await evaluate("document.querySelector('#connection').textContent"),'Local service offline');
   assert.equal(await evaluate("document.querySelector('#notice').textContent.includes('cached')"),true);
@@ -457,7 +488,7 @@ try {
 
   const unexpectedErrors=errors.filter(error=>!error.includes('net::ERR_CONNECTION_REFUSED'));
   assert.deepEqual(unexpectedErrors,[],'Only the deliberate offline fixture may produce network errors');
-  const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,
+  const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,usageRenderMs,
     fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','automatic folder continuation','continuation delay','continuation pause controls','cancel stops continuation','hidden tab blocks continuation'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');

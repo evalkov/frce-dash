@@ -12,6 +12,8 @@ from .slurm import normalize_nodes, normalize_jobs, normalize_policy, payload_ro
 from .beegfs import (parse_pools, parse_targets, parse_nodes, parse_mirrors, parse_quota,
                      summarize_beegfs, summarize_quotas)
 from .filesystems import probe_argv, parse_filesystem, summarize_filesystems
+from .member_quota import member_probe_argv, parse_member_quota
+from .project_hints import project_hints_argv, parse_project_hints
 
 
 class Sources:
@@ -38,6 +40,8 @@ class Sources:
                     pools='pools', storage_targets='targets', metadata_targets='metadata', metadata_nodes='metadata_nodes',
                     management='management', mirrors='mirror_groups', mount='mount').items()}
             elif group == 'quotas':
+                candidates['members_1'] = data.get('members_1')
+                candidates['project_hints'] = data.get('project_hints')
                 for pool, scopes in data.get('pools', {}).items():
                     if scopes.get('you') is not None and scopes.get('service') is not None:
                         candidates[f'users_{pool}'] = [scopes['you'], scopes['service']]
@@ -77,6 +81,8 @@ class Sources:
                 prefix = base + ['--getquota', f'--storagepoolid={pool}']
                 commands.extend([(f'users_{pool}', prefix + ['--uid', '--list', f"{account},{self.config['service_account']}", '--csv']),
                                  (f'group_{pool}', prefix + ['--gid', self.config['lab_group'], '--csv'])])
+            commands.append(('members_1', member_probe_argv(self.config, base)))
+            commands.append(('project_hints', project_hints_argv(self.config['beegfs_path'])))
             return commands
         raise ValueError('Unknown collector')
 
@@ -127,6 +133,10 @@ class Sources:
                            mirrors=parse_mirrors, mount=parse_filesystem)
             return parsers[key](text)
         elif group == 'quotas':
+            if key == 'members_1':
+                return parse_member_quota(text, self.config)
+            if key == 'project_hints':
+                return parse_project_hints(text, self.config['beegfs_path'])
             names = [self.config['lab_group']] if key.startswith('group_') else [self.config['account'], self.config['service_account']]
             return parse_quota(text, names)
         elif group == 'filesystems':
@@ -173,6 +183,8 @@ class Sources:
                 diagnostics.extend(data.pop('diagnostics'))
             elif group == 'quotas':
                 data = summarize_quotas(observations, self.config)
+                data['members_1'] = deepcopy(observations.get('members_1'))
+                data['project_hints'] = deepcopy(observations.get('project_hints'))
                 diagnostics.extend(data.pop('diagnostics'))
             elif group == 'filesystems':
                 data = summarize_filesystems(observations, self.config['locations'])

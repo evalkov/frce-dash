@@ -1,0 +1,45 @@
+# Quick Pool 1 estimate
+
+Checked on December 15, 2026 with build `191d82e3071e20b7feb8`. The goal was
+to show a useful reading within a minute even during a long inventory. The
+initial inventory was still incomplete after more than 24 hours of elapsed
+time over several batches. It had already required over 23 million placement
+checks. A size cutoff would still require identifying the files in each folder.
+
+| Check | Observed time |
+| --- | ---: |
+| Existing quota check before adding the two probes, one reading | 1.62 s |
+| Combined quota and shallow project batch, isolated probe | 1.41 s |
+| Live data from an empty cache alongside the other collectors | 2.24 s |
+| Chrome with an empty cache and the detailed folder request held open | 3.07 s |
+| Chrome on the running dashboard, cached overview | 0.26 s |
+| Chrome on the running dashboard, updated account panel | 4.67 s |
+| Local project lookup across ten reads, median / maximum | 0.46 ms / 46.90 ms |
+
+These are individual observations on this Mac. Network and storage conditions
+vary. The combined check uses the existing SSH batch. The project ranking
+reads indexed directory rows in local history. A busy database gives up the
+read after 250 ms and the page retries on the next visible poll.
+
+The cold browser check used a temporary empty cache, live status collectors,
+an empty folder history and a held folder response. Chrome displayed the
+account subtotal and recent directory names while the folder request was
+still pending. No inventory was started by that check. The live browser run
+used the existing inventory. Both checks reported five of nine accounts.
+
+The December 10 owner and service readings were imported once from a local
+assessment after checking the command result, account names and numeric IDs.
+The original timestamp was retained. Neither the raw assessment nor the
+private history is included in the repository. A fresh installation builds
+its own history.
+
+## Regression checks
+
+Run the [verification commands](../../README.md#verification-and-development)
+against the local service. The 135 Python tests and eight JavaScript tests
+passed. The browser suite checks the one-minute budget, partial accounts,
+unavailable baselines, signed project changes, safe rendering of folder names,
+drill-down, offline labels, hidden tabs and responsive layouts from 320 to
+1440 pixels. The Python tests cover omitted accounts, duplicate identities,
+changes in membership, stale checks, locked history, missing coverage and
+unfinished scans.

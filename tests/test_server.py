@@ -145,9 +145,12 @@ class HTTPTests(unittest.TestCase):
 
     def test_folder_endpoints_validate_actions_and_paths(self):
         from frce_dashboard.folders import FolderMonitor
+        self.assertEqual(self.request('GET', '/api/project-activity'), (200, b'null'))
         monitor = FolderMonitor(self.dashboard.config, Path(self.folder.name), collect=lambda *args: None)
         self.dashboard.folders = monitor
         try:
+            self.assertEqual(self.request('GET', '/api/project-activity'), (200, b'null'))
+            self.assertFalse(monitor.running)
             self.assertEqual(self.request('GET', '/api/folders')[0], 200)
             self.assertEqual(self.request('GET', '/api/folders?path=/etc')[0], 400)
             self.assertEqual(self.request('POST', '/api/folders/scan', '{}')[0], 403)

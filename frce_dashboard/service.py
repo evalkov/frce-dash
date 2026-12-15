@@ -9,6 +9,7 @@ from pathlib import Path
 import threading
 import time
 
+from .account_usage import account_usage
 from .collector import atomic_json
 
 
@@ -71,7 +72,8 @@ class Dashboard:
         self.last_seen = self.clock()
 
     def refresh(self, force: bool = False, groups: list[str] | None = None) -> list[str]:
-        groups = list(GROUPS) if groups is None else groups
+        # Let the fast usage estimate compete for one of the first two SSH slots.
+        groups = sorted(GROUPS, key=lambda name: name != 'quotas') if groups is None else groups
         if not isinstance(force, bool) or not isinstance(groups, list) or any(g not in GROUPS for g in groups):
             raise ValueError('Unknown collector or invalid refresh request')
         started = []
@@ -95,6 +97,8 @@ class Dashboard:
             result = self.collect(group)
             if result.get('collection_state') not in ('ok', 'partial', 'error', 'unavailable'):
                 raise ValueError('Invalid normalized collector response')
+            if group == 'quotas' and result.get('data') is not None:
+                result['data']['usage_1'] = account_usage(result['data'], self.cache_path, self.config_id)
         except Exception as exc:
             result = dict(collection_state='error', data=None, diagnostics=[str(exc) or type(exc).__name__])
         with self.lock:

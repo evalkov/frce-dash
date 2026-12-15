@@ -1,5 +1,31 @@
-import {el,bytes,count,dateTime,age,badge,muted,table,disclosure} from './ui.js';
+import {el,bytes,count,dateTime,age,badge,muted,table,disclosure,observedTime,shortDate} from './ui.js';
 import {renderSunburst,signedBytes} from './sunburst.js';
+
+function projectSummary(report,select) {
+  const heading=el('div',{class:'usage-heading'},el('h2',{},'Pool 1 · Project activity'));
+  if(!report?.rows?.length) return [heading,muted('Project sizes will appear after the first folder measurements. Directory changes can give earlier clues.')];
+  const {root,partial,estimated,finished_at,baseline_at,recent_since,oldest_check}=report;
+  const compare=Boolean(baseline_at);
+  heading.append(el('span',{class:'project-stamp'},badge(partial ? 'Partial' : estimated ? 'Estimate' : 'Measured',partial ? 'warning' : 'neutral'),
+    observedTime(finished_at,{class:'source-stamp'})));
+  const columns=['Project','Indexed size','Recent files'];
+  if(compare) columns.push(`Net since ${shortDate(baseline_at)}`);
+  const rows=report.rows.slice(0,5).map(row=>{
+    const button=el('button',{type:'button',class:'folder-link',id:`project-${encodeURIComponent(row.path)}`,
+      title:row.path,onclick:()=>select(row.path)},row.path.slice(root.length+1));
+    const cells=[button,bytes(row.bytes),el('strong',{},bytes(row.recent_bytes))];
+    if(compare) cells.push(el('span',{class:BigInt(row.delta || 0)>0n ? 'usage-increase' : '',
+      title:row.delta==null ? 'Coverage incomplete' : dateTime(baseline_at)},signedBytes(row.delta)));
+    return cells;
+  });
+  const dates=`${shortDate(recent_since)}–${shortDate(finished_at)}`;
+  return [heading,
+    el('p',{class:'help',title:`${dateTime(recent_since)} – ${dateTime(finished_at)}`},
+      `Files modified ${dates} count at their full size, even for small edits. `,
+      !compare ? 'Net growth needs two comparable scans.' : estimated ? 'Net changes include cached measurements.' : '',
+      oldest_check ? ` Oldest folder check ${shortDate(oldest_check)}.` : ''),
+    table(columns,rows,'Pool 1 project activity')];
+}
 
 export function startFolders() {
   const host=document.getElementById('folders-content');
@@ -179,14 +205,42 @@ export function startFolders() {
     if(focused) document.getElementById(focused)?.focus({preventScroll:true});
   }
 
+  let projectSignature='', checkingProjects=false;
+  async function readProjects() {
+    if(checkingProjects) return;
+    checkingProjects=true;
+    const warning=document.getElementById('project-warning');
+    try {
+      const response=await fetch('/api/project-activity',{cache:'no-store',signal:AbortSignal.timeout(3000)});
+      if(!response.ok) throw new Error();
+      const report=await response.json();
+      if(report?.unavailable) throw new Error();
+      warning.textContent='';
+      const signature=JSON.stringify(report);
+      if(projectSignature===signature) return;
+      const container=document.getElementById('project-content');
+      const focus=container.contains(document.activeElement) && document.activeElement.id;
+      container.replaceChildren(...projectSummary(report,async next=>{
+        await select(next);
+        document.getElementById('folders-panel').scrollIntoView();
+      }));
+      if(focus) document.getElementById(focus)?.focus({preventScroll:true});
+      projectSignature=signature;
+    } catch {
+      warning.textContent=projectSignature ? 'Showing the last saved project snapshot. Retrying…' : 'Project snapshot unavailable. Retrying…';
+    } finally {checkingProjects=false;}
+  }
+
   async function tick() {
     if(document.hidden) return;
+    readProjects();
     await read();
     const due=data?.scan?.resume_at ?? ((data?.scan?.started || 0)+86400);
     if(!document.hidden && daily.checked && document.getElementById('auto-refresh').checked && !data?.scan?.running &&
        Date.now()/1000>=due) await action('scan');
   }
   daily.addEventListener('change',()=>{showProgress();if(daily.checked) tick();});
+  document.getElementById('refresh').addEventListener('click',readProjects);
   document.getElementById('auto-refresh').addEventListener('change',()=>{showProgress();});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden) tick();});
   setInterval(tick,15000);

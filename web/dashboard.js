@@ -1,6 +1,6 @@
 import {el, count, bytes, age, fresh, stamp, metric, badge, dateTime} from './ui.js';
 import {computeSummary, renderCompute} from './compute.js';
-import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth} from './storage.js';
+import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, updateUsageAge} from './storage.js';
 import {startFolders} from './folders.js';
 
 let token = null, status = null, pending = false, signature = '';
@@ -25,6 +25,7 @@ function render() {
     metric(`Pool 1 · ${poolCapacityLabel(pool)}`, pool?.free_bytes == null ? '—' : `≈ ${bytes(pool.free_bytes)}`, `${pool?.reported_count ?? '—'} / ${pool?.expected_count ?? '—'} SSD targets · ${poolCapacityLabel(pool)==='shared free' ? 'shared by all users' : 'effective capacity unverified'}`, '#pool-panel'),
     metric('Pool 1 · your usage', bytes(own?.used_bytes), quotaLabel(own), '#pool-panel'));
   byId('compute-content').replaceChildren(renderCompute(status, view, render));
+  renderUsage(status);
   byId('pool-content').replaceChildren(renderPool(status));
   byId('storage-content').replaceChildren(renderStorage(status));
   byId('health-content').replaceChildren(renderHealth(status));
@@ -70,6 +71,7 @@ function updateFreshness() {
   byId('storage-stamp').textContent = stamp(status.sections.filesystems);
   byId('health-stamp').textContent = stamp(status.sections.beegfs);
   document.querySelectorAll('time[data-relative-time]').forEach(node => { node.textContent=age(node.dateTime); });
+  updateUsageAge(status.sections.quotas, serviceOnline);
   const quotaAge = byId('quota-age-qualifier');
   if (quotaAge) quotaAge.textContent=serviceOnline && fresh(status.sections.quotas) ? '' : ' · incomplete or cached check';
   const policyAge = byId('policy-freshness');

@@ -5,9 +5,11 @@ import json
 import mimetypes
 from pathlib import Path
 import secrets
+import sqlite3
 import threading
 from urllib.parse import urlsplit, parse_qs
 
+from .project_activity import project_activity
 from .service import Dashboard
 
 
@@ -59,6 +61,14 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                 return self.send_json(200, dict(token=token, app_id='frce-dashboard-v1', config_id=dashboard.config_id))
             if path == '/api/status':
                 return self.send_json(200, dashboard.snapshot())
+            if path == '/api/project-activity':
+                if not getattr(dashboard, 'folders', None):
+                    return self.send_json(200, None)
+                try:
+                    return self.send_json(200, project_activity(dashboard.folders.history))
+                except sqlite3.Error:
+                    # A scan may be publishing. Keep the last visible ranking and retry.
+                    return self.send_json(200, dict(unavailable=True))
             if path == '/api/folders':
                 if not getattr(dashboard, 'folders', None):
                     return self.send_json(200, dict(tree=None, scan=dict(state='disabled', running=False)))

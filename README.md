@@ -4,6 +4,43 @@ Double-click **[Open FRCE Dashboard.command](Open%20FRCE%20Dashboard.command)** 
 
 The page shows CPU/GPU allocation and maintenance, your allocations and reported policy limits, Pool 1 SSD capacity and ownership quotas, five storage locations, and observed BeeGFS health. Expand the node, target, quota, location and collection details to see the evidence behind each reading.
 
+## Quick Pool 1 estimate
+
+The dashboard aims to show a live reading within one minute of opening.
+[Timing and coverage checks](docs/verification/quick-usage.md) include a
+start without any saved readings.
+
+**Lab accounts** shows the Pool 1 space owned by the lab accounts BeeGFS
+reported, including CryoSPARC when available. It checks the configured owner's
+account, the service account and the lab group's listed members in a single
+query. The count beside the subtotal shows coverage. An omitted account has
+unknown usage. If the member check fails, an independent current reading for
+the owner and service account can supply a narrower subtotal.
+
+This is an ownership estimate across the pool. It can include files outside
+the lab folder and miss files owned by others. The lab group quota overlaps
+individual accounts and stays separate. Only accounts with the same username
+and UID on both dates contribute to the net change. A dash means there is no
+comparable reading. The comparison favors a week-old reading, then a shorter
+span of at least one hour. The date shown is the actual baseline.
+
+**Project activity** ranks top-level lab directories and individual projects
+under `cryoem/` from the latest saved Pool 1 inventory. Select a project to
+open its folder map. Positive net changes rank first when comparable daily
+scans exist, followed by space in recently modified files. The panel shows
+the comparison date, using a shorter period when weekly history is missing.
+Incomplete indexing or coverage gaps suppress affected changes. A small
+edit counts the file's entire allocation in **Recent files**, so use this
+column to find projects worth investigating.
+
+**Directory changes** also works before the first folder snapshot. It checks
+up to 512 immediate entries each at the lab root and under `cryoem/` and
+lists recent directory changes across all pools. Creation, deletion and
+renaming can all change these timestamps. Activity further down a directory
+tree can be missed. The quick checks require no recursive scan.
+
+## Detailed folder inventory
+
 The **Valkov lab / Pool 1 folders** panel adds a clickable sunburst and folder
 tables for all owners under `/mnt/beegfs/valkov`, including CryoSPARC. Select a
 sector or folder to drill down; use the breadcrumbs to return. The ranking
@@ -117,7 +154,8 @@ The [10 December quota assessment](docs/quota-assessment-2026-12-10.md) establis
 | Slurm allocations | 60 seconds |
 | BeeGFS targets and health | 120 seconds |
 | Filesystem locations | 120 seconds |
-| BeeGFS ownership quotas | 300 seconds |
+| BeeGFS ownership quotas and directory changes | 300 seconds |
+| Project activity from the local inventory | 15 seconds |
 | Partition/access/QoS metadata | 600 seconds |
 
 Opening the page or pressing Refresh requests every source, with a 15-second minimum between repeat queries. Tabs share collection work. Unchecking Auto-refresh pauses remote requests while retaining a local status heartbeat. Hidden tabs stop polling and refresh requests; returning to an active tab checks due sources if Auto-refresh is enabled.
@@ -133,8 +171,13 @@ The status collectors save their latest normalized snapshot, with user-only perm
 
 ```text
 ~/Library/Caches/FRCE Dashboard/latest.json
+~/Library/Caches/FRCE Dashboard/latest-pool1-<configuration>.sqlite
 ~/Library/Caches/FRCE Dashboard/service-<port>.log
 ```
+
+The private Pool 1 database keeps 30 days of successful account readings,
+pruned on each new sample. It records the observation time, username, UID
+and byte count. Each dashboard configuration has its own history.
 
 Folder observations live in a separate `folders-<scope>/history.sqlite` beneath
 that cache directory. Directory history is pruned to 30 days when scans are

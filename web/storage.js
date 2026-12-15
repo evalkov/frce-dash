@@ -1,4 +1,57 @@
-import {el, bytes, count, percent, fresh, badge, empty, muted, table, disclosure, observedTime} from './ui.js';
+import {el, bytes, count, percent, fresh, badge, empty, muted, table, disclosure, observedTime, dateTime, shortDate} from './ui.js';
+import {signedBytes} from './sunburst.js';
+
+export function updateUsageAge(section, online) {
+  const checks=section.data?.checks;
+  for(const [id,key] of [['usage-cached',section.data?.usage_1?.source],['hints-cached','project_hints']]) {
+    const label=document.getElementById(id), check=checks?.[key];
+    if(!label) continue;
+    const current=online && section.collection_state!=='error' && check?.state==='ok' &&
+      Date.now()-Date.parse(check.last_success_at)<=2000*section.cadence_seconds;
+    label.textContent=current ? '' : 'Cached · ';
+  }
+}
+
+function projectHints(data) {
+  const hints=data?.project_hints;
+  if(!hints) return data?.checks?.project_hints?.state==='error' ? 'Directory activity unavailable.' : '';
+  const entries=hints.rows.slice(0,3).map(row=>el('span',{title:row.path},
+    row.path.slice(hints.root.length+1),' (',observedTime(row.modified_at),')'));
+  return el('div',{},el('strong',{},'Directory changes · all pools'),hints.partial ? ' · partial' : '',
+    ' · ',el('span',{id:'hints-cached',class:'warning-text'}),'checked ',observedTime(data.checks.project_hints?.last_success_at),
+    el('div',{class:'hint-paths'},entries.length ? entries : 'No recent entries found in the two levels checked.'));
+}
+
+export function renderUsage(snapshot) {
+  const section=snapshot.sections.quotas, data=section.data, usage=data?.usage_1;
+  const accounts=document.getElementById('usage-accounts');
+  const stamp=document.getElementById('usage-stamp');
+  document.getElementById('project-hints').replaceChildren(projectHints(data));
+  stamp.replaceChildren();
+  if(!usage) {
+    accounts.replaceChildren(muted(section.refreshing ? 'Checking BeeGFS account usage…' :
+      'Lab account readings unavailable. See collection details for the latest checks.'));
+    return;
+  }
+  stamp.replaceChildren(el('span',{id:'usage-cached',class:'warning-text'}),observedTime(usage.observed_at,{id:'usage-time'}));
+  const {rows,requested,used_bytes,baseline_at,matched,delta}=usage;
+  const service=data.pools['1']?.service?.name;
+  const since=baseline_at ? `Since ${shortDate(baseline_at)}` : 'Change';
+  const totals=el('div',{class:'usage-totals'},el('strong',{},bytes(used_bytes)),
+    usage.source==='users_1' ? badge('Personal + service only','warning') :
+    badge(`${rows.length} of ${requested} accounts reported`,rows.length<requested ? 'warning' : 'neutral'));
+  const change=delta!=null ? el('p',{class:'usage-change',title:dateTime(baseline_at)},
+    el('strong',{},signedBytes(delta)),` net since ${shortDate(baseline_at)} across ${matched} matched account${matched===1 ? '' : 's'}`) :
+    muted(usage.history_error ? 'Account history unavailable.' : 'Waiting for comparable account readings.');
+  const view=rows.slice(0,6).map(row=>[
+    el('span',{title:row.name},row.name===service ? 'CryoSPARC' : row.name===snapshot.account ? `${row.name} (you)` : row.name),
+    el('div',{class:'usage-number'},el('span',{class:'usage-bar','aria-hidden':'true'},
+      el('span',{style:{width:`${percent(row.used_bytes,used_bytes) || 0}%`}})),bytes(row.used_bytes)),
+    el('span',{class:BigInt(row.delta || 0)>0n ? 'usage-increase' : '',title:row.delta==null ? 'No comparable reading' : dateTime(baseline_at)},signedBytes(row.delta))]);
+  accounts.replaceChildren(totals,change,
+    ...(view.length ? [table(['Account','Used',since],view,'Pool 1 account usage')] : []),
+    muted((rows.length>view.length ? 'Top six shown. ' : '')+'Subtotal by owner across Pool 1. Files can be outside the lab folder. Missing readings are unknown.'));
+}
 
 export function poolSummary(snapshot) {
   return {pool: snapshot.sections.beegfs.data?.pools.find(p => p.id === 1),
