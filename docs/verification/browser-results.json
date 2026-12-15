@@ -1,7 +1,7 @@
 {
   "result": "passed",
-  "observedAt": "2026-12-14T16:41:00.149Z",
-  "buildId": "56abce21d7755d6d8b91",
+  "observedAt": "2026-12-15T13:29:34.169Z",
+  "buildId": "0d73ccaf3668eb20bfaa",
   "widths": [
     1440,
     1024,
@@ -10,7 +10,7 @@
   ],
   "selectedModel": "h200",
   "accessibleControls": true,
-  "cachedRenderMs": 190,
+  "cachedRenderMs": 216,
   "fixtures": [
     "policy unavailable",
     "partial failure",
@@ -33,24 +33,29 @@
     "folder inventory missing",
     "incremental estimates and dates",
     "manual full verification",
-    "incremental reuse progress"
+    "incremental reuse progress",
+    "automatic folder continuation",
+    "continuation delay",
+    "continuation pause controls",
+    "cancel stops continuation",
+    "hidden tab blocks continuation"
   ],
   "performance": [
     {
       "name": "LayoutDuration",
-      "value": 0.128193
+      "value": 0.137772
     },
     {
       "name": "ScriptDuration",
-      "value": 0.093406
+      "value": 0.069895
     },
     {
       "name": "TaskDuration",
-      "value": 0.497108
+      "value": 0.589684
     },
     {
       "name": "JSHeapUsedSize",
-      "value": 3107448
+      "value": 3175316
     }
   ]
 }

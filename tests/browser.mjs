@@ -33,6 +33,7 @@ const pending = new Map(), errors=[], requests=[];
 let fixture=null, offlineFixture=false;
 let folderHistoryFixture=true, folderEmptyFixture=false, folderMissingTreeFixture=false;
 let folderEstimatedFixture=false, folderRunningFixture=false;
+let folderResumeFixture=null;
 let holdNextFolderRead=false, heldFolderResponse=null;
 const folderFixtureTime=Date.now();
 function folderFixture(requestUrl) {
@@ -58,9 +59,10 @@ function folderFixture(requestUrl) {
     baseline:folderHistoryFixture ? {started_at:before,finished_at:before,measurement:{last_full_at:before,
       scope_dates:[{path:root+'/cryoem',oldest_check:before,newest_check:before,oldest_full_check:before,unindexed:0}]}} : null,
     first_observed_at:before,history_state:folderHistoryFixture ? 'ready' : 'building',
-    scan:{state:folderRunningFixture ? 'running' : 'complete',running:folderRunningFixture,started:Date.now()/1000,
+    scan:{state:folderRunningFixture ? 'running' : folderResumeFixture==='cancelled' ? 'cancelled' : folderResumeFixture ? 'partial' : 'complete',running:folderRunningFixture,started:Date.now()/1000,
+      resume_at:folderResumeFixture==='ready' ? Date.now()/1000-1 : folderResumeFixture==='waiting' ? Date.now()/1000+60 : null,
       mode:'incremental',unit:'directories',completed:12,total:24,files:500,reused_files:480,placement_files:3,path:root+'/cryoem'},
-    index:{ready:true,last_full_at:before,next_full_at:now,last_full_complete:false,unfinished:folderRunningFixture,pending:12},
+    index:{ready:true,last_full_at:before,next_full_at:now,last_full_complete:false,unfinished:folderRunningFixture || Boolean(folderResumeFixture),pending:12},
     measurement:{mode:folderEstimatedFixture ? 'incremental' : 'full',estimated:folderEstimatedFixture,cached_files:folderEstimatedFixture ? 480 : 0,last_full_at:before,last_full_complete:false,
       scope_dates:[{path:root+'/cryoem',oldest_check:before,newest_check:now,oldest_full_check:before,unindexed:0}]},
     comparison_estimated:folderEstimatedFixture,
@@ -79,6 +81,9 @@ socket.addEventListener('message', event => {
       const route=new URL(message.params.request.url).pathname;
       if(offlineFixture) send('Fetch.failRequest',{requestId,errorReason:'ConnectionRefused'}).catch(error=>errors.push(error.message));
       else {
+        if(route==='/api/folders/scan' && folderResumeFixture==='ready') {
+          folderResumeFixture=null;folderRunningFixture=true;
+        }
         const body=route==='/api/status' ? fixture : route==='/api/folders' ? folderFixture(message.params.request.url) : route==='/api/session' ? {token:'browser-fixture-token',app_id:'frce-dashboard-v1'} : {started:[]};
         if(route==='/api/folders' && holdNextFolderRead) {
           heldFolderResponse={requestId,body};holdNextFolderRead=false;return;
@@ -282,6 +287,30 @@ try {
   await screenshot('folders-dark-fixture',true);
   await send('Emulation.setEmulatedMedia',{features:[]});
   folderRunningFixture=false;
+  folderResumeFixture='waiting';
+  await click('.folder-breadcrumbs button:nth-of-type(2)');
+  await until("document.querySelector('#folder-progress').textContent.includes('Paused at the two-hour limit')");
+  assert.equal(await evaluate("document.querySelector('#folder-scan').textContent"),'Resume scan');
+  const folderPosts=()=>requests.filter(r=>r.url.endsWith('/api/folders/scan') && r.method==='POST');
+  const beforeContinuation=folderPosts().length;
+  await evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+  await delay(200);
+  assert.equal(folderPosts().length,beforeContinuation,'Continuation must wait for its due time');
+  await screenshot('folders-paused-fixture',true);
+  await click('#folder-daily');
+  folderResumeFixture='ready';
+  await evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+  await until("document.querySelector('#folder-progress').textContent.includes('Automatic continuation is off')");
+  assert.equal(folderPosts().length,beforeContinuation,'Disabling folder updates must prevent continuation');
+  await click('#folder-daily');
+  await until("document.querySelector('#folder-full').disabled");
+  assert.equal(folderPosts().length,beforeContinuation+1);
+  assert.equal(JSON.parse(folderPosts().at(-1).postData).force,false,'Automatic continuation respects server scheduling');
+  folderRunningFixture=false;folderResumeFixture='cancelled';
+  await evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+  await until("document.querySelector('#folder-progress').textContent.includes('Scan cancelled')");
+  assert.equal(folderPosts().length,beforeContinuation+1,'Cancellation must stop continuation');
+  folderResumeFixture=null;
   folderMissingTreeFixture=true;
   await send('Page.reload');
   await until("document.querySelector('#table-pool-1-folders tbody tr') && !document.querySelector('.sunburst')");
@@ -376,6 +405,7 @@ try {
   await click('#ssd-targets-summary');
   const focus=await evaluate('document.activeElement.id'), scroll=await evaluate('scrollY');
   const posts=requests.filter(r=>r.method==='POST').length;
+  folderResumeFixture='ready';
   fixture=freshFixture(baseline);
   fixture.sections.compute.data.own.cpus=123;
   await until("document.querySelector('.own-values').textContent.includes('123')",18000);
@@ -395,27 +425,32 @@ try {
   await delay(250);
   assert(requests.filter(r=>r.method==='POST').length>keyboardPosts,'Refresh works from the keyboard');
 
+  folderResumeFixture=null;
   await click('#auto-refresh');
   await delay(150);
   const {targetId:backgroundTarget}=await send('Target.createTarget',{url:'about:blank',background:false},null);
   try {
     await send('Target.activateTarget',{targetId:backgroundTarget},null);
     await until('document.hidden');
+    folderResumeFixture='ready';
     await delay(150);
     const hiddenRequests=requests.length;
     await delay(16000);
     assert.equal(requests.length,hiddenRequests,'Hidden pages must stop polling and remote refresh requests');
     const beforeReturn=requests.filter(r=>r.method==='POST').length;
+    const foldersBeforeReturn=folderPosts().length;
     await send('Target.activateTarget',{targetId},null);
     await until('!document.hidden');
     for(let i=0;i<40 && requests.filter(r=>r.method==='POST').length===beforeReturn;i++) await delay(50);
     assert(requests.filter(r=>r.method==='POST').length>beforeReturn,'Returning to the page checks for due data');
+    await until("document.querySelector('#folder-full').disabled");
+    assert.equal(folderPosts().length,foldersBeforeReturn+1,'Returning to a visible dashboard resumes due folder work');
   } finally {await send('Target.closeTarget',{targetId:backgroundTarget},null);}
 
   const unexpectedErrors=errors.filter(error=>!error.includes('net::ERR_CONNECTION_REFUSED'));
   assert.deepEqual(unexpectedErrors,[],'Only the deliberate offline fixture may produce network errors');
   const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,
-    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress'],
+    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','automatic folder continuation','continuation delay','continuation pause controls','cancel stops continuation','hidden tab blocks continuation'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));

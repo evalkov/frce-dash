@@ -11,16 +11,21 @@ selector shows current usage, seven-day increases, all signed changes, or recent
 file activity. Paths can be copied directly.
 
 Folder scans are separate from the frequent status checks. With **Auto-refresh**
-and **Daily updates while open** enabled, the visible dashboard requests a due
-update once per 24 hours. After a one-time indexing pass, daily updates check
+and **Automatic folder updates** enabled, the visible dashboard requests a new
+update cycle once per 24 hours. After a one-time indexing pass, daily updates check
 known directories and Pool 1 files, rediscover changed directories, and reuse
 unchanged file placement. A full verification is due after seven days.
 **Update folders** requests an update sooner; **Full verification** explicitly
 rechecks placement; **Cancel scan** stops collection.
 
-One scan runs at a time, across tabs and local service versions. Each has a
-two-hour budget. Finished directory work persists so interrupted scans can
-resume. Partial maps appear at checkpoints; unchecked or unreadable areas are
+One scan runs at a time, across tabs and local service versions. Each batch has
+a two-hour budget. Unfinished batches resume automatically after a one-minute
+pause while the dashboard is visible and both automatic controls are enabled.
+Completed directory work persists across batches and local service restarts.
+**Cancel scan** stops continuation; the next daily update or a manual request
+can resume later. Unchecking either automatic control pauses new batches.
+The panel labels a time-limit pause explicitly and offers **Resume scan**.
+Partial maps appear at checkpoints; unchecked or unreadable areas are
 listed in Coverage gaps. An older scan already in progress can finish normally,
 but its aggregates do not replace the initial indexing pass.
 

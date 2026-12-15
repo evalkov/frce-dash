@@ -33,7 +33,7 @@ class FolderMonitor:
         try:
             status = json.loads(self.progress_path.read_text())
         except (OSError, ValueError):
-            return dict(state='idle', running=False)
+            return dict(state='idle', running=False, resume_at=None)
         descriptor = os.open(self.directory/'scan.lock', os.O_CREAT | os.O_RDWR, 0o600)
         locked = False
         try:
@@ -45,6 +45,11 @@ class FolderMonitor:
         status['running'] = status['state'] == 'running' and locked
         if status['state'] == 'running' and not locked:
             status['state'] = 'interrupted'
+        # Partial + active index means a timed-out batch with durable work left.
+        # Completed coverage gaps and explicit cancellation keep the daily cadence.
+        status['resume_at'] = None
+        if self.collect is None and status['state'] == 'partial' and not locked and self.index.status().get('active'):
+            status['resume_at'] = status['updated'] + 60
         return status
 
     @property
@@ -66,7 +71,10 @@ class FolderMonitor:
             raise ValueError('force and full must be booleans')
         with self.mutex:
             current = self.status()
-            if current.get('running') or time.time()-current.get('started', 0) < (60 if force else 86400):
+            due = current.get('started', 0) + (60 if force else 86400)
+            if not force and current.get('resume_at') is not None:
+                due = current['resume_at']
+            if current.get('running') or time.time() < due:
                 return False
             descriptor = os.open(self.directory/'scan.lock', os.O_CREAT | os.O_RDWR, 0o600)
             try:
@@ -153,7 +161,11 @@ class FolderMonitor:
         except TimeoutError as exc:
             state.update(state='partial', error=str(exc))
             if scan is not None:
-                if self.collect is None:
+                if stopped():
+                    state['state'] = 'cancelled'
+                    state.pop('error', None)
+                    self.history.finish(scan, state='cancelled')
+                elif self.collect is None:
                     if state['mode']=='pending':
                         state['state']='error'
                         self.history.finish(scan,state='error')

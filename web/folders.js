@@ -12,7 +12,7 @@ export function startFolders() {
   const progress=el('div',{id:'folder-progress',class:'folder-progress',role:'status'});
   const content=el('div',{id:'folder-results'});
   host.append(el('div',{class:'folder-controls'},
-    el('label',{class:'auto-label'},daily,'Daily updates while open'),scan,full,cancel),progress,content);
+    el('label',{class:'auto-label'},daily,'Automatic folder updates'),scan,full,cancel),progress,content);
 
   async function action(name,force=false,verify=false) {
     try {
@@ -21,6 +21,7 @@ export function startFolders() {
         if(!session.ok) throw new Error('Could not connect to the local service.');
         token=(await session.json()).token;
       }
+      if(name==='scan' && !force && (document.hidden || !daily.checked || !document.getElementById('auto-refresh').checked)) return;
       const response=await fetch(`/api/folders/${name}`,{method:'POST',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json','X-Dashboard-Token':token},body:JSON.stringify({force,...(verify ? {full:true} : {})})});
       if(!response.ok) {token=null;throw new Error('Folder scan request failed.');}
       await reload();
@@ -29,6 +30,8 @@ export function startFolders() {
 
   function showProgress() {
     const state=data?.scan || {};
+    const continuing=Number.isFinite(state.resume_at);
+    scan.textContent=continuing ? 'Resume scan' : 'Update folders';
     scan.disabled=!!state.running;
     full.disabled=!!state.running;
     cancel.hidden=!state.running;
@@ -38,6 +41,12 @@ export function startFolders() {
       const phase=state.mode==='incremental' ? 'Incremental update' : state.mode==='pending' ? 'Preparing update' : state.bootstrap ? 'Building initial index' : 'Full verification';
       parts.push(badge(phase,'neutral'),el('span',{},`${count(state.files)} ${state.unit==='directories' ? 'file metadata checks' : 'file observations'}`));
       if(state.unit==='directories') parts.push(el('span',{},`${count(state.reused_files || 0)} reused placements · ${count(state.placement_files || 0)} placement checks`));
+    } else if(continuing) {
+      const remaining=Math.max(0,Math.ceil(state.resume_at-Date.now()/1000));
+      const automatic=daily.checked && document.getElementById('auto-refresh').checked;
+      parts.push(badge('Paused at the two-hour limit','warning'),el('span',{},'Completed folders are saved.'),
+        el('span',{},automatic ? (remaining ? `Resumes automatically in about ${remaining}s while this tab is visible.` : 'Ready to resume on the next check while this tab is visible.') :
+          'Automatic continuation is off. Enable both automatic controls or select Resume scan.'));
     } else if(['error','interrupted','cancelled'].includes(state.state)) {
       parts.push(badge(state.state==='error' ? 'Scan failed' : state.state==='cancelled' ? 'Scan cancelled' : 'Scan interrupted','warning'),
         el('span',{},state.error || 'Previous completed readings are retained.'));
@@ -60,7 +69,7 @@ export function startFolders() {
     }
     if(state.running) parts.push(el('span',{class:'mono folder-scan-path'},`Current folder: ${state.path || 'discovering…'}`));
     progress.replaceChildren(...parts);
-    document.getElementById('folders-stamp').textContent=state.running ? 'Inventory in progress' : data?.observation ? `Scanned ${age(data.observation.finished_at)}` : 'Awaiting first inventory';
+    document.getElementById('folders-stamp').textContent=state.running ? 'Inventory in progress' : continuing ? 'Inventory paused · progress saved' : data?.observation ? `Scanned ${age(data.observation.finished_at)}` : 'Awaiting first inventory';
   }
 
   async function read() {
@@ -163,7 +172,7 @@ export function startFolders() {
     panel.append(disclosure('folder-method','How folder measurements work',
       muted('All owners under the lab root, including CryoSPARC. Full passes verify regular-file placement against Pool 1 targets. Daily updates reuse unchanged placement records and are labeled estimates. Shared hard links are counted once; directory symlinks are not followed.'),
       muted('Scans observe a changing filesystem over time. Folder moves, deletions and pool migrations affect net change. Quota and target occupancy include other accounting and can differ.'),
-      muted('Daily incremental updates and full verification every seven days start while this tab is visible with both automatic controls enabled. Full verification can also be requested manually. One update runs at a time, with a two-hour budget and resumable index work. History is kept for 30 days; the latest index persists locally.')));
+      muted('Daily incremental updates and full verification every seven days start while this tab is visible with both automatic controls enabled. Unfinished two-hour batches resume automatically after a one-minute pause under the same conditions. Cancel scan stops continuation; daily scheduling remains available. Full verification can also be requested manually. One update runs at a time. History is kept for 30 days; the latest index persists locally.')));
     content.replaceChildren(panel);
     for(const id of opened) {const node=document.getElementById(id);if(node) node.open=true;}
     if(focused) document.getElementById(focused)?.focus({preventScroll:true});
@@ -172,10 +181,12 @@ export function startFolders() {
   async function tick() {
     if(document.hidden) return;
     await read();
+    const due=data?.scan?.resume_at ?? ((data?.scan?.started || 0)+86400);
     if(!document.hidden && daily.checked && document.getElementById('auto-refresh').checked && !data?.scan?.running &&
-       Date.now()/1000-(data?.scan?.started || 0)>=86400) await action('scan');
+       Date.now()/1000>=due) await action('scan');
   }
-  daily.addEventListener('change',()=>{if(daily.checked) tick();});
+  daily.addEventListener('change',()=>{showProgress();if(daily.checked) tick();});
+  document.getElementById('auto-refresh').addEventListener('change',()=>{showProgress();});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden) tick();});
   setInterval(tick,15000);
   tick();

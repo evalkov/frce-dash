@@ -44,3 +44,15 @@ live checks through both accounts. Evidence and benchmark limitations are in
 The live active-path check forced cached-signature revalidation without changing
 remote files; no whole-lab speedup is claimed. Final independent review approved
 `efbb0ad`; the dashboard was reopened on port 8772 with all five sources current.
+
+## Automatic continuation — approved 15 December 2026
+
+- [x] Reproduce the daily-gate failure and cancellation-at-timeout edge case;
+  permit unfinished timed-out work after a one-minute pause without resetting
+  the directory queue. Keep completed and cancelled work on ordinary scheduling.
+- [x] Show the time-limit pause, saved progress, resume control and automatic
+  continuation status. Request continuation only while visible with both
+  automatic controls enabled, including a visibility recheck after authentication.
+- [ ] Verify backend scheduling, browser pause/visibility/cancellation behavior,
+  review and publish the change, and reopen the updated dashboard while the
+  current batch keeps running.

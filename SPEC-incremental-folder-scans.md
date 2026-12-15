@@ -71,6 +71,14 @@ read-only access, and testing commands are inherited.
    unfinished bootstrap/reconciliation can continue without repeatedly scanning
    only the first groups. Distinguish each scope's actual observation interval;
    observations made on different days are not a single fresh snapshot.
+   Approved extension, 15 December 2026: a time-limited unfinished index resumes
+   in another two-hour batch after a one-minute pause while the dashboard is
+   visible with both automatic controls enabled. The backend enforces that
+   delay; the visible page initiates continuation. Explicit cancellation,
+   collection errors, and completed scans with coverage gaps do not enter this
+   continuation loop. Ordinary daily scheduling remains available. Show the
+   paused state and the next continuation rather than leaving a static progress
+   bar without its stopping reason.
 8. Preserve verified seven-day comparisons. If either side relies on an
    incremental estimate, label the comparison estimated and show its dates and
    verification age. Missing coverage remains unavailable rather than zero.
