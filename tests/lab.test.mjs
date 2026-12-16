@@ -30,25 +30,31 @@ function fixture() {
   }};
 }
 
-test('live jobs exclude former accounts and each member contributes once to lab history',()=>{
+test('even cached former account records stay out of jobs, compute totals and history coverage',()=>{
   const status=fixture();
   const model=labModel(status,'7d');
-  assert.equal(model.current,3);
+  assert.deepEqual(model.rows.map(r=>r.name),['me','service','current']);
+  assert.equal(model.measured,3);
   assert.deepEqual(model.totals.jobs,{running_records:6,pending_records:3,gpus:6,cpus:12});
   assert.deepEqual(jobOverview(status.sections.compute.data),{active:6,pending:3,gpus:6,cpus:12});
-  assert.equal(model.rows.at(-1).jobs,null);
-  assert.equal(model.totals.cpu,140);
-  assert.equal(model.totals.gpu,70);
+  assert.equal(model.totals.cpu,84);
+  assert.equal(model.totals.gpu,42);
   const chart=chartHistory(status,model);
-  assert.equal(chart.data.days[0].models.l40s,10);
+  assert.equal(chart.data.days[0].models.l40s,6);
+  assert.equal(chart.collection_state,'ok');
+  assert.equal(chart.data.coverage,'');
   assert.equal(chart.data.days.length,7);
-  assert.equal(chartHistory(status,model,model.rows.at(-1)).data.days[0].gpu_seconds,4);
+  assert.equal(chartHistory(status,model,model.rows.at(-1)).data.days[0].gpu_seconds,3);
   assert.equal(chartHistory(status,model,model.rows[0]),status.sections.history);
 });
 
 test('byte totals stay exact, real zeroes count and missing quota readings stay unknown',()=>{
   const status=fixture();
-  const {rows,totals}=labModel(status);
+  const {storageRows:rows,totals}=labModel(status);
+  assert.equal(rows.length,4);
+  assert.equal(rows[3].former,true);
+  assert.equal(rows[3].reading,undefined);
+  assert.equal(rows[3].jobs,undefined);
   assert.equal(totals.pools[0].reported,3);
   assert.equal(totals.pools[0].used,size+100n);
   assert.equal(totals.pools[0].change,-1n);
@@ -64,14 +70,14 @@ test('byte totals stay exact, real zeroes count and missing quota readings stay 
 test('a failed lookup stays distinct from a successful empty response',()=>{
   const status=fixture();
   const accounts=status.sections.lab_history.data.accounts;
-  accounts[2]=history(members[3],0);
-  assert.equal(labModel(status).rows[3].gpu,0);
-  accounts.pop();
+  accounts[1]=history(members[2],0);
+  assert.equal(labModel(status).rows[2].gpu,0);
+  accounts.splice(1,1);
   const model=labModel(status);
-  assert.equal(model.rows[3].gpu,undefined);
-  assert.equal(chartHistory(status,model,model.rows[3]).data,null);
+  assert.equal(model.rows[2].gpu,undefined);
+  assert.equal(chartHistory(status,model,model.rows[2]).data,null);
   assert.equal(chartHistory(status,model).collection_state,'partial');
-  assert.match(chartHistory(status,model).data.coverage,/3 of 4/);
+  assert.match(chartHistory(status,model).data.coverage,/2 of 3/);
 });
 
 test('a stale history across midnight uses the same seven dates as the lab chart',()=>{
@@ -82,19 +88,31 @@ test('a stale history across midnight uses the same seven dates as the lab chart
   status.sections.history.collection_state='error';
   const model=labModel(status,'7d');
   const chart=chartHistory(status,model);
-  assert.equal(model.totals.gpu,69);
+  assert.equal(model.totals.gpu,41);
   assert.equal(chart.collection_state,'error');
-  assert.equal(chart.data.days.slice(-7).reduce((total,d)=>total+d.gpu_seconds,0),69);
+  assert.equal(chart.data.days.slice(-7).reduce((total,d)=>total+d.gpu_seconds,0),41);
 });
 
 test('verified IDs fill missing roster entries, conflicting identities never contribute twice',()=>{
   const status=fixture();
-  status.sections.lab_history.data.members=members.map(m=>m.former ? {...m,id:null} : m);
-  assert.equal(labModel(status).rows.at(-1).id,4);
+  status.sections.compute.data.lab.members=members.slice(0,3).map(m=>({...m,id:null}));
+  assert.equal(labModel(status).rows.at(-1).id,3);
   status.sections.compute.data.lab.members.push({name:'new',id:4});
   const changed=labModel(status);
-  assert.equal(changed.rows.some(r=>r.former),false);
+  assert.equal(changed.storageRows.some(r=>r.former),false);
   assert.equal(changed.totals.pools[1].used,size);
   assert.equal(changed.totals.gpu,42);
   assert.equal(changed.totals.jobs.gpus,null);
+});
+
+test('quota-only fallback keeps former storage separate when Slurm is offline',()=>{
+  const status=fixture();
+  status.sections.compute.data=null;
+  status.sections.lab_history.data=null;
+  const model=labModel(status);
+  assert.equal(model.rows.length,3);
+  assert.equal(model.storageRows.length,4);
+  assert.equal(model.storageRows.at(-1).pools[1].used,20n);
+  assert.equal(model.totals.pools[1].reported,2);
+  assert.match(chartHistory(status,model).data.coverage,/1 of 3/);
 });

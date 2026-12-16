@@ -76,24 +76,31 @@ class LabSourceTests(unittest.TestCase):
             self.assertNotIn('private-', text)
             self.assertNotIn('90347281', text)
 
-    def test_unavailable_former_member_does_not_hide_current_usage_or_reuse_old_identity(self):
+    def test_restart_strips_legacy_former_history_before_first_refresh_and_during_failure(self):
         self.config['former_members'] = [PAST]
         dashboard = self.dashboard()
-        old = ROW.replace('bob', 'past') + '|27'
-        full = report(ROW, former_queried=['past'], former_stdout=old)
-        first = self.refresh(dashboard, 'lab_history', lab_history=reading(full))
-        self.assertEqual(first['collection_state'], 'ok')
-        self.assertIn('past', [a['account'] for a in first['data']['accounts']])
+        first = self.refresh(dashboard, 'lab_history', lab_history=reading(report(ROW)))
+        saved = json.loads(self.cache.read_text())
+        sections = saved['sections']
+        history = sections['lab_history']
+        history.update(collection_state='partial', diagnostics=['Former account history unavailable for 1 accounts'])
+        history['data'].update(unavailable_former=['retired'], excluded_former_records=4)
+        history['data']['members'].append(dict(PAST, former=True))
+        history['data']['accounts'].append(dict(account='past', id=27, records=1))
+        quota = dict(members_1=dict(rows=[dict(name='past', id=27, former=True, used_bytes='500')]))
+        sections['quotas'].update(data=quota)
+        self.cache.write_text(json.dumps(saved))
+
+        restarted = self.dashboard()
+        restored = restarted.snapshot()['sections']
+        self.assertEqual(restored['lab_history'], first)
+        self.assertEqual(restored['quotas']['data'], quota)
         self.clock += 3600
-        updated = report(ROW.replace('gpu=1', 'gpu=2'))
-        latest = self.refresh(dashboard, 'lab_history', lab_history=reading(updated, SECOND))
-        self.assertEqual(latest['collection_state'], 'partial')
-        self.assertIn('former', ' '.join(latest['diagnostics']).lower())
-        self.assertEqual(latest['last_success_at'], SECOND)
-        self.assertEqual(latest['data']['unavailable_former'], ['past'])
-        accounts = {a['account']: a for a in latest['data']['accounts']}
-        self.assertNotIn('past', accounts)
-        self.assertEqual(sum(d['gpu_seconds'] for d in accounts['bob']['days']), 7200)
+        error = reading('', SECOND, exit_code=1)
+        latest = self.refresh(restarted, 'lab_history', lab_history=error)
+        self.assertEqual(latest['collection_state'], 'error')
+        self.assertEqual(latest['data'], first['data'])
+        self.assertEqual(json.loads(self.cache.read_text())['sections']['lab_history'], latest)
 
     def test_restart_preserves_lab_queue_timestamp_when_personal_queue_updates(self):
         node = dict(name='node', state=['IDLE'], cpus=8, alloc_cpus=0, effective_cpus=8,
@@ -107,8 +114,15 @@ class LabSourceTests(unittest.TestCase):
                              lab_jobs=reading(lab))
         self.assertEqual(first['collection_state'], 'ok')
         self.assertEqual(first['data']['lab']['accounts'][0]['gpus'], 2)
+        saved = json.loads(self.cache.read_text())
+        lab_data = saved['sections']['compute']['data']['lab']
+        lab_data['members'].append(dict(PAST, former=True))
+        lab_data['accounts'].append(dict(account='past', id=27, rows=[]))
+        self.cache.write_text(json.dumps(saved))
         personal = dict(job, user_name='alice', user_id=10)
-        latest = self.refresh(self.dashboard(), 'compute', nodes=reading(inventory, SECOND),
+        restarted = self.dashboard()
+        self.assertEqual(restarted.snapshot()['sections']['compute']['data']['lab'], first['data']['lab'])
+        latest = self.refresh(restarted, 'compute', nodes=reading(inventory, SECOND),
                               jobs=reading(json.dumps(dict(jobs=[personal])), SECOND),
                               cryosparc_jobs=reading('{"jobs":[]}', SECOND),
                               lab_jobs=reading('', SECOND, stderr='private-raw-error', exit_code=1))

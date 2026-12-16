@@ -16,17 +16,28 @@ def validate_names(names):
         raise ValueError('Expected 1–64 unique lab account names')
 
 
+def validate_former_members(entries):
+    if not isinstance(entries, list) or not all(isinstance(row, dict) for row in entries):
+        raise ValueError('Invalid former account list')
+    if not entries:
+        return
+    validate_names([row.get('name') for row in entries])
+    seen = set()
+    for row in entries:
+        uid = row.get('id')
+        if uid is not None:
+            if type(uid) is not int or not 0 < uid < 2**32 or uid in seen:
+                raise ValueError('Invalid former UID')
+            seen.add(uid)
+
+
 def _former_accounts(config):
-    entries = config.get('former_members')
-    if not isinstance(entries, list) or not 1 <= len(entries) <= 64:
-        return {}
+    entries = config.get('former_members', [])
     try:
-        validate_names([row['name'] for row in entries])
-    except (KeyError, TypeError, ValueError):
+        validate_former_members(entries)
+    except ValueError:
         return {}
-    ids = [row.get('id') for row in entries]
-    return {row['name']: row for row, uid in zip(entries, ids)
-            if uid is None or (type(uid) is int and 0 <= uid < 2**32-1 and ids.count(uid) == 1)}
+    return {row['name']: row for row in entries if row.get('id') != 2**32-1}
 
 
 def _former_uid(name, uid):

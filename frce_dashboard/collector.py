@@ -127,10 +127,9 @@ def with_former_members(config, path):
     payload = json.loads(local.read_text())
     if payload.get('group') != config['lab_group'] or payload.get('account') != config['account']:
         return config
-    from .lab_slurm import _former
-    merged = dict(config, former_members=payload['members'])
-    _former(merged)
-    return merged
+    from .member_quota import validate_former_members
+    validate_former_members(payload['members'])
+    return dict(config, former_members=payload['members'])
 
 
 def load_config(path: Path) -> dict:

@@ -187,8 +187,6 @@ class Sources:
             except (ValueError, TypeError, KeyError, OverflowError):
                 return dict(data=None, collection_state='error', diagnostics=[f'Invalid {label.lower()} accounting report'])
             diagnostics = [f"Skipped {skipped} accounting record{'s' if skipped != 1 else ''}"] if skipped else []
-            if data.get('unavailable_former'):
-                diagnostics.append(f"Former account history unavailable for {len(data['unavailable_former'])} accounts")
             return dict(data=data, collection_state='partial' if diagnostics else 'ok', diagnostics=diagnostics)
         readings = self.readings.setdefault(group, {})
         observations = self.observations.setdefault(group, {})

@@ -14,9 +14,10 @@ The dashboard reads the configured FRCE group's current account list each
 time it checks jobs, accounting or quotas. It adds the configured owner and
 CryoSPARC once. Current members' personal jobs cover all partitions, even
 if their working directory is outside the lab. Service jobs require a lab
-path. Former members contribute to storage and historical compute when
-their identities and records can be verified. The live queue covers current
-accounts only.
+path. Only current accounts appear in the main table, job lists, compute
+history and CPU and GPU totals. Pool totals also include reported storage
+owned by former members. Open **Storage history → Former members** to
+inspect their usage without changing the selected compute account.
 
 The optional `former-members.local.json` beside `config.json` holds verified
 former accounts. Git ignores this private file. For example, a fictitious
@@ -27,16 +28,14 @@ entry would look like this.
   "account": "owner",
   "group": "team",
   "members": [
-    {"name": "alum", "id": 42, "label": "Former Member", "slurm_account": "alum"}
+    {"name": "alum", "id": 42, "label": "Former Member"}
   ]
 }
 ```
 
 Use the configured owner and group, the former login and its verified
-numeric UID. Add `slurm_account` only for a verified Slurm account of the
-same name. This permits an accounting lookup after a login disappears.
-The dashboard checks the account, UID and lab folder before counting those
-records. Ambiguous identities are omitted. Relaunch after editing the file.
+numeric UID. Only BeeGFS quota checks use the former account list. The
+dashboard omits ambiguous identities. Relaunch after editing the file.
 The [lab view checks](docs/verification/lab-resources.md) describe coverage,
 the distinction between missing and empty results, and cache behavior.
 

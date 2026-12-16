@@ -710,6 +710,7 @@ try {
     const now=new Date().toISOString(), gib=1024**3;
     const members=[{name:fixture.account,id:101,label:'You'},{name:fixture.service_account,id:202,label:'CryoSPARC'},
       {name:'demo1',id:303,label:'Demo One'},{name:'demo2',id:404,label:'Demo Two'}];
+    const former={name:'former1',id:505,label:'Former One',former:true};
     const demoJobs={...jobReadings('demo1',fixture.service_account).own,id:303};
     demoJobs.rows=demoJobs.rows.map((row,index)=>({...row,id:30100+index,name:index ? 'Demo1 pending fixture' : 'Demo1 running fixture',
       folder:rootPath+'/demo1/run',folder_source:'workdir',workdir:rootPath+'/demo1/run'}));
@@ -723,15 +724,20 @@ try {
         days:reading.days.map(day=>({...day,gpu_seconds:day.gpu_seconds*multiplier,cpu_seconds:day.cpu_seconds*multiplier,
           models:multiplier ? {l40s:day.gpu_seconds*multiplier} : {}}))};
     });
+    const oldHistory=historyReading(former.name,new Date(Date.now()-7*86400000).toISOString());
+    readings.push({...oldHistory,id:former.id,records:92,allocations:92,
+      days:oldHistory.days.map(day=>({...day,gpu_seconds:day.gpu_seconds*9,cpu_seconds:day.cpu_seconds*9,
+        models:{l40s:day.gpu_seconds*9}}))});
     fixture.sections.history.data.records=92;
-    fixture.sections.lab_history={...fixture.sections.history,data:{members,accounts:readings,excluded_records:2,observed_at:now}};
-    const poolValues={'1':{'101':10,'202':20,'303':30},'2':{'101':100,'202':200,'303':300,'404':400}};
+    fixture.sections.lab_history={...fixture.sections.history,data:{members:[...members,former],accounts:readings,excluded_records:2,observed_at:now}};
+    const poolValues={'1':{'101':10,'202':20,'303':30},'2':{'101':100,'202':200,'303':300,'404':400,'505':20}};
     fixture.storage_history={};
     fixture.storage_hours={};
     for(const [pool,values] of Object.entries(poolValues)) {
-      const rows=members.filter(member=>values[member.id]!=null).map(member=>({name:member.name,id:member.id,used_bytes:String(values[member.id]*gib)}));
-      fixture.sections.quotas.data['members_'+pool]={members:members.map(({name,id})=>({name,id})),rows,requested:members.length,
-        missing:members.length-rows.length};
+      const reportedMembers=pool==='2' ? [...members,former] : members;
+      const rows=reportedMembers.filter(member=>values[member.id]!=null).map(member=>({name:member.name,id:member.id,used_bytes:String(values[member.id]*gib)}));
+      fixture.sections.quotas.data['members_'+pool]={members:reportedMembers.map(({name,id,former})=>({name,id,...(former ? {former:true} : {})})),
+        rows,requested:reportedMembers.length,missing:reportedMembers.length-rows.length};
       fixture.sections.quotas.data.checks['members_'+pool]={state:'ok',last_success_at:now,last_attempt_at:now,error:null};
       for(const row of rows) fixture.storage_history[`member-${pool}-${row.id}`]=fixture.sections.history.data.days.slice(-7).map(({date})=>({
         date,first_at:date===fixture.sections.history.data.end ? now : date+'T15:00:00Z',observed_at:date===fixture.sections.history.data.end ? now : date+'T20:00:00Z',
@@ -756,7 +762,24 @@ try {
     assert.equal(await number('lab-total-gpu-hours'),25668,'Lab history counts own, service and each other member exactly once');
     assert.equal(await number('lab-total-cpu-hours'),51336);
     assert.equal(await size('lab-total-pool-1'),60*gib,'Unreported member quota remains outside the reported subtotal');
-    assert.equal(await size('lab-total-pool-2'),1000*gib);
+    assert.equal(await size('lab-total-pool-2'),1020*gib,'Former members remain included in reported storage totals');
+    assert.equal(await evaluate("document.getElementById('lab-table').textContent.includes('Former One') || document.getElementById('lab-table').textContent.includes('former1')"),false,
+      'A storage-only former member must not appear in the current lab table');
+    for(const id of ['jobs-account','history-account']) {
+      assert.equal(await evaluate(`Array.from(document.getElementById('${id}').options).some(option=>option.value==='former1' || option.textContent.includes('Former One'))`),false,
+        'Former members are excluded from '+id);
+    }
+    assert.deepEqual(await evaluate("Array.from(document.querySelector('#lab-table tbody tr').cells).slice(1,5).map(cell=>Number(cell.textContent.replaceAll(',','')))"),[3,3,3,12],
+      'The current roster alone determines live job, GPU and CPU totals');
+    assert.equal(await number('history-gpu-total'),25668,'Stale nonzero former history must not enter the whole-lab chart');
+    assert.equal(await evaluate("Boolean(document.querySelector('#trends-owner option[value=\"member-505\"]'))"),true,
+      'Storage selection retains the former member by numeric UID');
+    await click('#trends-pool-1');
+    await evaluate("(()=>{const owner=document.getElementById('trends-owner');owner.value='member-505';owner.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    await until("document.getElementById('trends-owner').value==='member-505' && document.getElementById('trends-pool-2').getAttribute('aria-pressed')==='true'");
+    assert.equal(await size('trends-current'),20*gib,'The former member opens its only reported storage pool');
+    assert.equal(await number('history-gpu-total'),25668,'Storage-only selection must leave current-member compute history unchanged');
+    await selectLab('all');
     assert.equal(await evaluate("document.getElementById('jobs-member-demo1').textContent.includes('Demo1 running fixture')"),true);
     const detailHours=await number('history-gpu-total');
     await selectLab('7d');
@@ -1179,7 +1202,7 @@ try {
     fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return','background opt-in and due continuation','background stop while waiting and running','hidden-tab authentication race','stop during continuation authentication','verified and cached background measurements','saved owner reconciliation','personal and CryoSPARC job rows','job GPU devices and folder provenance','literal unsafe job names and paths','keyboard job state filters','empty versus unavailable job readings','job readings without node availability','cached and legacy job readings','responsive jobs layout'],
     historyFixtures:['92 consecutive personal days','three-month and shorter-range hour totals','weekly and daily buckets','one accessible shared date cursor','keyboard date and synchronized resource detail','cached history after failed refresh','unavailable history remains unknown','successful zero-hour reading','narrow weekly and daily graphics'],
     storageHistoryFixtures:['seven Eastern calendar dates and older reading','range-specific first-to-last growth','independent owner and pool scopes','decreasing service usage','network shares','calendar cursor through missing day','cached source retains measured values','missing series stays unknown','320px storage history'],
-    labFixtures:['isolated membership','nonduplicated lab compute and quota totals','independent lab history ranges','keyboard member selection','member jobs and history and storage','zero history versus missing member quota','all-member reset','responsive recovery'],
+    labFixtures:['isolated membership','nonduplicated lab compute and quota totals','independent lab history ranges','keyboard member selection','member jobs and history and storage','zero history versus missing member quota','former storage included without stale compute history','former UID selects its reported pool','all-member reset','responsive recovery'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));

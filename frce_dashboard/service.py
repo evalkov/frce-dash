@@ -37,6 +37,28 @@ def project_build() -> str:
     return digest.hexdigest()[:20]
 
 
+def _restore_lab_roster(section, group):
+    """Remove legacy storage-only identities before serving or seeding Slurm data."""
+    data = section.get('data')
+    if not isinstance(data, dict):
+        return
+    lab = data.get('lab') if group == 'compute' else data
+    if not isinstance(lab, dict):
+        return
+    members = [m for m in lab.get('members', []) if isinstance(m, dict) and not m.get('former')]
+    names = {m['name'] for m in members if isinstance(m.get('name'), str)}
+    lab['members'] = members
+    lab['accounts'] = [a for a in lab.get('accounts', []) if isinstance(a, dict)
+                       and a.get('account') in names and not a.get('former')]
+    lab.pop('excluded_former_records', None)
+    lab.pop('unavailable_former', None)
+    if group == 'lab_history':
+        section['diagnostics'] = [d for d in section.get('diagnostics', [])
+                                  if not d.startswith('Former account history unavailable')]
+        if section['collection_state'] == 'partial' and not section['diagnostics']:
+            section['collection_state'] = 'ok'
+
+
 class Dashboard:
     def __init__(self, config: dict, cache_path: Path, collect=None, clock=time.monotonic):
         self.config, self.cache_path, self.clock = config, cache_path, clock
@@ -72,6 +94,8 @@ class Dashboard:
                 for group in GROUPS:
                     section = saved.get('sections', {}).get(group)
                     if isinstance(section, dict) and 'collection_state' in section:
+                        if group in ('compute', 'lab_history'):
+                            _restore_lab_roster(section, group)
                         self._snapshot['sections'][group].update(section, refreshing=False)
         except (OSError, ValueError, TypeError):
             pass

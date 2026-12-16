@@ -8,21 +8,20 @@ screenshots and usage amounts.
 
 - Compared the configured group's roster on the compute and transfer
   hosts. The owner and service account each appeared once. Former logins
-  were matched to existing lab directory ownership and Slurm associations
+  were matched to existing lab directory ownership
   before inclusion in the private local roster.
 - Checked that live queues covered each current account once, including
   empty queues. The lab totals for running and pending jobs, allocated
   CPUs and allocated GPUs matched the sums across those queues.
-- Combined the personal report with the other accounts for all 92 Eastern
+- Combined the personal report with the other current accounts for all 92 Eastern
   dates from September 16 through December 16. The displayed hours agreed
   with the sum of daily allocation seconds divided by 3,600. Daily GPU
   model seconds summed to GPU seconds for every account. Service jobs
   without a lab working directory or output or error path were excluded.
-- Checked two former accounts with no remaining directory service entry.
-  A bounded Slurm query for their verified accounts completed with no
-  matching rows. The dashboard displayed **No records**. Both had Pool 2
-  quota readings, and selecting either opened Pool 2. Neither had a
-  reported Pool 1 reading.
+- Verified that both former accounts appeared in **Storage history** and
+  were absent from the main table, live job choices, compute history and
+  Slurm requests. Selecting either opened Pool 2 and preserved the
+  compute selection. Neither had a reported Pool 1 reading.
 - Checked every reported quota row against the roster by name and UID.
   Each pool's byte subtotal matched the latest daily and hourly lab
   measurements. Each individual reading matched its own time series.
@@ -51,7 +50,8 @@ The JavaScript tests cover totals, date boundaries, empty reports versus
 unavailable reports, byte counts beyond integer precision in JavaScript
 numbers, and conflicting UIDs. The browser suite in `tests/browser.mjs`
 uses a local service and synthetic fixtures for range controls, account
-selection, automatic pool choice and restoring the full lab view. Run
+selection, automatic pool choice, separation of former members' storage
+from compute and restoring the full lab view. Run
 it from a private temporary directory with `FRCE_TEST_URL` pointing at the
 local service. The browser captures may contain sensitive live data.
 
@@ -59,7 +59,7 @@ local service. The browser captures may contain sensitive live data.
 
 FRCE provides the current group and the accessible Slurm window. The
 dashboard has no complete timeline of lab appointments. It uses account
-membership and, for service or former jobs, verified lab paths. Only
+current membership and, for service jobs, verified lab paths. Only
 reported BeeGFS UIDs contribute to pool totals. Lab storage changes
 compare samples with the same set of reported identities in each pool.
 A blank interval has no measurement. Earlier snapshots can extend an

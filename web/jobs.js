@@ -127,7 +127,7 @@ function jobGroup(snapshot, filter, service, member) {
 }
 
 export function renderJobs(snapshot,view,onChange,model,selected,picker) {
-  const people=model.rows.filter(r=>!r.service && !r.owner && !r.former &&
+  const people=model.rows.filter(r=>!r.service && !r.owner &&
     (selected ? selected.name===r.name : r.jobs?.rows?.length));
   return el('div',{},el('div',{class:'job-controls'},
     el('div',{},el('p',{class:'eyebrow'},'SLURM · ALL PARTITIONS'),el('h2',{id:'jobs-title'},'Valkov lab jobs')),
@@ -139,7 +139,6 @@ export function renderJobs(snapshot,view,onChange,model,selected,picker) {
     !selected || selected.owner ? jobGroup(snapshot,view.jobs,false) : null,
     !selected || selected.service ? jobGroup(snapshot,view.jobs,true) : null,
     people.map(row=>jobGroup(snapshot,view.jobs,false,row)),
-    selected?.former ? el('p',{class:'help job-empty'},'Former members are included in history and storage only.') : null,
     !snapshot.sections.compute.data?.lab && model.rows.length && !selected ?
       el('p',{class:'help job-empty warning-text'},'Other member queues are unavailable.') : null,
     el('p',{class:'help job-note'},'GPU IDs are local to each node. Pending requests are excluded from allocation totals.'));

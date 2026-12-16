@@ -12,14 +12,14 @@ const sum=values=>values.length && values.every(v=>v!=null) ? values.reduce((a,b
 function roster(status) {
   const {compute,quotas,lab_history}=status.sections;
   const live=compute.data?.lab?.members;
-  const history=lab_history?.data?.members || [];
+  const history=(lab_history?.data?.members || []).filter(m=>!m.former);
   const reports=pools.flatMap(n=>quotas.data?.['members_'+n]?.members || []);
-  // The queue roster wins over older quota and accounting snapshots. Former
-  // members come only from explicitly identified historical accounts.
+  // The queue roster wins over older snapshots. Only quota reports can add
+  // former members, even if a cached Slurm report still contains them.
   const current=live || (history.length ? history : reports);
   const members=new Map();
   const seen=new Set();
-  for(const entry of [...current,...history.filter(m=>m.former),...reports.filter(m=>m.former)]) {
+  for(const entry of [...current.filter(m=>!m.former),...reports.filter(m=>m.former)]) {
     const ids=new Set(reports.filter(r=>r.name===entry.name && r.id!=null).map(r=>r.id));
     const m=entry.id==null && ids.size===1 ? {...entry,id:[...ids][0]} : entry;
     if(members.has(m.name) || (m.id!=null && seen.has(m.id))) continue;
@@ -46,12 +46,15 @@ export function labModel(status,range='3m') {
   const {compute,history,lab_history}=status.sections;
   const data=compute.data;
   const dates=storageDates(range);
-  const rows=roster(status).map(member=>{
+  const storageRows=roster(status).map(member=>({
+    ...member,pools:pools.map(n=>storage(status,member,n,dates))
+  }));
+  const rows=storageRows.filter(m=>!m.former).map(member=>{
     const jobs=member.owner ? data?.own : member.service ? data?.cryosparc :
-      member.former ? null : data?.lab?.accounts?.find(a=>same(member,a));
+      data?.lab?.accounts?.find(a=>same(member,a));
     const past=member.owner ? history.data : lab_history?.data?.accounts?.find(a=>same(member,a));
     const reading=past?.account===member.name && past.days?.length ? past : null;
-    return {...member,jobs,reading,pools:pools.map(n=>storage(status,member,n,dates))};
+    return {...member,jobs,reading};
   });
   // Use the same calendar window for both sources even if one refresh
   // crosses midnight or a stale reading ends on a previous day.
@@ -67,20 +70,20 @@ export function labModel(status,range='3m') {
   }
   const rank=r=>r.former ? 3 : r.owner ? 0 : r.service ? 1 : 2;
   rows.sort((a,b)=>rank(a)-rank(b) || (b.gpu || 0)-(a.gpu || 0) || a.label.localeCompare(b.label));
-  const current=rows.filter(r=>!r.former);
+  storageRows.sort((a,b)=>rank(a)-rank(b) || a.label.localeCompare(b.label));
   const measured=rows.filter(r=>r.gpu!=null);
   const totals={
-    jobs:Object.fromEntries(fields.map(key=>[key,sum(current.map(row=>row.jobs?.[key]))])),
+    jobs:Object.fromEntries(fields.map(key=>[key,sum(rows.map(row=>row.jobs?.[key]))])),
     gpu:sum(measured.map(r=>r.gpu)),cpu:sum(measured.map(r=>r.cpu)),
     pools:pools.map((pool,i)=>{
-      const known=rows.map(r=>r.pools[i].used).filter(v=>v!=null);
+      const known=storageRows.map(r=>r.pools[i].used).filter(v=>v!=null);
       const used=sum(known);
       const series=storageSeries(poolSamples(status,status.storage_history,pool),dates);
       const change=used!=null && series.last?.used_bytes===String(used) ? series.change : null;
       return {used,change,from:series.first?.first_at,reported:known.length};
     })
   };
-  return {rows,totals,current:current.length,measured:measured.length,range};
+  return {rows,storageRows,totals,measured:measured.length,range};
 }
 
 export function chartHistory(status,model,member) {
@@ -121,7 +124,7 @@ export function accountPicker(id,model,member,onSelect) {
   if(!model.rows.length) return null;
   const select=el('select',{id,'aria-label':'Account for jobs and history',onchange:e=>onSelect(e.target.value)},
     el('option',{value:''},'Whole lab'),model.rows.map(r=>
-      el('option',{value:r.name},r.label+(r.former ? ' · former' : r.owner ? ' · you' : ''))));
+      el('option',{value:r.name},r.label+(r.owner ? ' · you' : ''))));
   select.value=member?.name || '';
   return select;
 }
@@ -154,7 +157,7 @@ function memberTable(model,view,select) {
     const button=el('button',{id,type:'button','aria-pressed':String(active),
       title:all ? 'Show all jobs and lab history' : 'Show jobs and history for '+item.name,
       onclick:()=>select(all ? '' : item.name)},all ? 'Whole lab' : item.label,
-      all ? null : item.former ? el('small',{},'Former') : item.owner ? el('small',{},'You') :
+      all ? null : item.owner ? el('small',{},'You') :
         item.service ? el('small',{},'Service') : null);
     return el('tr',{class:(all ? 'lab-total ' : '')+(active ? 'lab-selected' : '')},
       el('th',{scope:'row'},button),
@@ -173,21 +176,19 @@ function memberTable(model,view,select) {
 
 export function renderLab(status,model,view,rerender,select) {
   const n=model.rows.length;
-  const former=n-model.current;
+  const storageCount=model.storageRows.length;
   const controls=el('div',{class:'job-options',role:'group','aria-label':'Lab summary period'},
     [['7d','7 days'],['30d','30 days'],['3m','3 months']].map(([key,title])=>
       el('button',{type:'button',id:'lab-'+key,'aria-pressed':String(view.period===key),
         onclick:()=>{view.period=key;rerender();}},title)));
   const heading=el('div',{class:'panel-heading'},
     el('div',{},el('p',{class:'eyebrow'},'VALKOV LAB · ALL PARTITIONS'),el('h2',{id:'lab-title'},'Compute & storage by account'),
-      el('p',{class:'help'},n ? `${model.current-1} current · ${former} former · 1 service account` : 'Waiting for the FRCE group roster.')),
+      el('p',{class:'help'},n ? `${n-1} current members · 1 service account` : 'Waiting for the FRCE group roster.')),
     controls);
   if(!n) return el('div',{},heading,el('p',{class:'help panel-content'},'Personal and CryoSPARC readings are shown below when available.'));
-  const coverage=model.totals.pools.map((p,i)=>`Pool ${i+1} · ${p.reported} of ${n} reported`+
+  const coverage=model.totals.pools.map((p,i)=>`Pool ${i+1} · ${p.reported} of ${storageCount} reported`+
     (p.change!=null ? ' · change since '+startDate(p.from) : ''));
   const focused=model.rows.find(r=>r.name===view.focus);
-  const formerOmitted=status.sections.lab_history?.data?.unavailable_former?.length;
-  const formerExcluded=status.sections.lab_history?.data?.excluded_former_records;
   const excluded=status.sections.lab_history?.data?.excluded_records;
   const reported=model.rows.filter(r=>r.reading?.allocations>0).length;
   const historyCoverage=model.measured<n ? `Partial history · ${model.measured} of ${n} accounts checked for this period. ` :
@@ -200,10 +201,9 @@ export function renderLab(status,model,view,rerender,select) {
     memberTable(model,view,select),
     el('div',{class:'lab-foot help'},
       el('div',{class:'lab-coverage'},el('strong',{},coverage[0]),el('strong',{},coverage[1]),
-        el('span',{},'Lab changes compare the same accounts. Individual histories may start earlier. — means unavailable.')),
+        storageCount>n ? el('a',{href:'#trends-panel'},'Pool totals include former members’ storage') : null),
+      el('div',{},'Lab changes compare the same accounts. Individual histories may start earlier. — means unavailable.'),
       el('div',{},historyCoverage,
-        formerOmitted ? `Former accounts with unavailable history · ${formerOmitted}. ` : '',
-        formerExcluded ? `Excluded ${count(formerExcluded)} former member records without a verified lab folder. ` : '',
         excluded ? `Excluded ${count(excluded)} CryoSPARC records without a verified lab folder. ` : '',
         'Quota totals include all files owned by the reported accounts in each pool.'),
       el('div',{id:'lab-stamp'})));

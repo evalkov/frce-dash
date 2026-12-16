@@ -127,6 +127,30 @@ function sourceList(status,state,dates) {
   return {pools,locations};
 }
 
+function preferredPool(member,fallback) {
+  if(!member) return fallback;
+  const [ssd,capacity]=member.pools;
+  if(ssd.used==null && capacity.used!=null) return 'pool-2';
+  if(ssd.used!=null && capacity.used==null) return 'pool-1';
+  return fallback;
+}
+
+function formerStorage(state,choose) {
+  const former=Object.values(state.accounts).filter(m=>m.former);
+  if(!former.length) return null;
+  return el('div',{id:'trends-former'},
+    el('div',{class:'trend-heading'},el('h3',{},'Former members'),el('span',{},'BeeGFS used')),
+    former.map(member=>{
+      const owner=ownerKey(member);
+      const amounts=member.pools.flatMap((pool,i)=>pool.used==null ? [] :
+        [el('span',{},'Pool '+(i+1)+' · ',el('strong',{},bytes(pool.used)))]);
+      return el('button',{id:'trends-'+owner,type:'button',class:'trend-source',
+        'aria-pressed':String(state.owner===owner && state.id.startsWith('pool-')),
+        onclick:()=>choose(preferredPool(member,state.pool),owner)},
+        el('span',{},member.label),el('span',{class:'trend-owned'},amounts.length ? amounts : 'Unreported'));
+    }));
+}
+
 function picker({pools,locations},state,choose) {
   const button=source=>el('button',{id:'trends-'+source.id,type:'button',class:'trend-source',
     'aria-pressed':String(source.id===state.id),onclick:()=>choose(source.id)},
@@ -138,10 +162,10 @@ function picker({pools,locations},state,choose) {
     el('div',{class:'trend-group'},
       el('div',{class:'trend-heading'},el('h3',{},'BeeGFS ownership'),el('span',{},'Net change')),
       state.lab ? el('select',{id:'trends-owner','aria-label':'BeeGFS storage account',
-        onchange:e=>choose(state.id.startsWith('pool-') ? state.id : state.pool,e.target.value)},
+        onchange:e=>choose(preferredPool(state.accounts[e.target.value],state.pool),e.target.value)},
         Object.entries(state.labels).map(([key,title])=>el('option',{value:key,selected:state.owner===key},title))) :
         el('div',{class:'job-options',role:'group','aria-label':'BeeGFS ownership'},options),
-      pools.map(button)),
+      pools.map(button),formerStorage(state,choose)),
     el('div',{class:'trend-group'},
       el('div',{class:'trend-heading'},el('h3',{},'Network locations'),el('span',{},'Net change')),
       locations.length ? locations.map(button) : el('p',{class:'help'},'Waiting for filesystem readings.')));
@@ -322,18 +346,19 @@ export function updateTrendsAge(status,connected) {
 
 export function renderTrends(status,model,member,resetAccount=false) {
   snapshot=status;
-  const rows=model.rows;
+  const rows=model.storageRows;
   view.lab=Boolean(rows.length);
-  view.size=model.rows.length;
+  view.size=rows.length;
   view.accounts=Object.fromEntries(rows.map(m=>[ownerKey(m),m]));
   view.labels=view.lab ? {members:'Lab accounts',...Object.fromEntries(rows.map(m=>
     [ownerKey(m),m.label+(m.former ? ' · former' : m.owner ? ' · you' : '')])),lab:'Lab group · GID'} : owners;
   const scope=view.lab ? member ? ownerKey(member) : 'members' : 'you';
   if(resetAccount || view.scope!==scope || !view.labels[view.owner]) {
-    const pool=member?.pools[0].used==null && member?.pools[1].used!=null ? 'pool-2' : 'pool-1';
+    const pool=preferredPool(member,'pool-1');
     Object.assign(view,{scope,owner:scope,pool,id:pool,date:null});
   }
-  const next=JSON.stringify([Math.floor(Date.now()/3600000),scope,view.labels,status.storage_history,status.storage_hours,status.storage_locations,
+  const next=JSON.stringify([Math.floor(Date.now()/3600000),scope,view.labels,
+    rows.map(row=>row.pools.map(p=>p.used?.toString())),status.storage_history,status.storage_hours,status.storage_locations,
     status.sections.filesystems.data?.locations?.map(r=>[r.id,r.label,r.path,r.filesystem_type])]);
   if(!resetAccount && signature===next) return;
   signature=next;

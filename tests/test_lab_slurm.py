@@ -15,6 +15,7 @@ CONFIG = dict(account='alice', service_account='service', lab_group='team', beeg
 AT = '2026-12-16T17:00:00+00:00'
 MEMBERS = [dict(name=name, id=i, label=name) for i, name in enumerate(['alice', 'bob', 'carol', 'service'], 10)]
 FORMER = dict(CONFIG, former_members=[dict(name='past', id=27, label='Former Member'),
+                                    dict(name='old', id=28, slurm_account='old'),
                                     dict(name='missing', id=None, label='missing'),
                                     dict(name='bob', id=11, label='Nora Gibes')])
 
@@ -116,118 +117,24 @@ class LabSlurmTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 normalize_lab_history(payload(text),CONFIG,AT)
 
-    def test_former_query_is_separate_by_numeric_uid_and_never_hits_live_queue(self):
-        self.assertEqual(lab_queue_argv(FORMER), lab_queue_argv(CONFIG))
-        config = dict(FORMER, former_members=FORMER['former_members']+[dict(name='deleted',id=28,label='deleted')])
-        argv = lab_history_argv(config, datetime.fromisoformat(AT))
-        def lookup(name):
-            if name == 'past':
-                return SimpleNamespace(pw_name='past', pw_uid=27)
-            raise KeyError(name)
-        with patch('sys.argv', ['-c', *argv[4:]]), \
-                patch('grp.getgrnam', return_value=SimpleNamespace(gr_mem=['bob'])), \
-                patch('pwd.getpwnam', side_effect=lookup), patch('subprocess.run') as run, \
-                contextlib.redirect_stdout(io.StringIO()) as output:
-            run.side_effect = [SimpleNamespace(returncode=0, stdout=line(1,'bob'), stderr=''),
-                               SimpleNamespace(returncode=1, stdout='', stderr='private error')]
-            exec(argv[3], {})
-        current, former = [call.args[0] for call in run.call_args_list]
-        self.assertEqual(current[current.index('-u')+1], 'bob,service')
-        self.assertEqual(former[former.index('-u')+1], '27')
-        self.assertEqual(former[-1], FIELDS+',WorkDir,StdOut,StdErr,UID')
-        self.assertNotIn('private', output.getvalue())
-        report = normalize_lab_history(output.getvalue(), config, AT)
-        self.assertEqual(report['accounts'][0]['records'], 1)
-        self.assertEqual(set(report['unavailable_former']), {'past','missing','deleted'})
-
-    def test_former_usage_requires_uid_and_lab_folder_and_retains_unresolved_roster(self):
-        rows = [line(2,'past',work='/lab/example')+'|27', line(3,'past',work='/lab-other')+'|27',
-                line(4,'Unknown',output='/lab/project/job/log')+'|27']
-        raw = dict(members=MEMBERS, stdout=line(1,'bob'), former_stdout='\n'.join(rows), former_queried=['past'])
-        data = normalize_lab_history(json.dumps(raw), FORMER, AT)
-        self.assertEqual(data['unavailable_former'], ['missing'])
-        self.assertEqual(data['excluded_former_records'], 1)
-        self.assertEqual(data['excluded_records'], 0)
-        self.assertEqual([m['name'] for m in data['members'] if m.get('former')], ['past','missing'])
-        self.assertEqual([r['account'] for r in data['accounts']], ['bob','carol','service','past'])
-        self.assertEqual(data['accounts'][-1]['allocations'], 2)
-        self.assertEqual(data['accounts'][-1]['id'], 27)
-        self.assertNotIn('/lab', repr(data))
-
-    def test_incorrect_former_uid_or_username_does_not_corrupt_current_results(self):
-        for record in [line(2,'past',work='/lab')+'|999', line(2,'unrelated',work='/lab')+'|27']:
-            raw = dict(members=MEMBERS, stdout=line(1,'bob'), former_stdout=record, former_queried=['past'])
-            data = normalize_lab_history(json.dumps(raw), FORMER, AT)
-            self.assertIn('past', data['unavailable_former'])
-            self.assertEqual(data['accounts'][0]['allocations'], 1)
-            self.assertEqual(len(data['accounts']), 3)
-
     def test_raw_count_excludes_steps_and_out_of_window_jobs_but_counts_zero_duration(self):
         raw = [line(1,'bob',elapsed=0), line(2,'bob').replace('56021268','56021268.batch'),
                line(3,'bob').replace('1797438990|1797439360', '1000|1370')]
         result = normalize_lab_history(payload('\n'.join(raw)),CONFIG,AT)
         self.assertEqual(result['accounts'][0]['records'], 1)
 
-    def retired_probe(self, prior, stdout='', status=0, by_name=None, by_id=None):
-        config = dict(CONFIG, former_members=prior)
-        argv = lab_history_argv(config, datetime.fromisoformat(AT))
-        with patch('sys.argv', ['-c', *argv[4:]]), \
-                patch('grp.getgrnam', return_value=SimpleNamespace(gr_mem=['bob'])), \
-                patch('pwd.getpwnam', side_effect=by_name or KeyError), \
-                patch('pwd.getpwuid', side_effect=by_id or KeyError), \
-                patch('subprocess.run') as run, contextlib.redirect_stdout(io.StringIO()) as output:
-            run.side_effect = [SimpleNamespace(returncode=0, stdout=line(1,'bob'), stderr=''),
-                               SimpleNamespace(returncode=status, stdout=stdout, stderr='')]
-            exec(argv[3], {})
-        for call in run.call_args_list:
-            self.assertLess(call.kwargs['timeout'], 8)
-        return [c.args[0] for c in run.call_args_list], normalize_lab_history(output.getvalue(), config, AT)
+    def test_storage_roster_never_changes_slurm_requests(self):
+        now = datetime.fromisoformat(AT)
+        self.assertEqual(lab_queue_argv(FORMER), lab_queue_argv(CONFIG))
+        self.assertEqual(lab_history_argv(FORMER, now), lab_history_argv(CONFIG, now))
+        self.probe(lab_history_argv(FORMER, now), stdout=line(1, 'bob'))
 
-    def test_deleted_logins_use_one_explicitly_scoped_slurm_account_query(self):
-        former = [dict(name='old', id=42, slurm_account='old'), dict(name='past', id=27, slurm_account='past')]
-        rows = [line(2,'Unknown',output='/lab/job/log')+'|past|27',
-                line(3,'old',work='/lab-other')+'|old|42']
-        commands, report = self.retired_probe(former, '\n'.join(rows))
-        current, retired = commands
-        self.assertNotIn('-a',current)
-        self.assertNotIn('-u',retired)
-        offset = retired.index('-a')
-        self.assertEqual(retired[offset:offset+3], ['-a','-A','old,past'])
-        self.assertEqual(retired[-1], FIELDS+',WorkDir,StdOut,StdErr,Account,UID')
-        self.assertEqual(retired[retired.index('-S')+1], current[current.index('-S')+1])
-        self.assertEqual(report['unavailable_former'], [])
-        self.assertEqual(report['excluded_former_records'], 1)
-        self.assertEqual([(a['account'], a['records']) for a in report['accounts'][-2:]],
-                         [('old',0), ('past',1)])
-        self.assertNotIn('/lab',repr(report))
-
-    def test_deleted_login_empty_success_differs_from_failed_or_mismatched_identity(self):
-        former = [dict(name='past', id=27, slurm_account='past')]
-        _, empty = self.retired_probe(former)
-        self.assertEqual(empty['unavailable_former'], [])
-        self.assertEqual(empty['accounts'][-1]['records'], 0)
-        for status, suffix in [(1,'|past|27'), (0,'|wrong|27'), (0,'|past|99'), (0,'|27')]:
-            with self.subTest(suffix=suffix):
-                _, data = self.retired_probe(former, line(2,'past',work='/lab')+suffix, status)
-                self.assertEqual(data['unavailable_former'], ['past'])
-                self.assertEqual(data['accounts'][0]['records'], 1)
-
-    def test_no_account_query_for_unverified_reassigned_or_ambiguous_identifiers(self):
-        former = [dict(name='past',id=27,slurm_account='past')]
-        def reassigned(name):
-            if name == 'past':
-                return SimpleNamespace(pw_name=name,pw_uid=999)
-            raise KeyError(name)
-        for rows, by_name, by_id in [
-            ([dict(name='past', id=27)], None, None),
-            ([dict(name='past', id=None, slurm_account='past')], None, None),
-            ([dict(name='past', id=27, slurm_account='other')], None, None),
-            ([dict(name='bob', id=27, slurm_account='bob')], None, None),
-            (former, None, lambda uid: SimpleNamespace(pw_name='other',pw_uid=uid)),
-            (former, reassigned, None),
-            (former, None, OSError),
-        ]:
-            with self.subTest(rows=rows, by_name=by_name, by_id=by_id):
-                commands, _ = self.retired_probe(rows, by_name=by_name, by_id=by_id)
-                self.assertEqual(len(commands), 1)
-                self.assertNotIn('-a', commands[0])
+    def test_legacy_extra_reports_cannot_add_storage_only_members_to_slurm(self):
+        old = dict(former_queried=['past'], former_stdout=line(2, 'past', work='/lab') + '|27',
+                   retired_queried=['old'], retired_stdout=line(3, 'old', work='/lab') + '|old|28')
+        report = json.dumps(dict(members=MEMBERS, stdout=line(1, 'bob'), **old))
+        history = normalize_lab_history(report, FORMER, AT)
+        self.assertEqual(history, normalize_lab_history(payload(line(1, 'bob')), CONFIG, AT))
+        self.assertEqual(set(history), {'members', 'accounts', 'excluded_records', 'observed_at'})
+        queue = json.dumps(dict(members=MEMBERS, stdout='{"jobs":[]}', **old))
+        self.assertEqual(normalize_lab_queue(queue, FORMER), normalize_lab_queue(payload('{"jobs":[]}'), CONFIG))
