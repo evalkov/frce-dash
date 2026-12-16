@@ -3,6 +3,9 @@
 Check your lab’s jobs, find free GPUs, and see how much storage is left.
 The dashboard runs on your Mac using your FRCE login.
 
+> **GPU utilization statistics are unavailable.** If a job is allocated two
+> GPUs for one hour, the dashboard counts two GPU-hours even if both GPUs sit idle.
+
 **Already installed?** Double-click **Open FRCE Dashboard.command** in the
 `frce-dash` folder. It starts the local service and opens your browser.
 
