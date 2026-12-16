@@ -13,6 +13,7 @@ import time
 from .account_usage import account_usage
 from .availability import Availability, INTERVAL
 from .collector import atomic_json
+from .scratch import scratch_status
 from .storage_history import StorageHistory
 
 
@@ -133,9 +134,11 @@ class Dashboard:
                 pass
 
     def snapshot(self) -> dict:
+        # The independent daily task can publish while this service is running.
+        scratch = scratch_status(self.config, self.cache_path)
         with self.lock:
             return deepcopy(dict(self._snapshot, storage_history=self._storage_days, storage_hours=self._storage_hours,
-                                 gpu_history=self._gpu_history, sampling=self.sampling,
+                                 gpu_history=self._gpu_history, sampling=self.sampling, scratch=scratch,
                                  storage_history_errors=sorted(self._storage_errors)))
 
     def _update_availability(self, data=None):
