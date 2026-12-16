@@ -150,6 +150,9 @@ class HTTPTests(unittest.TestCase):
         self.dashboard.folders = monitor
         try:
             self.assertEqual(self.request('GET', '/api/project-activity'), (200, b'null'))
+            self.assertEqual(self.request('GET', '/api/project-activity?level=3&order=usage&offset=0'), (200, b'null'))
+            for query in ['level=0','level=4','level=x','level=1&level=3','order=bad','offset=-1','path=/etc']:
+                self.assertEqual(self.request('GET', '/api/project-activity?'+query)[0], 400)
             self.assertFalse(monitor.running)
             self.assertEqual(self.request('GET', '/api/folders')[0], 200)
             self.assertEqual(self.request('GET', '/api/folders?path=/etc')[0], 400)
@@ -159,8 +162,12 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(self.request('POST', '/api/folders/scan', '{"path":"/etc"}', headers)[0], 400)
             self.assertEqual(self.request('POST', '/api/folders/scan', '{"force":"yes"}', headers)[0], 400)
             self.assertEqual(self.request('POST', '/api/folders/scan', '{"full":"yes"}', headers)[0], 400)
-            self.assertEqual(self.request('POST', '/api/folders/scan', '{"full":true}', headers)[0], 202)
-            self.assertEqual(self.request('POST', '/api/folders/scan', '{}', headers)[0], 202)
+            for body in ['{}','{"force":false}','{"force":false,"full":true}']:
+                code, result = self.request('POST', '/api/folders/scan', body, headers)
+                self.assertEqual((code, json.loads(result)), (202, {'started':False}))
+                self.assertFalse(monitor.progress_path.exists())
+            code, result = self.request('POST', '/api/folders/scan', '{"force":true,"full":true}', headers)
+            self.assertEqual((code, json.loads(result)), (202, {'started':True}))
             self.assertEqual(self.request('POST', '/api/folders/cancel', '{}', headers)[0], 202)
         finally:
             monitor.close()

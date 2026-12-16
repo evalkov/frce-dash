@@ -17,9 +17,9 @@ function projectHints(data) {
   if(!hints) return data?.checks?.project_hints?.state==='error' ? 'Directory activity unavailable.' : '';
   const entries=hints.rows.slice(0,3).map(row=>el('span',{title:row.path},
     row.path.slice(hints.root.length+1),' (',observedTime(row.modified_at),')'));
-  return el('div',{},el('strong',{},'Directory changes · all pools'),hints.partial ? ' · partial' : '',
+  return el('div',{},el('strong',{},'Sampled directory changes · all pools'),hints.partial ? ' · partial' : '',
     ' · ',el('span',{id:'hints-cached',class:'warning-text'}),'checked ',observedTime(data.checks.project_hints?.last_success_at),
-    el('div',{class:'hint-paths'},entries.length ? entries : 'No recent entries found in the two levels checked.'));
+    el('div',{class:'hint-paths'},entries.length ? entries : 'No recent directory changes in the sample.'));
 }
 
 export function renderUsage(snapshot) {
@@ -50,7 +50,9 @@ export function renderUsage(snapshot) {
     el('span',{class:BigInt(row.delta || 0)>0n ? 'usage-increase' : '',title:row.delta==null ? 'No comparable reading' : dateTime(baseline_at)},signedBytes(row.delta))]);
   accounts.replaceChildren(totals,change,
     ...(view.length ? [table(['Account','Used',since],view,'Pool 1 account usage')] : []),
-    muted((rows.length>view.length ? 'Top six shown. ' : '')+'Subtotal by owner across Pool 1. Files can be outside the lab folder. Missing readings are unknown.'));
+    muted((rows.length>view.length ? 'Top six shown. ' : '')+'Subtotal by owner across Pool 1. Files can be outside the lab folder. Missing readings are unknown.'),
+    el('p',{class:'help usage-source-note'},'Refresh checks accounts and samples directory changes down to level 3. Only a ',
+      el('a',{href:'#folders-panel',id:'manual-scan-link'},'manual deep scan'),' updates saved folder sizes.'));
 }
 
 export function poolSummary(snapshot) {

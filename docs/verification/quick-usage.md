@@ -1,5 +1,27 @@
 # Quick Pool 1 estimate
 
+## Three-level view and manual scans
+
+Checked on December 16, 2026 with build `f49b761b85de5fd89f8b`. Opening
+the page in Chrome showed the saved level-three table in 208 ms and live
+account readings in 3.12 s. In the live quota batch the bounded sample of
+recent directory changes took 486 ms. Across ten local API calls per level,
+median times were 1.37 ms, 1.35 ms and 3.76 ms for levels 1, 2 and 3.
+
+The saved measurements at each level, plus files stored above that level,
+reconciled to the same partial root total. No comparable weekly folder
+snapshot existed. Tests separately verify growth, missing coverage, deleted
+folders and the seven-to-eight-day comparison window.
+
+All 146 Python tests, eight JavaScript tests and isolated browser checks
+passed. A manual pause left the real work queue intact. Opening the page,
+changing levels, refreshing, reloading and switching tabs triggered no deep
+scan. The browser used simulated responses for the explicit start, resume,
+timeout and pause controls. A separate service test verifies that requests
+from an older dashboard's automatic timer cannot resume the scan.
+
+## Initial release
+
 Checked on December 15, 2026 with build `191d82e3071e20b7feb8`. The goal was
 to show a useful reading within a minute even during a long inventory. The
 initial inventory was still incomplete after more than 24 hours of elapsed

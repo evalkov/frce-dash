@@ -16,15 +16,21 @@ def shallow_projects(root):
     partial = False
     candidates = []
     now = time.time()
+    deadline = time.monotonic() + 2
 
-    def inspect_scope(descriptor, parent, device):
+    def inspect_scope(descriptor, parent, device, depth):
         nonlocal partial
         if os.fstat(descriptor).st_dev != device:
             partial = True
             return
+        # Always check the lab root and cryoem. Sample only recently changed
+        # branches below them. Never open the directories at level three.
+        primary = parent in (root, root+'/cryoem')
+        limit = 512 if primary else 64
+        recent = []
         with os.scandir(descriptor) as entries:
             for i, entry in enumerate(entries):
-                if i >= 512:
+                if i >= limit or time.monotonic() >= deadline:
                     partial = True
                     break
                 if entry.name == '__pycache__' or (parent == root and entry.name == 'cryoem'):
@@ -41,20 +47,26 @@ def shallow_projects(root):
                     continue
                 if now - 7*86400 <= info.st_mtime <= now:
                     candidates.append((info.st_mtime, parent + '/' + entry.name))
+                    if depth < 2:
+                        recent.append((-info.st_mtime, entry.name))
+        branches = ['cryoem'] if depth == 0 else []
+        branches.extend(name for _,name in sorted(recent)[:4 if depth==1 and primary else 2])
+        for name in branches:
+            if time.monotonic() >= deadline:
+                partial = True
+                break
+            try:
+                child = os.open(name, flags, dir_fd=descriptor)
+                try:
+                    inspect_scope(child, parent + '/' + name, device, depth+1)
+                finally:
+                    os.close(child)
+            except OSError:
+                partial = True
 
     lab = os.open(root, flags)
     try:
-        device = os.fstat(lab).st_dev
-        for name in ('.', 'cryoem'):
-            parent = root if name == '.' else root + '/cryoem'
-            try:
-                descriptor = os.open(name, flags, dir_fd=lab)
-                try:
-                    inspect_scope(descriptor, parent, device)
-                finally:
-                    os.close(descriptor)
-            except OSError:
-                partial = True
+        inspect_scope(lab, root, os.fstat(lab).st_dev, 0)
     finally:
         os.close(lab)
     candidates.sort(key=lambda item: (-item[0], item[1]))
@@ -78,8 +90,8 @@ def parse_project_hints(text, root):
     for row in payload['rows']:
         path, when = row['path'], row['modified']
         if (not isinstance(path, str) or not path.isprintable() or os.path.normpath(path) != path or
-                os.path.dirname(path) not in (root, root+'/cryoem') or path == root+'/cryoem' or
-                os.path.basename(path) == '__pycache__' or path in seen or
+                not path.startswith(root+'/') or path == root+'/cryoem' or
+                path.count('/') > root.count('/')+3 or '__pycache__' in path[len(root)+1:].split('/') or path in seen or
                 type(when) not in (float, int) or not now-7*86400-60 <= when <= now+60):
             raise ValueError('Invalid project folder path or timestamp')
         seen.add(path)

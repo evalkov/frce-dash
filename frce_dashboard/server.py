@@ -65,7 +65,18 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                 if not getattr(dashboard, 'folders', None):
                     return self.send_json(200, None)
                 try:
-                    return self.send_json(200, project_activity(dashboard.folders.history))
+                    query = parse_qs(urlsplit(self.path).query, max_num_fields=3, keep_blank_values=True)
+                    if set(query) - {'level','order','offset'} or any(len(v) != 1 for v in query.values()):
+                        raise ValueError('Invalid folder summary query')
+                    history = dashboard.folders.history
+                    if not query:
+                        return self.send_json(200, project_activity(history))
+                    level = int(query.get('level', ['3'])[0])
+                    offset = int(query.get('offset', ['0'])[0])
+                    order = query.get('order', ['growth'])[0]
+                    return self.send_json(200, project_activity(history, level=level, order=order, offset=offset))
+                except ValueError:
+                    return self.send_json(400, dict(error='Invalid folder summary query'))
                 except sqlite3.Error:
                     # A scan may be publishing. Keep the last visible ranking and retry.
                     return self.send_json(200, dict(unavailable=True))

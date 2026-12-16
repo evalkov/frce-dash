@@ -1,6 +1,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from frce_dashboard.folder_index import FolderIndex
 from frce_dashboard.index_probe import Inspector
@@ -74,6 +75,8 @@ class CollectionTests(unittest.TestCase):
         self.timeout_path=str(child)
         with self.assertRaises(TimeoutError): self.collect()
         self.assertEqual([r['path'] for r in self.index.tasks()],[str(child)])
+        progress=[event for event in self.events if event['kind']=='progress']
+        self.assertEqual(progress[-1]['completed'],self.index.status()['completed'])
         self.timeout_path=None
         self.queries.clear()
         self.collect()
@@ -129,6 +132,40 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual([r['path'] for r in self.index.files()],[str(accessible/'file')])
         self.assertTrue(self.index.gaps())
         self.assertFalse(self.index.status()['active'])
+
+    def test_fast_directories_publish_exact_progress_per_batch_without_per_directory_counts(self):
+        for i in range(128):
+            (self.root/str(i)).mkdir()
+        with patch('frce_dashboard.index_scan.time.monotonic',return_value=100), \
+                patch.object(self.index,'status',wraps=self.index.status) as status:
+            self.collect()
+        progress=[event for event in self.events if event['kind']=='progress']
+        self.assertEqual([event['completed'] for event in progress],[0,1,65,129,129])
+        self.assertEqual(progress[-1]['total'],129)
+        self.assertLess(status.call_count,10,'Progress must not recount a large index for each directory')
+
+    def test_progress_updates_within_two_seconds_during_a_directory_batch(self):
+        for i in range(16):
+            (self.root/str(i)).mkdir()
+        clock=[100.0]
+        original=self.factory
+        def factory(*args):
+            session=original(*args)
+            request=session.request
+            def timed_request(command):
+                if command['op']=='snapshot':
+                    clock[0]+=.5
+                yield from request(command)
+            session.request=timed_request
+            return session
+        emitted=[]
+        with patch('frce_dashboard.index_scan.time.monotonic',side_effect=lambda:clock[0]):
+            collect_indexed({},self.index,lambda:False,lambda event:emitted.append((clock[0],event)),
+                            preflight_fn=self.preflight,session_factory=factory)
+        progress=[(when,event) for when,event in emitted if event['kind']=='progress']
+        self.assertTrue(any(1<event['completed']<17 for _,event in progress))
+        self.assertTrue(all(after[0]-before[0]<=2 for before,after in zip(progress,progress[1:])))
+        self.assertEqual(progress[-1][1]['completed'],17)
 
 
 if __name__=='__main__':

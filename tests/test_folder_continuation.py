@@ -22,7 +22,7 @@ class ContinuationTests(unittest.TestCase):
         self.monitor.close()
         self.temp.cleanup()
 
-    def test_timeout_resumes_saved_queue_after_one_minute_across_service_restart(self):
+    def test_timeout_resumes_saved_queue_only_on_request_across_service_restart(self):
         tasks = []
         def collect(config, index, stopped, emit, full=False):
             index.begin([11], [SCOPE])
@@ -37,21 +37,22 @@ class ContinuationTests(unittest.TestCase):
                 raise TimeoutError('Folder update reached its two-hour budget')
             index.finish()
         with patch('frce_dashboard.folders.collect_indexed', collect), patch('frce_dashboard.folders.time.time', return_value=1_000_000) as clock:
-            self.assertTrue(self.monitor.start())
+            self.assertFalse(self.monitor.start(), 'Old dashboard automatic requests cannot start a scan')
+            self.assertTrue(self.monitor.start(force=True))
             self.monitor.thread.join(timeout=3)
-            self.assertEqual(self.monitor.view()['scan']['resume_at'], 1_000_060)
+            self.assertIsNone(self.monitor.view()['scan']['resume_at'])
+            self.assertTrue(self.monitor.view()['index']['unfinished'])
             restored = FolderMonitor(CONFIG, Path(self.temp.name))
             try:
-                clock.return_value = 1_000_059
-                self.assertFalse(restored.start(), 'Automatic continuation must respect its pause')
-                clock.return_value = 1_000_060
-                self.assertTrue(restored.start(), 'A resumable timeout must not wait another 24 hours')
+                clock.return_value = 1_100_000
+                self.assertFalse(restored.start(), 'A day passing must not resume an unfinished scan')
+                self.assertTrue(restored.start(force=True))
                 restored.thread.join(timeout=3)
                 self.assertEqual(tasks, [[ROOT], [ROOT+'/child']])
                 self.assertEqual(restored.index.status()['completed'], 2)
                 self.assertEqual(restored.status()['state'], 'complete')
                 self.assertIsNone(restored.view()['scan']['resume_at'])
-                self.assertFalse(restored.start(), 'Completed work returns to the daily cadence')
+                self.assertFalse(restored.start())
             finally:
                 restored.close()
 
@@ -77,7 +78,7 @@ class ContinuationTests(unittest.TestCase):
             self.monitor.cancel()
             raise TimeoutError('Folder update reached its two-hour budget')
         with patch('frce_dashboard.folders.collect_indexed', collect):
-            self.assertTrue(self.monitor.start())
+            self.assertTrue(self.monitor.start(force=True))
             self.monitor.thread.join(timeout=3)
         self.assertEqual(self.monitor.status()['state'], 'cancelled')
         self.assertIsNone(self.monitor.view()['scan']['resume_at'])
@@ -95,7 +96,7 @@ class ContinuationTests(unittest.TestCase):
             self.monitor.cancel()
             return publish(*args, **kwargs)
         with patch('frce_dashboard.folders.collect_indexed', collect), patch.object(self.monitor.history, 'publish_index', cancel_while_publishing):
-            self.assertTrue(self.monitor.start())
+            self.assertTrue(self.monitor.start(force=True))
             self.monitor.thread.join(timeout=3)
         self.assertEqual(running, [True])
         self.assertEqual(self.monitor.status()['state'], 'cancelled')
@@ -103,14 +104,13 @@ class ContinuationTests(unittest.TestCase):
         self.assertIsNone(self.monitor.history.view()['observation'])
         self.assertFalse(self.monitor.start())
 
-    def test_cancel_already_paused_batch_survives_service_restart(self):
+    def test_paused_batch_stays_paused_after_service_restart(self):
         self.monitor.index.begin([11], [SCOPE])
         self.monitor.progress_path.write_text(json.dumps(dict(state='partial', token='previous-batch',
             started=time.time()-7200, updated=time.time()-61)))
-        self.assertIsNotNone(self.monitor.view()['scan']['resume_at'])
-        self.monitor.cancel()
+        self.assertIsNone(self.monitor.view()['scan']['resume_at'])
         restored = FolderMonitor(CONFIG, Path(self.temp.name))
-        self.assertEqual(restored.status()['state'], 'cancelled')
+        self.assertTrue(restored.view()['index']['unfinished'])
         self.assertIsNone(restored.view()['scan']['resume_at'])
         self.assertFalse(restored.start())
 

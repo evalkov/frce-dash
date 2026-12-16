@@ -47,11 +47,8 @@ class FolderMonitor:
             status['state'] = 'interrupted'
         if status['state'] == 'partial' and self._cancelled(status.get('token')):
             status['state'] = 'cancelled'
-        # Partial + active index means a timed-out batch with durable work left.
-        # Completed coverage gaps and explicit cancellation keep the daily cadence.
+        # Older pages use this field to schedule another batch. Scans are manual.
         status['resume_at'] = None
-        if self.collect is None and status['state'] == 'partial' and not locked and self.index.status().get('active'):
-            status['resume_at'] = status['updated'] + 60
         return status
 
     @property
@@ -71,12 +68,13 @@ class FolderMonitor:
     def start(self, force=False, full=False):
         if not isinstance(force, bool) or not isinstance(full,bool):
             raise ValueError('force and full must be booleans')
+        # Only a user pressing a scan button sets force. Ignore legacy timers,
+        # even if an older tab is still open when the service is upgraded.
+        if not force:
+            return False
         with self.mutex:
             current = self.status()
-            due = current.get('started', 0) + (60 if force else 86400)
-            if not force and current.get('resume_at') is not None:
-                due = current['resume_at']
-            if current.get('running') or time.time() < due:
+            if current.get('running'):
                 return False
             descriptor = os.open(self.directory/'scan.lock', os.O_CREAT | os.O_RDWR, 0o600)
             try:
@@ -102,7 +100,7 @@ class FolderMonitor:
     def cancel(self):
         with self.mutex:
             status = self.status()
-            if status.get('running') or status.get('resume_at') is not None:
+            if status.get('running'):
                 atomic_json(self.cancel_path, dict(token=status['token']))
 
     def _cancelled(self, token):

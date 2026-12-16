@@ -167,9 +167,17 @@ def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
         raise ValueError('Lab folder discovery is incomplete: '+discovery['gaps'][0]['message'])
     cycle=index.begin(targets,discovery['scopes'],full)
     last_checkpoint=0
+    last_progress=float('-inf')
     with ExitStack() as stack:
         sessions={}
-        def progress(path):
+        def progress(path,force=False):
+            nonlocal last_progress
+            now=time.monotonic()
+            # Counting the full queue and persisting progress for every directory
+            # overwhelms cheap metadata checks on a large index.
+            if not force and now-last_progress<2:
+                return
+            last_progress=now
             state=index.status()
             emit(dict(kind='progress',path=path,completed=state['completed'],total=state['total'],
                       mode=state['mode'],unit='directories',files=state['metrics'].get('files_checked',0),
@@ -207,8 +215,9 @@ def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
                     emit(dict(kind='indexed_checkpoint'))
                     last_checkpoint=time.monotonic()
                 progress(path)
+            progress(selected[-1]['path'],force=True)
         unavailable=set()
-        progress(index.root)
+        progress(index.root,force=True)
         try:
             while True:
                 if stopped():
@@ -233,9 +242,13 @@ def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
                             failed.close()
                         unavailable.add(service)
                         index.fail_account(service,str(exc))
-                        progress(index.root)
+                        progress(index.root,force=True)
         except ScanCancelled:
+            progress(index.root,force=True)
             return
+        except TimeoutError:
+            progress(index.root,force=True)
+            raise
     if not stopped():
         after,new_discovery=preflight_fn(config)
         if time.monotonic()>=deadline:
@@ -247,4 +260,4 @@ def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
         if new_discovery['gaps'] or scope_keys(discovery)!=scope_keys(new_discovery):
             index.fail(index.root,'Lab folder discovery changed during collection; another update is required')
         index.finish()
-        progress(index.root)
+        progress(index.root,force=True)

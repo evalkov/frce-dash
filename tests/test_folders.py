@@ -250,7 +250,7 @@ class MonitorTests(unittest.TestCase):
                 raise TimeoutError('Deadline before final target verification')
             with patch('frce_dashboard.folders.collect_indexed',collect):
                 monitor=FolderMonitor(config,Path(directory))
-                monitor.start()
+                monitor.start(force=True)
                 monitor.thread.join(timeout=3)
                 view=monitor.view()
                 self.assertFalse(view['tree']['complete'])
@@ -266,7 +266,7 @@ class MonitorTests(unittest.TestCase):
             monitor.history.add_files(old,[record('kept','kept',123)])
             monitor.history.finish(old)
             with patch('frce_dashboard.folders.collect_indexed',side_effect=TimeoutError('Preflight timeout')):
-                self.assertTrue(monitor.start())
+                self.assertTrue(monitor.start(force=True))
                 monitor.thread.join(timeout=3)
             self.assertEqual(monitor.view()['tree']['bytes'],'123')
             self.assertEqual(monitor.status()['state'],'error')
@@ -288,7 +288,7 @@ class MonitorTests(unittest.TestCase):
             with patch('frce_dashboard.folders.collect_indexed',collect):
                 monitor=FolderMonitor(config,Path(directory))
                 with self.assertRaises(ValueError): monitor.start(full='yes')
-                self.assertTrue(monitor.start(full=True))
+                self.assertTrue(monitor.start(force=True,full=True))
                 monitor.thread.join(timeout=3)
                 view=monitor.view()
                 self.assertEqual(requested,[True])
@@ -298,7 +298,7 @@ class MonitorTests(unittest.TestCase):
                 self.assertTrue(view['index']['ready'])
                 monitor.close()
 
-    def test_single_scan_daily_cadence_and_cancel_across_instances(self):
+    def test_single_manual_scan_and_cancel_across_instances(self):
         with tempfile.TemporaryDirectory() as directory:
             entered = threading.Event()
             def collect(config, stopped, emit):
@@ -310,7 +310,7 @@ class MonitorTests(unittest.TestCase):
                           beegfs_config='/etc/beegfs/beegfs-client.conf', service_account='cryosparc')
             monitor = FolderMonitor(config, Path(directory), collect=collect)
             other = FolderMonitor(config, Path(directory), collect=collect)
-            self.assertTrue(monitor.start())
+            self.assertTrue(monitor.start(force=True))
             self.assertTrue(entered.wait(2))
             state=json.loads(monitor.progress_path.read_text())
             state['updated']=time.time()-121

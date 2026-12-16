@@ -24,20 +24,29 @@ and UID on both dates contribute to the net change. A dash means there is no
 comparable reading. The comparison favors a week-old reading, then a shorter
 span of at least one hour. The date shown is the actual baseline.
 
-**Project activity** ranks top-level lab directories and individual projects
-under `cryoem/` from the latest saved Pool 1 inventory. Select a project to
-open its folder map. Positive net changes rank first when comparable daily
-scans exist, followed by space in recently modified files. The panel shows
-the comparison date, using a shorter period when weekly history is missing.
-Incomplete indexing or coverage gaps suppress affected changes. A small
-edit counts the file's entire allocation in **Recent files**, so use this
-column to find projects worth investigating.
+**Saved folder sizes** reads the last published Pool 1 snapshot. Choose a
+level relative to `/mnt/beegfs/valkov`. Level 1 lists top-level folders,
+level 2 includes projects such as `cryoem/tests`, and level 3 includes their
+jobs or subfolders. Each size includes the recorded files at every depth
+below that folder. Levels overlap, so view them separately. Direct files
+above the selected level are included in the mapped total. A partial
+snapshot may omit many folders and files.
 
-**Directory changes** also works before the first folder snapshot. It checks
-up to 512 immediate entries each at the lab root and under `cryoem/` and
-lists recent directory changes across all pools. Creation, deletion and
-renaming can all change these timestamps. Activity further down a directory
-tree can be missed. The quick checks require no recursive scan.
+The default level is 3. The table ranks the largest positive changes between
+comparable snapshots taken seven to eight days apart. Gaps affecting a
+folder, an unfinished inventory or a missing baseline produce a dash in
+**7-day net**. Until comparable measurements exist, folders are sorted
+by space in recently modified files. **Recent** counts an edited file's full
+allocation for the dates shown. Choose **Largest folders** to see the size
+ranking or select a folder to open its saved map.
+
+**Sampled directory changes** checks live timestamps across all pools. It
+checks up to 512 immediate entries each at the lab root and under `cryoem/`,
+then samples up to 64 entries per selected recent branch. The sample has
+a two-second time budget and never opens a level-three directory. Creating,
+deleting or renaming entries may update these timestamps. Changes deeper
+in the tree or in unsampled branches can be missed. The sample is independent
+of the saved Pool 1 sizes.
 
 ## Detailed folder inventory
 
@@ -47,25 +56,23 @@ sector or folder to drill down; use the breadcrumbs to return. The ranking
 selector shows current usage, seven-day increases, all signed changes, or recent
 file activity. Paths can be copied directly.
 
-Folder scans are separate from the frequent status checks. With **Auto-refresh**
-and **Automatic folder updates** enabled, the visible dashboard requests a new
-update cycle once per 24 hours. After a one-time indexing pass, daily updates check
-known directories and Pool 1 files, rediscover changed directories, and reuse
-unchanged file placement. A full verification is due after seven days.
-**Update folders** requests an update sooner; **Full verification** explicitly
-rechecks placement; **Cancel scan** stops collection.
+**Deep scans are manual only.** Opening the dashboard, pressing **Refresh**,
+selecting a folder, enabling **Auto-refresh** or returning to a tab reads saved
+folder data without starting or resuming an inventory.
 
-One scan runs at a time, across tabs and local service versions. Each batch has
-a two-hour budget. Unfinished batches resume automatically after a one-minute
-pause while the dashboard is visible and both automatic controls are enabled.
-Completed directory work persists across batches and local service restarts.
-**Cancel scan** stops continuation; the next daily update or a manual request
-can resume later. Unchecking either automatic control pauses new batches.
-The panel labels a time-limit pause explicitly and offers **Resume scan** and
-**Cancel continuation**.
-Partial maps appear at checkpoints; unchecked or unreadable areas are
-listed in Coverage gaps. An older scan already in progress can finish normally,
-but its aggregates do not replace the initial indexing pass.
+- **Start deep scan** requests one batch with a two-hour limit. A new cycle
+  performs full verification if the initial index is missing or the last full
+  pass is at least seven days old. Other updates can reuse unchanged placements.
+- **Pause deep scan** stops collection and saves the queue. The folder views
+  keep the most recent usable published snapshot. The saved queue can be
+  further along than that snapshot.
+- **Resume deep scan** continues the queue on request. A timeout also leaves
+  unfinished work paused until you request another batch.
+- **Full verification** explicitly checks placement again.
+
+Only one scan runs at a time across tabs and service versions. Partial maps
+appear at checkpoints. Unchecked or unreadable areas are listed in Coverage
+gaps. Completed directory work persists across local service restarts.
 
 The live progress bar refreshes every 15 seconds while the page is visible. It
 shows processed folders out of the discovered total, the current path, file
@@ -84,11 +91,11 @@ symlink targets, and reports ambiguous/mirrored/mixed-pool placements as gaps.
 It is not a reconciliation of shared target capacity or ownership quotas.
 Collection spans an interval during which files may change.
 
-Daily readings are labeled **Incremental / cached estimate**. Metadata checks
+Incremental readings are labeled **Incremental / cached estimate**. Metadata checks
 do not establish every possible pool migration; full verification reconciles
 placement. The panel shows cached record counts, the last full pass, and actual
 observation dates by scope for both current and baseline readings. Failed areas
-may retain older sizes with explicit gaps. Daily updates still perform metadata
+may retain older sizes with explicit gaps. Incremental updates still perform metadata
 work, so their duration depends on the directory and file counts and changes.
 
 Seven-day changes require a compatible observation from seven to eight days
@@ -155,10 +162,10 @@ The [10 December quota assessment](docs/quota-assessment-2026-12-10.md) establis
 | BeeGFS targets and health | 120 seconds |
 | Filesystem locations | 120 seconds |
 | BeeGFS ownership quotas and directory changes | 300 seconds |
-| Project activity from the local inventory | 15 seconds |
+| Saved folder sizes from local history | 15 seconds |
 | Partition/access/QoS metadata | 600 seconds |
 
-Opening the page or pressing Refresh requests every source, with a 15-second minimum between repeat queries. Tabs share collection work. Unchecking Auto-refresh pauses remote requests while retaining a local status heartbeat. Hidden tabs stop polling and refresh requests; returning to an active tab checks due sources if Auto-refresh is enabled.
+Opening the page or pressing Refresh requests the status sources, with a 15-second minimum between repeat queries. Tabs share collection work. Unchecking Auto-refresh pauses remote requests while retaining a local status heartbeat. Hidden tabs stop polling and refresh requests; returning to an active tab checks due sources if Auto-refresh is enabled.
 
 Failed checks retain prior valid values and their original dates, including after a service restart. Partial results and unknown values stay visible. Otherwise successful data becomes stale after two cadence intervals. Each collection group has a 28-second budget with bounded process cleanup; only two SSH batches run concurrently.
 

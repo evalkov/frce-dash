@@ -1,54 +1,66 @@
 import {el,bytes,count,dateTime,age,badge,muted,table,disclosure,observedTime,shortDate} from './ui.js';
 import {renderSunburst,signedBytes} from './sunburst.js';
 
-function projectSummary(report,select) {
-  const heading=el('div',{class:'usage-heading'},el('h2',{},'Pool 1 · Project activity'));
-  if(!report?.rows?.length) return [heading,muted('Project sizes will appear after the first folder measurements. Directory changes can give earlier clues.')];
-  const {root,partial,estimated,finished_at,baseline_at,recent_since,oldest_check}=report;
-  const compare=Boolean(baseline_at);
+function projectSummary(report,select,change) {
+  const heading=el('div',{class:'usage-heading'},el('h2',{},'Pool 1 · Saved folder sizes'));
+  if(!report) return [heading,muted('No saved folder measurements yet. A manual deep scan can build them. Directory changes below are checked separately.')];
+  const {root,partial,estimated,finished_at,baseline_at,recent_since,oldest_check,level,order,offset,total}=report;
   heading.append(el('span',{class:'project-stamp'},badge(partial ? 'Partial' : estimated ? 'Estimate' : 'Measured',partial ? 'warning' : 'neutral'),
-    observedTime(finished_at,{class:'source-stamp'})));
-  const columns=['Project','Indexed size','Recent files'];
-  if(compare) columns.push(`Net since ${shortDate(baseline_at)}`);
-  const rows=report.rows.slice(0,5).map(row=>{
-    const button=el('button',{type:'button',class:'folder-link',id:`project-${encodeURIComponent(row.path)}`,
-      title:row.path,onclick:()=>select(row.path)},row.path.slice(root.length+1));
-    const cells=[button,bytes(row.bytes),el('strong',{},bytes(row.recent_bytes))];
-    if(compare) cells.push(el('span',{class:BigInt(row.delta || 0)>0n ? 'usage-increase' : '',
-      title:row.delta==null ? 'Coverage incomplete' : dateTime(baseline_at)},signedBytes(row.delta)));
-    return cells;
-  });
+    el('span',{class:'source-stamp'},'Saved ',observedTime(finished_at))));
+  const totals=el('div',{class:'usage-totals','data-level':level},
+    el('strong',{},bytes(report.root_bytes)),el('span',{class:'help'},'mapped in ',el('code',{},root)));
+  const levels=el('div',{class:'level-picker',role:'group','aria-label':'Folder level below '+root},'Level',
+    [1,2,3].map(value=>el('button',{type:'button',id:`project-level-${value}`,'aria-pressed':String(value===level),
+      onclick:()=>change({level:value,offset:0})},value)));
+  const sort=el('select',{id:'project-sort','aria-label':'Rank saved folders by',
+    onchange:event=>change({order:event.target.value,offset:0})},
+    [['growth','Largest 7-day increases'],['usage','Largest folders'],['recent','Most space in recent files']]
+      .map(([value,label])=>el('option',{value,disabled:value==='growth' && !baseline_at,
+        selected:value===(!baseline_at && order==='growth' ? 'recent' : order)},label)));
+  const controls=el('div',{class:'project-controls'},levels,sort);
   const dates=`${shortDate(recent_since)}–${shortDate(finished_at)}`;
-  return [heading,
-    el('p',{class:'help',title:`${dateTime(recent_since)} – ${dateTime(finished_at)}`},
-      `Files modified ${dates} count at their full size, even for small edits. `,
-      !compare ? 'Net growth needs two comparable scans.' : estimated ? 'Net changes include cached measurements.' : '',
-      oldest_check ? ` Oldest folder check ${shortDate(oldest_check)}.` : ''),
-    table(columns,rows,'Pool 1 project activity')];
+  const rows=report.rows.map(row=>[
+    el('button',{type:'button',class:'folder-link',id:`project-${encodeURIComponent(row.path)}`,
+      title:row.path,onclick:()=>select(row.path)},row.path.slice(root.length+1)),
+    el('strong',{},bytes(row.bytes)),bytes(row.recent_bytes),
+    el('span',{class:BigInt(row.delta || 0)>0n ? 'usage-increase' : '',
+      title:row.delta==null ? 'No comparable measurements' : dateTime(baseline_at)},signedBytes(row.delta))]);
+  const pagination=el('div',{class:'folder-pagination project-pages'},
+    el('button',{id:'project-prev',type:'button',disabled:!offset,onclick:()=>change({offset:Math.max(0,offset-5)})},'Previous'),
+    el('span',{class:'help'},`${count(offset+1)}–${count(offset+rows.length)} of ${count(total)} mapped folders`),
+    el('button',{id:'project-next',type:'button',disabled:offset+rows.length>=total,
+      onclick:()=>change({offset:offset+rows.length})},'Next'));
+  const explanation=el('p',{class:'help',title:`${dateTime(recent_since)} – ${dateTime(finished_at)}`},
+    `Recent includes the entire size of files modified ${dates}. `,
+    baseline_at ? `${estimated ? 'Estimated net' : 'Net'} compares ${shortDate(baseline_at)} and ${shortDate(finished_at)}. ` :
+      '7-day net needs comparable measurements a week apart. ',
+    oldest_check ? `Oldest check ${shortDate(oldest_check)}. ` : '',
+    BigInt(report.above_bytes || 0)>0n ? `${bytes(report.above_bytes)} stored above level ${level}.` : '');
+  return [heading,totals,controls,
+    rows.length ? table(['Folder','Size','Recent','7-day net'],rows,'Pool 1 project activity') : muted('No folders mapped at this level.'),
+    ...(total>5 ? [pagination] : []),explanation];
 }
 
 export function startFolders() {
   const host=document.getElementById('folders-content');
   if(!host) return;
   let data=null, path=null, offset=0, mode='usage', token=null, reading=false, signature='', error='';
-  const daily=el('input',{type:'checkbox',id:'folder-daily',checked:true});
-  const scan=el('button',{type:'button',id:'folder-scan',onclick:()=>action('scan',true)},'Update folders');
-  const full=el('button',{type:'button',id:'folder-full',onclick:()=>action('scan',true,true)},'Full verification');
-  const cancel=el('button',{type:'button',id:'folder-cancel',onclick:()=>action('cancel')},'Cancel scan');
+  const scan=el('button',{type:'button',id:'folder-scan',disabled:true,onclick:()=>action('scan')},'Start deep scan');
+  const full=el('button',{type:'button',id:'folder-full',disabled:true,onclick:()=>action('scan',true)},'Full verification');
+  const cancel=el('button',{type:'button',id:'folder-cancel',hidden:true,onclick:()=>action('cancel')},'Pause deep scan');
   const progress=el('div',{id:'folder-progress',class:'folder-progress',role:'status'});
   const content=el('div',{id:'folder-results'});
   host.append(el('div',{class:'folder-controls'},
-    el('label',{class:'auto-label'},daily,'Automatic folder updates'),scan,full,cancel),progress,content);
+    muted('Deep scans run only on request. Refresh reads saved folder sizes.'),scan,full,cancel),progress,content);
 
-  async function action(name,force=false,verify=false) {
+  async function action(name,verify=false) {
     try {
       if(!token) {
         const session=await fetch('/api/session',{cache:'no-store',signal:AbortSignal.timeout(15000)});
         if(!session.ok) throw new Error('Could not connect to the local service.');
         token=(await session.json()).token;
       }
-      if(name==='scan' && !force && (document.hidden || !daily.checked || !document.getElementById('auto-refresh').checked)) return;
-      const response=await fetch(`/api/folders/${name}`,{method:'POST',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json','X-Dashboard-Token':token},body:JSON.stringify({force,...(verify ? {full:true} : {})})});
+      const response=await fetch(`/api/folders/${name}`,{method:'POST',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json','X-Dashboard-Token':token},body:JSON.stringify(name==='scan' ? {force:true,full:verify} : {})});
       if(!response.ok) {token=null;throw new Error('Folder scan request failed.');}
       await reload();
     } catch(e) {error=e.message;showProgress();}
@@ -56,24 +68,20 @@ export function startFolders() {
 
   function showProgress() {
     const state=data?.scan || {};
-    const continuing=Number.isFinite(state.resume_at);
-    scan.textContent=continuing ? 'Resume scan' : 'Update folders';
+    const paused=!state.running && data?.index?.unfinished;
+    scan.textContent=paused ? 'Resume deep scan' : 'Start deep scan';
     scan.disabled=!!state.running;
     full.disabled=!!state.running;
-    cancel.hidden=!state.running && !continuing;
-    cancel.textContent=continuing ? 'Cancel continuation' : 'Cancel scan';
+    cancel.hidden=!state.running;
     const parts=[];
     if(error) parts.push(el('p',{class:'warning-text'},error));
     if(state.running) {
       const phase=state.mode==='incremental' ? 'Incremental update' : state.mode==='pending' ? 'Preparing update' : state.bootstrap ? 'Building initial index' : 'Full verification';
       parts.push(badge(phase,'neutral'),el('span',{},`${count(state.files)} ${state.unit==='directories' ? 'file metadata checks' : 'file observations'}`));
       if(state.unit==='directories') parts.push(el('span',{},`${count(state.reused_files || 0)} reused placements · ${count(state.placement_files || 0)} placement checks`));
-    } else if(continuing) {
-      const remaining=Math.max(0,Math.ceil(state.resume_at-Date.now()/1000));
-      const automatic=daily.checked && document.getElementById('auto-refresh').checked;
-      parts.push(badge('Paused at the two-hour limit','warning'),el('span',{},'Completed folders are saved.'),
-        el('span',{},automatic ? (remaining ? `Resumes automatically in about ${remaining}s while this tab is visible.` : 'Ready to resume on the next check while this tab is visible.') :
-          'Automatic continuation is off. Enable both automatic controls or select Resume scan.'));
+    } else if(paused && ['partial','cancelled'].includes(state.state)) {
+      parts.push(badge(state.state==='partial' ? 'Paused at the two-hour limit' : 'Deep scan paused','neutral'),
+        el('span',{},'Progress saved. Select Resume deep scan to continue.'));
     } else if(['error','interrupted','cancelled'].includes(state.state)) {
       parts.push(badge(state.state==='error' ? 'Scan failed' : state.state==='cancelled' ? 'Scan cancelled' : 'Scan interrupted','warning'),
         el('span',{},state.error || 'Previous completed readings are retained.'));
@@ -96,7 +104,7 @@ export function startFolders() {
     }
     if(state.running) parts.push(el('span',{class:'mono folder-scan-path'},`Current folder: ${state.path || 'discovering…'}`));
     progress.replaceChildren(...parts);
-    document.getElementById('folders-stamp').textContent=state.running ? 'Inventory in progress' : continuing ? 'Inventory paused · progress saved' : data?.observation ? `Scanned ${age(data.observation.finished_at)}` : 'Awaiting first inventory';
+    document.getElementById('folders-stamp').textContent=state.running ? 'Inventory in progress' : data?.observation ? `Snapshot saved ${age(data.observation.finished_at)}` : 'Awaiting first inventory';
   }
 
   async function read() {
@@ -151,7 +159,7 @@ export function startFolders() {
     if(measurement.mode) panel.append(el('p',{class:'folder-history',id:'folder-measurement'},
       `${measurement.estimated ? 'Incremental / cached estimate' : 'Verified file placement'} · ${count(measurement.cached_files || 0)} cached placement records. `+
       `Last full pass: ${measurement.last_full_at ? dateTime(measurement.last_full_at)+(measurement.last_full_complete ? '' : ' · partial coverage') : 'not completed'}.`));
-    if(data.index && !data.index.ready) panel.append(muted('The next full pass builds the reusable index. Daily incremental updates and weekly full verification follow; unfinished indexing can resume.'));
+    if(data.index && !data.index.ready) panel.append(muted('The initial index is incomplete. Further indexing requires a manual deep scan.'));
     if(!data.tree && !(data.changes || []).length) {
       panel.append(el('div',{class:'folder-empty'},el('div',{class:'folder-empty-ring','aria-hidden':'true'}),
         el('div',{},el('h3',{},data.observation ? 'No measured files at this path' : 'The folder map starts with an inventory'),
@@ -197,24 +205,27 @@ export function startFolders() {
           reading.scope_dates.map(scope=>[el('code',{},scope.path),dateTime(scope.oldest_check),dateTime(scope.newest_check),dateTime(scope.oldest_full_check),count(scope.unindexed)]),`${name} folder observation dates`)));
     }
     panel.append(disclosure('folder-method','How folder measurements work',
-      muted('All owners under the lab root, including CryoSPARC. Full passes verify regular-file placement against Pool 1 targets. Daily updates reuse unchanged placement records and are labeled estimates. Shared hard links are counted once; directory symlinks are not followed.'),
+      muted('All owners under the lab root, including CryoSPARC. Full passes verify regular-file placement against Pool 1 targets. Incremental updates reuse unchanged placement records and are labeled estimates. Shared hard links count once. Directory symlinks are skipped.'),
       muted('Scans observe a changing filesystem over time. Folder moves, deletions and pool migrations affect net change. Quota and target occupancy include other accounting and can differ.'),
-      muted('Daily incremental updates and full verification every seven days start while this tab is visible with both automatic controls enabled. Unfinished two-hour batches resume automatically after a one-minute pause under the same conditions. Cancel scan stops continuation; daily scheduling remains available. Full verification can also be requested manually. One update runs at a time. History is kept for 30 days; the latest index persists locally.')));
+      muted('Each request runs one batch for up to two hours. Pausing saves the work queue. Resuming continues from saved progress. A new cycle verifies all files when the last full pass is over a week old. History is kept for 30 days.')));
     content.replaceChildren(panel);
     for(const id of opened) {const node=document.getElementById(id);if(node) node.open=true;}
     if(focused) document.getElementById(focused)?.focus({preventScroll:true});
   }
 
-  let projectSignature='', checkingProjects=false;
-  async function readProjects() {
-    if(checkingProjects) return;
-    checkingProjects=true;
+  let projectSignature='', projectRequest=0;
+  const options={level:3,order:'growth',offset:0};
+  async function readProjects(change={}) {
+    Object.assign(options,change);
+    const request=++projectRequest;
     const warning=document.getElementById('project-warning');
     try {
-      const response=await fetch('/api/project-activity',{cache:'no-store',signal:AbortSignal.timeout(3000)});
+      const response=await fetch(`/api/project-activity?${new URLSearchParams(options)}`,{cache:'no-store',signal:AbortSignal.timeout(3000)});
       if(!response.ok) throw new Error();
       const report=await response.json();
+      if(request!==projectRequest) return;
       if(report?.unavailable) throw new Error();
+      if(report && options.offset && options.offset>=report.total) return readProjects({offset:0});
       warning.textContent='';
       const signature=JSON.stringify(report);
       if(projectSignature===signature) return;
@@ -223,25 +234,21 @@ export function startFolders() {
       container.replaceChildren(...projectSummary(report,async next=>{
         await select(next);
         document.getElementById('folders-panel').scrollIntoView();
-      }));
+      },readProjects));
       if(focus) document.getElementById(focus)?.focus({preventScroll:true});
       projectSignature=signature;
     } catch {
+      if(request!==projectRequest) return;
       warning.textContent=projectSignature ? 'Showing the last saved project snapshot. Retrying…' : 'Project snapshot unavailable. Retrying…';
-    } finally {checkingProjects=false;}
+    }
   }
 
   async function tick() {
     if(document.hidden) return;
     readProjects();
     await read();
-    const due=data?.scan?.resume_at ?? ((data?.scan?.started || 0)+86400);
-    if(!document.hidden && daily.checked && document.getElementById('auto-refresh').checked && !data?.scan?.running &&
-       Date.now()/1000>=due) await action('scan');
   }
-  daily.addEventListener('change',()=>{showProgress();if(daily.checked) tick();});
-  document.getElementById('refresh').addEventListener('click',readProjects);
-  document.getElementById('auto-refresh').addEventListener('change',()=>{showProgress();});
+  document.getElementById('refresh').addEventListener('click',()=>readProjects());
   document.addEventListener('visibilitychange',()=>{if(!document.hidden) tick();});
   setInterval(tick,15000);
   tick();
