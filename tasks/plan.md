@@ -132,3 +132,93 @@ pressure and new failed attempts. Monthly reports use daily failure
 aggregates by Eastern end date, alongside measured compute and storage.
 The CSV and print summary flag missing observations. See the
 [verification record](../docs/verification.md#alerts-and-reports).
+
+## Progressive Pool 1 sunburst
+
+**Proposal for review** · [Implementation checklist](todo.md#progressive-pool-1-sunburst) · [Folder accounting rules](../SPEC-pool1-folder-growth.md)
+
+The first question is “Which folder should I open?” Show the first ring as
+soon as there is evidence for it. Refine the project and run rings while
+the same scan continues. Keep the selected folder, colors and keyboard
+focus stable across updates.
+
+### What changes
+
+The current three-level scan already visits folders in depth order within
+each account. It checks files stored directly at each level. A folder
+with no direct files can still contain the largest project on the system.
+The first pass has a 45-second budget, followed by up to 215 seconds on
+timeout. The browser normally reads the map every 15 seconds.
+
+Separate the order of **display** from the order of **collection**.
+[BeeGFS directory defaults](https://doc.beegfs.io/7.4.7/advanced_topics/storage_pools.html)
+govern new files and can be overridden. [Quotas](https://doc.beegfs.io/7.4.7/advanced_topics/quota.html)
+follow users and groups. Neither supplies a recursive Pool 1 size for a path.
+
+### What the user sees
+
+1. **Open the saved map immediately.** Keep all available rings. Show the age
+   of saved data and separate bytes checked this pass from older readings.
+   A new scan should never clear a useful map.
+2. **On the first scan, list the top-level folders.** Unchecked branches
+   show “Pending” in the table. Draw a first-ring sector as soon as a branch
+   contributes verified bytes, including bytes found below it. Label the
+   center “Pool 1 mapped so far” and percentages “of mapped bytes”.
+3. **Split each branch as evidence arrives.** Give the first ring priority
+   in the chart's limited space. Reveal level two across branches before
+   spending the remaining sector budget on level three. Selecting a folder
+   reveals its available detail immediately. Keep each parent total equal
+   to direct files plus children, including any grouped children.
+   A folder with no size evidence stays in the table without a sector.
+   Show coverage gaps separately from folders still waiting.
+
+### How to get an early answer
+
+- Reuse the existing discovery and account routing. Rotate among top-level
+  branches in shuffled rounds. On each turn randomly pick one unvisited
+  level-two folder and check one of its level-three children if present.
+  Draw one more from that account's shared queue of discovered children.
+  Sample without replacement, preserve the queue across the continuation
+  and drain it when discovery ends.
+  A wide branch gets attention early and smaller branches still get a turn.
+- Maintain bounded batches across both existing access streams. Yield
+  between batches in a huge directory so a single listing cannot monopolize
+  the scan. Keep partial listings separate until they pass validation.
+  Stop at depth three for **Scan 3 levels**. Only an explicitly started deep
+  scan or opted-in background update can collect deeper records.
+- Keep a temporary preview in the local service. On a validated directory
+  listing, replace its previous contribution and update its ancestors.
+  Count allocated bytes once per file identity, including aliases crossing
+  branches. Reuse only compatible cached placements. A newly verified empty
+  listing replaces old direct files. Failure leaves the last reading dated.
+- Publish a small, versioned preview after the first useful batch, then
+  coalesce changes into three-second updates. Maintain per-branch totals
+  in memory so each update avoids rereading the whole index. Poll
+  `/api/folders` at this rate only while the scan is active and the page
+  is visible. Keep ordinary refresh, concurrency, deadlines, scan
+  locking and opt-in behavior unchanged. Discard the preview on cancellation,
+  profile change or failed validation. Invalidate incompatible results when
+  Pool 1 targets change.
+
+### How much to estimate
+
+On repeat visits, estimate a branch by combining fresh listings with
+dated, unrefreshed listings. For a new branch, rank the bytes found so far.
+A few very large files can dominate an entire project. Multiplying a
+handful of sampled sizes by the number of children can reverse the ranking.
+Use sampling to choose where to look. Defer any extrapolated sizes until
+they can be calibrated against independent completed inventories.
+
+Only established scan checkpoints enter saved history. Keep preview values
+out of weekly growth, quota reconciliation and reports. Opening the chart
+or selecting a sector never initiates storage work.
+
+### How to judge success
+
+First ship the preview with the existing traversal order, then compare the
+rotating order under the same budget. Replay identical observations with
+many deterministic seeds. Measure the first useful ring, when the leading
+branch stays in first place, and how many of the final top projects appear
+early. Report folder counts and elapsed time separately. Check placement
+requests, error rates, memory and total runtime before adopting a new order.
+Both orders must converge to the same totals on a fixed, fully readable tree.

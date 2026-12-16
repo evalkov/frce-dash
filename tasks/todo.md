@@ -153,3 +153,34 @@ scratch, and user-selected shares independently.
 - [x] **23. Allocation efficiency** — Verified CPU time, comparable batch memory peaks, GPU-hours and missing telemetry. Tested per-account aggregation, incompatible measurements, cache recovery and live comparisons. See [Phase 2 verification](../docs/verification.md).
 - [x] **24. Local alerts** — Verified opt-in, deduplication across refreshes, quiet hours, stale readings and recovery after outages.
 - [x] **25. Monthly exports** — Reconciled the selected month with dashboard totals, current and former account boundaries, and Eastern dates. Checked the CSV and printed summary. See [Phase 3 verification](../docs/verification.md).
+
+## Progressive Pool 1 sunburst
+
+[Proposed behavior and scan order](plan.md#progressive-pool-1-sunburst)
+
+- [ ] **26. Publish a temporary first ring.** In `level_scan.py` and
+  `folders.py`, expose validated folder readings during a manual scan.
+  In `test_level_scan.py`, hold the last batch open and verify the first
+  branch is available, a cross-branch hard link counts once and saved
+  history stays unchanged. Medium.
+- [ ] **27. Display the preview.** After 26, use `web/folders.js` and
+  `web/sunburst.js` to show mapped, cached and pending states. Test
+  parent sums, direct files and grouped children in `tests/folders.test.mjs`.
+  Verify selection, stable colors, keyboard focus and narrow layouts in
+  `tests/browser.mjs`. Medium.
+- [ ] **Checkpoint D.** With the existing traversal order, verify the chart
+  updates before a saved checkpoint. Check that cancellation, a profile
+  switch or changed targets cannot leak preview data into a saved map.
+- [ ] **28. Rotate across branches.** After 27, change `index_probe.py` and
+  `level_scan.py`. In `test_index_probe.py` and `test_level_scan.py`, use
+  repeatable trees with a very wide branch, a large late file and two access
+  accounts. Check fairness, no repeated completed listings on continuation,
+  bounded work and no entry into level four. Medium.
+- [ ] **29. Compare orders.** After 28, use `tests/test_level_scan.py` and
+  `docs/verification.md` to record a reproducible synthetic replay. Compare
+  early ranking, placement batches and final totals. Keep private paths,
+  timings and inventories out of the repository. Small.
+- [ ] **Checkpoint E.** Run the [verification suite](../docs/verification.md).
+  On a fixed tree, confirm byte-for-byte agreement at completion. Measure
+  elapsed time separately on a representative authorized scan before
+  claiming a speedup or extending the approach to deep scans.
