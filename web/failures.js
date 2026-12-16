@@ -1,7 +1,7 @@
 import {badge, count, el, observedTime} from './ui.js';
 import {labModel} from './lab.js';
 
-const labels={
+export const failureLabels={
   FAILED:'Failed', OUT_OF_MEMORY:'Out of memory', TIMEOUT:'Time limit',
   NODE_FAIL:'Node failure', BOOT_FAIL:'Boot failure', DEADLINE:'Missed deadline',
   LAUNCH_FAILED:'Launch failure'
@@ -23,7 +23,7 @@ export function failureSummary(status,range,online,now=Date.now()) {
     const when=reading?.observed_at;
     if(!values || typeof values!=='object' || Array.isArray(values) ||
        !Number.isFinite(Date.parse(when)) || !valid(data.undated ?? 0) ||
-       Object.entries(values).some(([key,n])=>!Object.hasOwn(labels,key) || !valid(n))) {
+       Object.entries(values).some(([key,n])=>!Object.hasOwn(failureLabels,key) || !valid(n))) {
       return {name,label,total:null};
     }
     measured++;
@@ -60,7 +60,7 @@ function content(model) {
   if(!measured) return el('div',{},summary,coverage,
     el('p',{class:'help'},'The next successful hourly accounting check will provide failure counts.'));
   const breakdown=el('div',{id:'failures-causes'},ranked(causes).map(([key,n])=>
-    el('div',{},el('span',{},labels[key]),
+    el('div',{},el('span',{},failureLabels[key]),
       el('span',{class:'failure-bar','aria-hidden':'true'},el('i',{style:{width:(100*n/total)+'%'}})),
       el('strong',{},count(n)))));
   const list=el('ul',{id:'failures-rows','aria-label':'Failures by account'},
@@ -68,7 +68,7 @@ function content(model) {
       el('li',{class:'failure-row'},
         el('div',{},el('strong',{title:row.name},row.label),
           el('small',{},row.total==null ? 'Unavailable' :
-            ranked(row.causes).map(([key,n])=>labels[key]+' × '+count(n)).join(' · '))),
+            ranked(row.causes).map(([key,n])=>failureLabels[key]+' × '+count(n)).join(' · '))),
         el('strong',{},count(row.total)))));
   const grid=el('div',{class:'failures-grid'},el('div',{},summary,total ? breakdown : null),
     affected.length || measured<rows.length ? list : null);

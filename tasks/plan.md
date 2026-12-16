@@ -153,6 +153,8 @@ and single-task batch memory peaks. GPU utilization remains unavailable
 in the measured records, so the planner displays telemetry coverage and
 allocated GPU-hours.
 
-Next, implement 3A with local rules. For 3B, store daily failure aggregates
-first. Adding overlapping seven-day totals would count the same attempts
-repeatedly.
+Release 3 adds opt-in browser alerts for matching GPUs, shared pool
+pressure and new failed attempts. Monthly reports use daily failure
+aggregates by Eastern end date, alongside measured compute and storage.
+The CSV and print summary flag missing observations. See the
+[verification record](../docs/verification/alerts-reports.md).

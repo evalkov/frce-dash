@@ -6,16 +6,20 @@ import {renderRunway} from './runway.js';
 import {renderFailures} from './failures.js';
 import {compareRequest, renderQueue} from './queue.js';
 import {renderEfficiency} from './efficiency.js';
+import {checkAlerts, renderAlerts} from './alerts.js';
+import {renderReports} from './reports.js';
 
 const views = {fit:renderFit, queue:renderQueue, efficiency:renderEfficiency,
-  availability:renderAvailability, runway:renderRunway, failures:renderFailures};
+  availability:renderAvailability, runway:renderRunway, failures:renderFailures,
+  alerts:renderAlerts, reports:renderReports};
 const byId = id => document.getElementById(id);
 let active = 'fit', snapshot, connected, freshness, changing = false, changeFailed = false;
 
 function ageKey(status,online) {
   const sections=status.sections;
   const groups={fit:['policy'],queue:['planning','compute'],efficiency:['planning'],
-    availability:[],runway:['beegfs','filesystems'],failures:['history','lab_history']};
+    availability:[],runway:['beegfs','filesystems'],failures:['history','lab_history'],
+    alerts:[],reports:['history','lab_history','quotas','filesystems']};
   const flags=[online,readingStatus(sections.compute,'nodes',online).fresh];
   for(const name of groups[active]) {
     const section=sections[name];
@@ -47,6 +51,7 @@ function showSampling() {
 export function renderPlanner(status,online) {
   snapshot=status;
   connected=online;
+  checkAlerts(status,online);
   freshness=ageKey(status,online);
   const content=byId('planner-content');
   content.setAttribute('aria-labelledby','plan-'+active);
@@ -55,6 +60,7 @@ export function renderPlanner(status,online) {
 }
 
 export function updatePlannerAge(status,online) {
+  checkAlerts(status,online);
   if(freshness===ageKey(status,online)) return;
   const focus=document.activeElement?.id;
   const table=byId('planner-content').querySelector('.table-scroll');
@@ -86,6 +92,12 @@ export function initPlanner(setSampling) {
   for(const name of Object.keys(views)) {
     byId('plan-'+name).addEventListener('click',()=>show(name));
   }
+  byId('alerts-banner').addEventListener('click',event=>{
+    if(!event.target.closest('button')) return;
+    show('alerts');
+    byId('plan-alerts').focus({preventScroll:true});
+    byId('planner-panel').scrollIntoView();
+  });
   byId('jobs-content').addEventListener('compare-request',event=>{
     compareRequest(event.detail);
     show('queue');

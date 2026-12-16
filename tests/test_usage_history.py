@@ -59,7 +59,7 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual((result['allocations'], result['skipped'], result['estimated']), (1, 0, 0))
         day, = [d for d in result['days'] if d['gpu_seconds']]
         self.assertEqual(day, dict(date=result['first_record_date'], cpu_seconds=48*370,
-                                   gpu_seconds=4*370, models={'l40s': 4*370}))
+                                   gpu_seconds=4*370, models={'l40s': 4*370}, failures={}))
         self.assertNotIn('12345789', repr(result))
         self.assertNotIn('12345678901234567890', repr(result))
 
@@ -71,7 +71,7 @@ class HistoryTests(unittest.TestCase):
                                                            end=None, elapsed=0, cpus=0, tres=''))
         self.assertEqual((result['allocations'], result['skipped']), (3, 0))
         self.assertEqual(result['days'][-2], dict(date='2026-12-15', cpu_seconds=21600,
-                         gpu_seconds=10800, models={'gpu': 3600, 'a100': 7200}))
+                         gpu_seconds=10800, models={'gpu': 3600, 'a100': 7200}, failures={'FAILED': 1}))
 
     def test_clips_both_window_edges_and_running_jobs_use_reported_elapsed(self):
         result = history(record(1, start='2026-09-16T03:00', end='2026-09-16T05:00', elapsed=7200),
@@ -92,7 +92,7 @@ class HistoryTests(unittest.TestCase):
             with self.subTest(start=start):
                 data = history(record(start=start, end=end, elapsed=hours*3600, tres='cpu=2'), at=at)
                 day, = [d for d in data['days'] if d['cpu_seconds']]
-                self.assertEqual(day, dict(date=start[:10], cpu_seconds=hours*7200, gpu_seconds=0, models={}))
+                self.assertEqual(day, dict(date=start[:10], cpu_seconds=hours*7200, gpu_seconds=0, models={}, failures={}))
                 self.assertEqual(data['estimated'], 0)
 
     def test_proration_of_suspended_work_keeps_exact_elapsed_across_midnight(self):
@@ -121,7 +121,7 @@ class HistoryTests(unittest.TestCase):
     def test_no_usage_still_returns_a_date_ordered_grid(self):
         data = history()
         self.assertEqual((data['allocations'], data['skipped'], data['first_record_date']), (0, 0, None))
-        self.assertEqual(data['days'][0], dict(date=data['start'], gpu_seconds=0, cpu_seconds=0, models={}))
+        self.assertEqual(data['days'][0], dict(date=data['start'], gpu_seconds=0, cpu_seconds=0, models={}, failures={}))
         self.assertEqual(data['days'][-1]['date'], data['end'])
 
     def test_invalid_source_or_conflicting_duplicate_rejects_whole_response(self):

@@ -1,0 +1,50 @@
+#alerts {container-type: inline-size;}
+#alerts-banner:empty,.alert-reading:empty {display: none;}
+#open-alerts {
+  display: flex; align-items: center; flex-wrap: wrap; width: 100%; gap: 6px 14px;
+  margin: 0 0 16px; padding: 12px 16px; background: var(--soft-blue); color: var(--blue);
+  border-color: var(--blue); font-size: 14px; text-align: left;
+}
+#open-alerts span {color: var(--ink); margin-right: auto;}
+#open-alerts:hover strong {text-decoration: underline;}
+.alert-layout {display: grid; grid-template-columns: minmax(0,2fr) minmax(270px,1fr); gap: 24px; align-items: start;}
+.alert-intro {margin-bottom: 12px;}
+.alert-group {border-top: 1px solid var(--line); padding: 14px 0;}
+.alert-rule-title,.alert-toggle,.alert-actions,.alert-fields {
+  display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center;
+}
+.alert-rule-title {justify-content: space-between;}
+.alert-toggle {font-weight: 600; gap: 8px; cursor: pointer; font-size: 14px;}
+.alert-toggle input {width: 17px; height: 17px; margin: 0; accent-color: var(--blue);}
+.alert-fields {align-items: end; gap: 8px 10px; margin: 10px 0 8px;}
+.alert-fields label {display: grid; flex: 1 1 75px; min-width: 0; max-width: 180px; color: var(--muted); font-size: 12px; font-weight: 550; gap: 4px;}
+.alert-fields label:has(select),.alert-fields label:has(input[type=time]) {flex-basis: 138px;}
+.alert-fields input,.alert-fields select {
+  width: 100%; min-width: 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); color: var(--ink); font-size: 14px; font-weight: 400; min-height: 38px;
+}
+#alerts .help {margin: 5px 0 0;}
+.alert-reading {color: var(--teal); font-size: 13px; font-weight: 550; margin-top: 6px;}
+.alert-reading.paused {color: var(--amber);}
+.alert-actions {border-top: 1px solid var(--line); padding-top: 14px; font-size: 14px;}
+#alert-save {background: var(--soft-blue); color: var(--blue); border-color: var(--blue); font-weight: 600;}
+#alert-save:hover {text-decoration: underline;}
+#alert-feedback {color: var(--muted); font-size: 13px;}
+.alert-inbox {background: var(--bg); border-radius: 10px; padding: 16px;}
+#alert-clear {font-size: 13px; padding: 6px 10px;}
+#alert-clear:disabled {cursor: default; opacity: .6;}
+#alert-empty {padding: 36px 0; text-align: center; color: var(--muted); font-size: 15px;}
+#alert-events {list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto;}
+#alert-events li {margin-top: 10px; padding: 12px; border-radius: 6px; background: var(--surface); font-size: 13px;}
+#alert-events time {margin-left: 8px; color: var(--muted); font-size: 12px;}
+#alert-events p {margin-top: 4px;}
+#alerts .alert-inbox .help {margin-top: 14px;}
+@container (max-width: 790px) {
+  .alert-layout {grid-template-columns: minmax(0,1fr); gap: 18px;}
+}
+@container (max-width: 460px) {
+  .alert-fields label:has(select),.alert-fields label:has(input[type=time]) {flex-basis: 115px;}
+  .alert-inbox {padding: 12px;}
+  .alert-actions {gap: 8px;}
+  .alert-actions button {padding-inline: 9px;}
+}

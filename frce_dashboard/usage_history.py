@@ -2,6 +2,7 @@
 
 from bisect import bisect_right
 from calendar import monthrange
+from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 import re
 from zoneinfo import ZoneInfo
@@ -86,18 +87,19 @@ def _add_days(days, edges, start, end, elapsed, until, cpus, gpus, models):
 
 
 def normalize_history(text, account, observed_at):
-    """Normalize sacct output into a dense grid of personal resource-seconds."""
+    """Aggregate resource-seconds and failed attempts without retaining job IDs."""
     if not isinstance(text, str) or not isinstance(observed_at, str):
         raise ValueError('Expected Slurm accounting output and timestamp')
     now = datetime.fromisoformat(observed_at.replace('Z', '+00:00'))
     first, today = _window(account, now)
     dates = [first + timedelta(days=i) for i in range((today-first).days+1)]
-    days = [dict(date=d.isoformat(), gpu_seconds=0, cpu_seconds=0, models={}) for d in dates]
+    days = [dict(date=d.isoformat(), gpu_seconds=0, cpu_seconds=0, models={}, failures={}) for d in dates]
     # Consecutive midnights can be 23 or 25 hours apart.
     edges = [int(_midnight(d).timestamp()) for d in dates + [today+timedelta(days=1)]]
     until = int(now.timestamp())
     allocations = skipped = estimated = 0
     failures = {'24h': {}, '7d': {}, 'undated': 0}
+    recent = Counter()
     for state, start, end_text, elapsed, cpus, tres in _records(text, account):
         # A launch can fail without any billable allocation. Use the recorded
         # end, never a scheduled end, start day or inferred resource interval.
@@ -105,11 +107,17 @@ def normalize_history(text, account, observed_at):
         if state in FAILURE_STATES:
             if not end or (start and end < start):
                 failures['undated'] += 1
-            elif end <= until:
-                for window, seconds in (('24h', 86400), ('7d', 7*86400)):
-                    if end > until - seconds:
-                        counts = failures[window]
-                        counts[state] = counts.get(state, 0) + 1
+            elif edges[0] <= end <= until:
+                # An attempt ending at midnight belongs to the new Eastern
+                # day, even when its entire allocation preceded midnight.
+                buckets = [days[bisect_right(edges, end)-1]['failures']]
+                if end > until - 7*86400:
+                    buckets.append(failures['7d'])
+                if end > until - 86400:
+                    buckets.append(failures['24h'])
+                    recent[end] += 1
+                for counts in buckets:
+                    counts[state] = counts.get(state, 0) + 1
         if elapsed == 0 or (start and start >= until):
             continue
         if not start or elapsed is None:
@@ -135,6 +143,7 @@ def normalize_history(text, account, observed_at):
             estimated += 1
     if skipped and not allocations:
         raise ValueError('No usable Slurm allocation records')
+    failures['recent'] = [[second, n] for second, n in sorted(recent.items())]
     first_record = next((day['date'] for day in days if day['cpu_seconds']), None)
     return dict(account=account, timezone=EASTERN.key, start=first.isoformat(), end=today.isoformat(),
                 observed_at=observed_at, days=days, first_record_date=first_record,

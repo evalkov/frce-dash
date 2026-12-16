@@ -11,10 +11,10 @@ queue. Cluster availability always covers its own selected partitions.
 
 ## Resource planner
 
-Choose **Resource planner** at the top of the page. The six views keep
+Choose **Resource planner** at the top of the page. The eight views keep
 their own filters while you move between them or the dashboard refreshes.
 The [roadmap](tasks/plan.md#resource-planning-roadmap) and
-[checklist](tasks/todo.md#resource-planning) track the next releases.
+[checklist](tasks/todo.md#resource-planning) track all three releases.
 
 - **Job fit** checks how many nodes have enough candidate GPUs of a single
   model, CPUs and scheduler RAM together. Edit a CryoSPARC preset or enter
@@ -53,6 +53,55 @@ The [roadmap](tasks/plan.md#resource-planning-roadmap) and
   Only CryoSPARC jobs with lab folder evidence qualify. Attempts are
   deduplicated by Slurm database index. Steps, cancellations and requeues
   are excluded. A missing or incomplete report is flagged separately.
+- **Alerts** lets you watch for a GPU request that fits one node, a
+  shared BeeGFS pool reaching a chosen percentage used, or new lab job
+  failures. Check the rules you want and choose **Save rules**. All start
+  off. Set optional quiet hours in Eastern time, including overnight.
+  **Turn all off** stops every rule immediately.
+- **Reports** shows whole-lab totals for the selected Eastern calendar
+  month, regardless of the account filter elsewhere on the dashboard.
+  **Download CSV** includes exact allocation seconds, decimal hours,
+  failures by cause, storage changes in bytes and coverage for each
+  account and source. **Print summary** opens a report-only print view
+  that you can save as PDF. Both exports include account labels and
+  exclude live job details and paths.
+
+### Local alerts
+
+Checks run while this dashboard is visible and use the ordinary source
+refreshes. Alerts appear above the lab table and in **Alerts**. The
+browser saves rules, recent observation state and up to 20 alerts for
+this dashboard address and configuration. Switching browsers, changing
+ports or clearing site data can reset these settings. If browser storage
+is unavailable, settings last only in this tab. Nothing is sent by email
+or to an external notification service.
+
+GPU and pool matches can alert immediately. They must clear on a fresh
+reading before they can alert again. **Clear all** clears the inbox
+without resetting the rules. Stale, incomplete or offline readings pause
+the affected rule. Alerts held during quiet hours appear only if the
+condition still qualifies. The first complete failure check establishes
+a baseline. Later hourly checks compare failure counts by completion
+second over the previous 24 hours. Longer gaps can miss attempts.
+
+### Monthly reports
+
+The current month runs through today. The three preceding calendar
+months can include a partial first month because compute history spans
+three rolling months. An account-day is a returned daily value for one
+current account. A zero means no matching time or failures were recorded.
+An empty value means no reading was available. Failed attempts count on
+their Eastern end date. The previous cache format needs a successful
+accounting refresh to supply daily failure totals.
+
+Storage uses the first and last observations available within each month.
+The two lab pool rows use the same set of reported identities at both
+ends and show how many of the latest requested accounts reported.
+Former members appear only under storage. Shared filesystem figures
+include other users. Avoid adding these rows to lab account totals.
+See [alert and report checks](docs/verification/alerts-reports.md).
+
+### Sampling and storage estimates
 
 Runway history starts fresh when a network share changes identity or
 capacity or a pool changes target membership or node placement. BeeGFS

@@ -256,6 +256,7 @@ function historyReading(account,observed_at) {
 }
 function freshFixture(snapshot) {
   const copy=structuredClone(snapshot), now=new Date().toISOString();
+  copy.config_id='browser-fixture-'+folderFixtureTime;
   copy.sampling={enabled:false,running:false,incomplete:[]};
   copy.gpu_history={models:[]};
   copy.sections.planning={collection_state:'ok',data:null,source:'fixture',cadence_seconds:3600};
@@ -866,7 +867,7 @@ try {
       // even if fixture construction crosses a millisecond boundary.
       const observed=fixture.sections.beegfs.data.checks.storage_targets.last_success_at;
       Object.assign(pool,{used_bytes:String(500*gib),total_bytes:String(1000*gib),
-        free_bytes:String(500*gib),usable_free_bytes:String(500*gib),reported_count:20,
+        free_bytes:String(500*gib),usable_free_bytes:String(500*gib),reported_count:20,expected_count:20,
         state:'complete',complete:true,capacity_scope:'reported target capacity'});
       const used=BigInt(pool.used_bytes);
       fixture.storage_history['capacity-pool-1']=fixture.sections.history.data.days.slice(-4).map(({date},i)=>{
@@ -933,9 +934,61 @@ try {
       assert.equal(await evaluate("document.getElementById('gpu-history-model').value"),'l40s');
       await plan('runway');
       assert.equal(await evaluate("document.getElementById('runway-pool-1').dataset.state"),'growing');
+      await plan('reports');
+      assert.equal(await evaluate("document.querySelector('#report-failures').textContent"),'—','Legacy rolling totals cannot supply a month');
+      for(const [index,reading] of [fixture.sections.history.data,...readings].entries()) {
+        for(const day of reading.days) day.failures={};
+        reading.days.at(-1).failures={TIMEOUT:index+1};
+      }
+      await click('#refresh');
+      await until("document.getElementById('report-failures')?.textContent==='10'");
+      const month=fixture.sections.history.data.end.slice(0,7);
+      const gpuHours=fixture.sections.history.data.days.filter(day=>day.date.startsWith(month))
+        .reduce((n,day)=>n+6*day.gpu_seconds/3600,0);
+      assert.equal(await number('report-gpu'),gpuHours);
+      assert.equal(await number('report-cpu'),2*gpuHours);
+      assert.doesNotMatch(await evaluate("document.getElementById('report-compute').textContent"),/former1/i);
+      assert.match(await evaluate("document.querySelector('#report-storage-accounts').textContent"),/former1/i);
+      const previous=await evaluate("document.querySelector('#report-month').options[1].value");
+      await choose('report-month',previous);
+      assert.equal(await number('report-failures'),0);
+      await plan('alerts');
+      assert.equal(await evaluate("document.querySelectorAll('#alert-rules input:checked').length"),0);
+      await evaluate("document.getElementById('alert-pool').focus()");
+      await key(' ','Space');
+      await evaluate("const p=document.getElementById('alert-percent'); p.value='50';p.dispatchEvent(new Event('input',{bubbles:true}))");
+      await click('#alert-save');
+      await until("document.querySelectorAll('#alert-events li').length===1");
+      assert.match(await evaluate("document.querySelector('#open-alerts').textContent"),/Pool 1/);
+      await plan('reports');
+      assert.equal(await evaluate("document.querySelector('#report-month').value"),previous);
+      await choose('report-month',month);
+      // Capture the actual Blob and link without saving a report in the user's Downloads folder.
+      const download=await evaluate(`(async()=>{
+        const original=URL.createObjectURL, click=HTMLAnchorElement.prototype.click;
+        let blob,filename;
+        try {
+          URL.createObjectURL=value=>{blob=value;return original.call(URL,value)};
+          HTMLAnchorElement.prototype.click=function(){filename=this.download};
+          document.getElementById('report-download').click();
+          return {filename,content:await blob.text()};
+        } finally {URL.createObjectURL=original;HTMLAnchorElement.prototype.click=click}
+      })()`);
+      assert.equal(download.filename,`frce-lab-${month}.csv`);
+      assert.match(download.content,/compute_total/);
+      assert.doesNotMatch(download.content,/\/mnt\/|\/home\/|Demo1 running|onerror/);
+      await click('#open-alerts');
+      await until("document.getElementById('plan-alerts').getAttribute('aria-pressed')==='true'");
+      await click('#alert-clear');
+      await until("!document.getElementById('open-alerts')");
+      await click('#alert-save');
+      await until("document.getElementById('alert-feedback').textContent==='Rules saved.'");
+      assert.equal(await evaluate("document.querySelectorAll('#alert-events li').length"),0,'Clearing the inbox never resets the active condition');
+      await click('#alert-off');
+      await until("!document.getElementById('alert-pool').checked");
       for(const width of [320,768,1024,1440]) {
         await viewport(width,900);
-        for(const view of ['availability','runway','failures','queue','efficiency','fit']) {
+        for(const view of ['availability','runway','failures','queue','efficiency','alerts','reports','fit']) {
           await plan(view);
           assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth && document.getElementById('planner-panel').scrollWidth<=document.getElementById('planner-panel').clientWidth"),true,
             `Planner ${view} overflow at ${width}px`);
@@ -1458,6 +1511,7 @@ try {
     clusterFixtures:['synthetic users only','aggregation across partitions','descending CPU sort','search independent totals','partition allocation and pending totals','lab filter independence','no job details in aggregate queue','cached failure and unknown first reading','recovery and 320px layout'],
     plannerFixtures:['presets and saved settings','keyboard GPU heatmap','observed zero and gaps','model filter','session opt-in and off','storage growth and cached readings','current lab failures by end time','missing reports','responsive layouts'],
     queueEfficiencyFixtures:['pending ages','held request','RAM request','median and 90th percentile','eligibility vs submission','filter persistence','current member coverage','CPU and memory ratios','GPU telemetry gap','cached and absent planning history'],
+    alertReportFixtures:['opt-in and disable','keyboard activation','threshold and banner','deduplication after clearing','legacy daily gaps','CSV download','monthly totals','storage-only former accounts','month selection'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));

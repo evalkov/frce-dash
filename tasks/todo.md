@@ -246,5 +246,5 @@ Dependencies: Tasks 9–13. Likely files: `web/storage.js`, `tests/browser.mjs`,
 - [x] **Checkpoint C** — Verify the running build, sampling default, privacy and repository state.
 - [x] **22. Queue diagnostics** — Verified pending ages and reasons, requested resources and comparisons across the last seven days. Tested held jobs, missing timestamps, separate eligibility and submission delays, median and 90th percentile.
 - [x] **23. Allocation efficiency** — Verified CPU time, comparable batch memory peaks, GPU-hours and missing telemetry. Tested per-account aggregation, incompatible measurements, cache recovery and live comparisons. See [Phase 2 verification](../docs/verification/queue-efficiency.md).
-- [ ] **24. Local alerts** — After 19–21, verify opt-in, deduplication, quiet hours and outage recovery.
-- [ ] **25. Monthly exports** — After 21, reconcile local reports with dashboard totals, roster boundaries and month cutoffs.
+- [x] **24. Local alerts** — Verified opt-in, deduplication across refreshes, quiet hours, stale readings and recovery after outages.
+- [x] **25. Monthly exports** — Reconciled the selected month with dashboard totals, current and former account boundaries, and Eastern dates. Checked the CSV and printed summary. See [Phase 3 verification](../docs/verification/alerts-reports.md).

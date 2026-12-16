@@ -184,6 +184,10 @@ async function refresh(force=false, opening=false) {
       request.groups=Object.keys(status.sections).filter(key=>{
         if(!['history','lab_history','planning'].includes(key)) return true;
         const history=status.sections[key];
+        // A previous build can leave fresh rolling counts but no daily
+        // failure history. Request the upgraded schema on the first open.
+        const reports=key==='history' ? [history.data] : key==='lab_history' ? history.data?.accounts : [];
+        if(reports?.some(row=>row?.days?.length && !row.days.at(-1).failures)) return true;
         return !history.data || Date.now()-Date.parse(history.data.observed_at)>=history.cadence_seconds*1000 ||
           !['ok','partial'].includes(history.collection_state);
       });

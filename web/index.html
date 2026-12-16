@@ -18,6 +18,8 @@
   <link rel="stylesheet" href="/fit.css">
   <link rel="stylesheet" href="/runway.css">
   <link rel="stylesheet" href="/failures.css">
+  <link rel="stylesheet" href="/alerts.css">
+  <link rel="stylesheet" href="/reports.css">
   <script type="module" src="/dashboard.js"></script>
 </head>
 <body>
@@ -31,6 +33,7 @@
     <div id="notice" role="status" aria-live="polite"></div>
     <section id="overview" class="overview" aria-label="At a glance"><p class="empty">Loading the latest readings…</p></section>
     <div id="attention" class="attention" aria-label="Items needing attention"></div>
+    <div id="alerts-banner" role="status" aria-live="polite"></div>
     <section class="panel" id="lab-panel" aria-labelledby="lab-title">
       <h2 class="empty" id="lab-title">Checking lab accounts…</h2>
     </section>
@@ -76,6 +79,8 @@
           <button type="button" id="plan-availability" aria-controls="planner-content" aria-pressed="false">GPU patterns</button>
           <button type="button" id="plan-runway" aria-controls="planner-content" aria-pressed="false">Storage runway</button>
           <button type="button" id="plan-failures" aria-controls="planner-content" aria-pressed="false">Job failures</button>
+          <button type="button" id="plan-alerts" aria-controls="planner-content" aria-pressed="false">Alerts</button>
+          <button type="button" id="plan-reports" aria-controls="planner-content" aria-pressed="false">Reports</button>
         </div>
       </div>
       <div id="planner-content" class="panel-content" role="region" aria-labelledby="plan-fit"><p class="empty">Checking resources…</p></div>

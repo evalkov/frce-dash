@@ -142,15 +142,20 @@ function resultNodes(analysis,status,toggle) {
     el('p',{class:'help fit-note'},'This checks candidate GPUs of one model, CPUs and scheduler RAM on the same eligible node. Presets are starting points. GPU VRAM, software compatibility and a start time are not established.')];
 }
 
+export function fitOptions(status,request) {
+  const nodes=status.sections?.compute?.data?.nodes || [];
+  const partitions=[...new Set(['gpu',request.partition,...nodes.flatMap(node=>node.partitions || []),
+    ...(status.sections?.policy?.data?.partitions || []).map(row=>row.name)])].sort();
+  const models=[...new Set([request.model,...nodes.flatMap(node=>(node.gpus || []).map(row=>row.model))])]
+    .filter(model=>!['any','gpu','unknown'].includes(model)).sort();
+  return {partitions,models};
+}
+
 export function renderFit(status,online) {
   const root=el('section',{id:'fit-planner',class:'fit-planner','aria-labelledby':'fit-title'});
   function draw() {
     const focused=document.activeElement?.id;
-    const nodes=status.sections?.compute?.data?.nodes || [];
-    const partitions=[...new Set(['gpu',view.partition,...nodes.flatMap(node=>node.partitions || []),
-      ...(status.sections?.policy?.data?.partitions || []).map(row=>row.name)])].sort();
-    const models=[...new Set([view.model,...nodes.flatMap(node=>(node.gpus || []).map(row=>row.model))])]
-      .filter(model=>!['any','gpu','unknown'].includes(model)).sort();
+    const {partitions,models}=fitOptions(status,view);
     const results=el('div',{id:'fit-results',class:'fit-results'});
     const update=()=>results.replaceChildren(...resultNodes(fitAnalysis(status,view,online),status,()=>{
       update();results.querySelector('#fit-more')?.focus({preventScroll:true});

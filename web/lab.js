@@ -83,7 +83,7 @@ export function labModel(status,range='3m') {
       return {used,change,from:series.first?.first_at,reported:known.length};
     })
   };
-  return {rows,storageRows,totals,measured:measured.length,range};
+  return {rows,storageRows,totals,measured:measured.length,range,first};
 }
 
 export function chartHistory(status,model,member) {
