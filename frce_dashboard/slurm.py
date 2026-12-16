@@ -225,8 +225,8 @@ def _job_time(value):
     return parsed
 
 
-def _requested_resources(tres):
-    """Read total requested RAM and nodes without allocation or per-CPU guesses."""
+def _tres_resources(tres):
+    """Read total RAM and nodes from one TRES string, without per-CPU guesses."""
     if not _text(tres):
         return None, None
     fields = tres_fields(tres)
@@ -365,9 +365,12 @@ def normalize_jobs(payload: dict, account=None, lab_root=None) -> dict:
         if lab_root and not folder:
             excluded += 1
             continue
-        tres = job.get('tres_req_str' if waiting else 'tres_alloc_str')
-        cpu, gpu, types = _job_counts(tres)
-        requested_memory, requested_nodes = _requested_resources(job.get('tres_req_str'))
+        request = job.get('tres_req_str')
+        requested_cpu, requested_gpu, requested_types = _job_counts(request)
+        requested_memory, requested_nodes = _tres_resources(request)
+        allocation = None if waiting else job.get('tres_alloc_str')
+        cpu, gpu, types = (requested_cpu, requested_gpu, requested_types) if waiting else _job_counts(allocation)
+        allocated_memory, _ = _tres_resources(allocation)
         devices, types = ([], types) if waiting else _job_devices(job, gpu, types)
         partition = _text(job.get('partition'))
         rows.append(dict(id=job_id, name=_text(job.get('name')), state=state, pending=waiting,
@@ -376,7 +379,9 @@ def normalize_jobs(payload: dict, account=None, lab_root=None) -> dict:
                          folder_source=source, workdir=workdir, reason=_text(job.get('state_reason')),
                          start_time=None if waiting else number(job.get('start_time')) or None,
                          submit_time=_job_time(job.get('submit_time')), eligible_time=_job_time(job.get('eligible_time')),
+                         requested_cpus=requested_cpu, requested_gpus=requested_gpu, requested_gpu_types=requested_types,
                          requested_memory_bytes=requested_memory, requested_nodes=requested_nodes,
+                         allocated_memory_bytes=allocated_memory,
                          array_job_id=number(job.get('array_job_id')) or None,
                          array_task_id=task, array_task_string=task_string))
         if waiting:

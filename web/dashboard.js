@@ -184,6 +184,7 @@ async function refresh(force=false, opening=false) {
       request.groups=Object.keys(status.sections).filter(key=>{
         if(!['history','lab_history','planning'].includes(key)) return true;
         const history=status.sections[key];
+        if(key==='planning' && history.data?.buckets?.some(bucket=>!Array.isArray(bucket.balance))) return true;
         // A previous build can leave fresh rolling counts but no daily
         // failure history. Request the upgraded schema on the first open.
         const reports=key==='history' ? [history.data] : key==='lab_history' ? history.data?.accounts : [];

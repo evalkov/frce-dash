@@ -55,6 +55,7 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(command[command.index('-S')+1], 'now-7days')
         self.assertNotIn('-X', command)
         self.assertIn('--units=K', command)
+        self.assertIn('NodeList', command[command.index('-o')+1].split(','))
         self.assertLess(call.call_args.kwargs['timeout'], 8)
         self.assertNotIn('former', output.getvalue())
         self.assertEqual(normalize_planning(output.getvalue(), CONFIG, AT)['buckets'], [])
@@ -111,6 +112,67 @@ class PlanningTests(unittest.TestCase):
                      line(4, End=NOW-150), line(5))
         self.assertEqual(data['skipped'], 4)
         self.assertEqual(data['buckets'][0]['efficiency']['completed'], 1)
+
+    def test_balance_groups_completed_gpu_requests_by_host_and_both_resource_shapes(self):
+        request = 'cpu=2,mem=512K,node=1,gres/gpu=1,gres/gpu:l40s=1'
+        base = dict(NodeList='gpu-a1', ReqTRES=request)
+        first = line(1, **base)
+        batch = line(1, User='', JobIDRaw='61234820.batch', NTasks='1', MaxRSS='240K', **base)
+        second = line(2, ElapsedRaw=90, **base)
+        other_host = line(3, NodeList='gpu-a2.lab', ReqTRES=request)
+        other_request = line(4, NodeList='gpu-a1', ReqTRES=request.replace('512K', '1000K'))
+        other_allocation = line(5, **base, AllocCPUS=8, AllocTRES='cpu=8,mem=2000K,gres/gpu=2,node=1')
+        result = parse(first, first, batch, second, other_host, other_request, other_allocation)
+        bucket, = result['buckets']
+        self.assertEqual(bucket['gpus'], 1)
+        profiles = bucket['balance']
+        self.assertEqual(len(profiles), 4)
+        self.assertEqual(sum(p['jobs'] for p in profiles), bucket['efficiency']['completed'])
+        pair, = [p for p in profiles if p['jobs']==2]
+        self.assertEqual(pair, dict(node='gpu-a1', cpus=2, memory_bytes=str(512*1024),
+            allocated_cpus=4, allocated_gpus=1, allocated_memory_bytes=str(1000*1024),
+            jobs=2, elapsed_seconds=190, max_peak_kib=240, efficiency=dict(completed=2, cpu_jobs=2, cpu_seconds=400.5,
+                cpu_allocated_seconds=760, memory_jobs=1, peak_kib=240, memory_allocated_kib=1000,
+                gpu_jobs=2, gpu_telemetry_jobs=0, gpu_seconds=190)))
+        for secret in ('61234820', 'private', 'JobIDRaw', 'DBIndex', 'NodeList', str(NOW-110)):
+            self.assertNotIn(secret, json.dumps(profiles))
+
+    def test_profile_peak_uses_only_single_task_batch_peaks_with_a_matching_allocation(self):
+        records = []
+        for index, peak in enumerate((250, 600, 100, 900), 1):
+            records.extend([line(index, NodeList='gpu1'),
+                            line(index, JobIDRaw='61234820.batch', User='', NTasks='1', MaxRSS=f'{peak}K')])
+        records.append(line(4, JobIDRaw='61234820.0', User=''))
+        records.append(line(5, NodeList='gpu2', MaxRSS='999K'))
+        profiles = {p['node']:p for p in parse(*records)['buckets'][0]['balance']}
+        self.assertEqual(profiles['gpu1']['efficiency']['peak_kib'], 950)
+        self.assertEqual(profiles['gpu1']['max_peak_kib'], 600)
+        self.assertIsNone(profiles['gpu2']['max_peak_kib'])
+
+    def test_balance_excludes_ambiguous_shapes_without_discarding_other_metrics(self):
+        cases = [dict(NodeList=s) for s in ('', 'Unknown', 'gpu-a,gpu-b', 'gpu[1-2]', '/private/path',
+                                             'gpu a', 'gpu..1', '12345', 'n'*254)]
+        cases += [dict(NNodes='2'), dict(ElapsedRaw='Unknown'), dict(ElapsedRaw='101'), dict(AllocCPUS=8),
+                  dict(ReqTRES='mem=1000K,gres/gpu=1'), dict(ReqTRES='cpu=2,gres/gpu=1'),
+                  dict(ReqTRES='cpu=2,mem=1000K,gres/gpu=1,node=2'),
+                  dict(ReqTRES='cpu=2,mem=0K,gres/gpu=1'), dict(ReqTRES='cpu=2,mem=1000,gres/gpu=1'),
+                  dict(AllocTRES='cpu=4,mem=1000K,node=1'), dict(AllocTRES='cpu=4,mem=1G,gres/gpu=1'),
+                  dict(AllocTRES='cpu=4,mem=1000K,node=2,gres/gpu=1')]
+        for changes in cases:
+            with self.subTest(changes=changes):
+                group, = parse(line(**dict({'NodeList':'gpu1'}, **changes)))['buckets']
+                self.assertEqual(group['balance'], [])
+                self.assertEqual(group['efficiency']['completed'], 1)
+
+    def test_balance_scope_matches_completed_end_window_and_verified_cryo_jobs(self):
+        options = dict(User='service', NodeList='gpu1', StdOut='/lab/project/J7/log')
+        result = parse(line(1, **options, Start=NOW-WEEK-1), line(2, User='service', NodeList='gpu1'),
+                       line(3, **options, State='RUNNING', End='Unknown'),
+                       line(4, **options, State='FAILED'), line(5, **options, ReqTRES='cpu=4,mem=1000K'),
+                       line(6, **options, Start=NOW-WEEK-100, End=NOW-WEEK))
+        self.assertEqual([(b['gpus'], sum(p['jobs'] for p in b['balance'])) for b in result['buckets']],
+                         [(1, 1), (0, 0)])
+        self.assertNotIn('project', json.dumps(result))
 
     @patch('frce_dashboard.sources.collect_ssh')
     def test_separate_cache_cooldown_and_sanitized_failure(self, ssh):

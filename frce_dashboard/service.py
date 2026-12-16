@@ -80,7 +80,8 @@ class Dashboard:
         self.last_seen = clock()
         self.sampling = dict(enabled=False, running=False, last_attempt_at=None, incomplete=[])
         self._next_sample = None
-        self._snapshot = dict(schema_version=1, app_id=APP_ID, config_id=self.config_id, build_id=project_build(),
+        self.identity = dict(app_id=APP_ID, config_id=self.config_id, build_id=project_build())
+        self._snapshot = dict(schema_version=1, **self.identity,
                               account=config['account'], service_account=config['service_account'],
                               storage_locations=[{k: row[k] for k in ('id', 'label', 'path')} for row in config['locations']],
                               default_partitions=config['default_partitions'],

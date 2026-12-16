@@ -53,7 +53,7 @@ def service_identity(port: int) -> dict | None:
 
 def find_service(config_id: str, build_id: str, first_port: int) -> tuple[str | None, int | None]:
     available = None
-    for port in range(first_port, min(first_port + 10, 65536)):
+    for port in range(first_port, min(first_port + 20, 65536)):
         identity = service_identity(port)
         if identity is None:
             if available is None:

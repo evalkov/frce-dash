@@ -1,7 +1,10 @@
 import {badge, bytes, count, el, empty, observedTime} from './ui.js';
 import {filteredBuckets, planningData, planningFilters} from './insights.js';
+import {requestView} from './request_view.js';
+import {balanceRatios, liveChoices} from './balance.js';
 
-const state={account:'',partition:'',model:''};
+const state={account:'',partition:'',model:'',gpus:''};
+let mode='history', ratio=1.5, includeAll=false;
 const validCount=n=>Number.isSafeInteger(n) && n>=0;
 const amount=n=>Number.isFinite(n) && n>=0;
 const ratioFormat=new Intl.NumberFormat(undefined,{maximumFractionDigits:1});
@@ -131,12 +134,31 @@ function results(data,online) {
 export function renderEfficiency(status,online) {
   const data=planningData(status,online);
   const body=el('div',{id:'efficiency-results','aria-live':'polite'});
-  const draw=()=>body.replaceChildren(...results(data,online));
-  // Updating just the results keeps keyboard focus on the selected filter.
-  const filters=data.available ? planningFilters(data,state,draw,'efficiency') : null;
+  const ratioControl=el('label',{id:'balance-limit-field'},'Highlight above',
+    el('select',{id:'balance-limit',onchange:event=>{ratio=Number(event.target.value);draw();}},
+      balanceRatios.map(n=>el('option',{value:String(n),selected:n===ratio},n+'× GPU share'))));
+  const options={...data,buckets:[...data.buckets,...liveChoices(status)]};
+  const filters=planningFilters(options,state,draw,'efficiency');
+  filters.append(ratioControl);
+  const buttons=[['history','GPU jobs · 7 days'],['live','Running GPU jobs'],['all','All allocations · 7 days']]
+    .map(([key,label])=>el('button',{type:'button',id:'efficiency-'+key,onclick:()=>{mode=key;draw();}},label));
+  const heading=el('div',{class:'balance-heading'},el('h3',{id:'efficiency-title'},'Resource efficiency'),
+    el('div',{class:'job-options',role:'group','aria-label':'Efficiency view'},buttons));
+  function draw() {
+    for(const button of buttons) button.setAttribute('aria-pressed',String(button.id==='efficiency-'+mode));
+    ratioControl.hidden=mode==='all';
+    if(mode==='all') {
+      body.replaceChildren(el('p',{class:'help'},'Successful completions over the last seven days, including CPU-only jobs. GPU models reflect requests.'),
+        ...results(data,online));
+      return;
+    }
+    const usage=mode==='history' ? efficiencySummary({...data,buckets:data.buckets.filter(b=>b.gpus>0)},state) : null;
+    body.replaceChildren(requestView(status,state,online,mode,ratio,usage,includeAll,()=>{
+      includeAll=!includeAll;
+      draw();
+      body.querySelector('#balance-more')?.focus({preventScroll:true});
+    }));
+  }
   draw();
-  return el('section',{id:'efficiency','aria-labelledby':'efficiency-title'},
-    el('h3',{id:'efficiency-title'},'Allocation efficiency'),
-    el('p',{class:'help'},'Last 7 days by job end time · Current lab members and CryoSPARC jobs with a verified lab folder. ',
-      'GPU models reflect requests.'),filters,body);
+  return el('section',{id:'efficiency','aria-labelledby':'efficiency-title'},heading,filters,body);
 }

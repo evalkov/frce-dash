@@ -18,6 +18,7 @@ ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'ui.js', 'compute.js', 
           'cluster.js', 'cluster.css',
           'planner.js', 'planner.css', 'availability.js', 'fit.js', 'fit.css',
           'queue.js', 'queue.css', 'queued.css', 'insights.js', 'efficiency.js', 'efficiency.css',
+          'balance.js', 'request_view.js', 'request_view.css',
           'runway.js', 'runway.css', 'failures.js', 'failures.css',
           'alerts.js', 'alert_rules.js', 'alerts.css', 'monthly.js', 'reports.js', 'reports.css',
           'storage.js', 'trends.js', 'trends.css', 'lab.js', 'lab.css', 'folders.js', 'sunburst.js', 'favicon.svg'}
@@ -58,11 +59,11 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
         def do_GET(self):
             if not self.allowed_host():
                 return self.send_json(403, {'error': 'Local dashboard access only'})
-            dashboard.touch()
             path = urlsplit(self.path).path
             if path == '/api/identity':
-                snapshot = dashboard.snapshot()
-                return self.send_json(200, {key: snapshot[key] for key in ('app_id', 'config_id', 'build_id')})
+                # Discovery must not keep older builds running.
+                return self.send_json(200, dashboard.identity)
+            dashboard.touch()
             if path == '/api/session':
                 return self.send_json(200, dict(token=token, app_id='frce-dashboard-v1', config_id=dashboard.config_id))
             if path == '/api/status':

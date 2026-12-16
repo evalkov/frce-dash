@@ -97,6 +97,8 @@ test('rendering separates telemetry coverage and GPU hours from utilization and 
   const status=fixture();
   let panel=renderEfficiency(status,true);
   const find=id=>panel.querySelector('#efficiency-'+id);
+  assert.equal(find('history')['aria-pressed'],'true');
+  find('all').click();
   assert.equal(find('completed').textContent,'12');
   assert.match(find('members').textContent,/CryoSPARC/);
   assert.match(find('gpu').textContent,/1 of 6/);

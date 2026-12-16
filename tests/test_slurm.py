@@ -122,6 +122,9 @@ class SlurmTests(unittest.TestCase):
         self.assertEqual((row['cpus'], row['gpus'], row['gpu_types']), (48, 4, {'l40s': 4}))
         self.assertEqual(row['requested_memory_bytes'], str(480 * 1024**3))
         self.assertEqual(row['requested_nodes'], 1)
+        self.assertEqual((row['requested_cpus'], row['requested_gpus']), (48, 4))
+        self.assertEqual(row['requested_gpu_types'], {'l40s':4})
+        self.assertIsNone(row['allocated_memory_bytes'])
         self.assertEqual((report['cpus'], report['gpus'], report['pending_records']), (0, 0, 1))
         self.assertIsNone(row['nodes'])
 
@@ -166,6 +169,27 @@ class SlurmTests(unittest.TestCase):
         row, = normalize_jobs({'jobs': [dict(job_id=1, job_state='RUNNING',
             tres_alloc_str='cpu=8,gres/gpu=1', tres_req_str='cpu=48,mem=480G,node=2,gres/gpu=4')]})['rows']
         self.assertEqual((row['cpus'], row['gpus'], row['requested_nodes']), (8, 1, 2))
+
+    def test_live_request_and_allocation_resources_are_independent(self):
+        job = dict(job_state='RUNNING', tres_req_str='cpu=2,mem=1.5G,node=1,gres/gpu=1',
+                   tres_alloc_str='cpu=4,mem=2097152K,node=1,gres/gpu=2,gres/gpu:l40s=2')
+        row, = normalize_jobs({'jobs':[job]})['rows']
+        self.assertEqual((row['requested_cpus'], row['requested_gpus'], row['requested_memory_bytes']),
+                         (2,1,str(1536*1024**2)))
+        self.assertEqual((row['cpus'], row['gpus'], row['allocated_memory_bytes']), (4,2,str(2*1024**3)))
+        self.assertEqual(row['requested_gpu_types'], {'gpu':1})
+        self.assertEqual(row['gpu_types'], {'l40s':2})
+        for field in ('tres_req_str','tres_alloc_str'):
+            for value in (None,'','cpu=2,mem=1024K,mem=2048K'):
+                row, = normalize_jobs({'jobs':[dict(job, **{field:value})]})['rows']
+                if field == 'tres_req_str':
+                    self.assertEqual((row['requested_cpus'],row['requested_gpus'],row['requested_memory_bytes']),
+                                     (None,None,None))
+                    self.assertEqual(row['requested_gpu_types'], {})
+                    self.assertEqual(row['allocated_memory_bytes'],str(2*1024**3))
+                else:
+                    self.assertIsNone(row['allocated_memory_bytes'])
+                    self.assertEqual((row['requested_cpus'],row['requested_gpus']), (2,1))
 
     def test_personal_jobs_use_exact_users_and_show_requests_separately_from_allocations(self):
         active = dict(job_id=2, user_name='alice', name='process', partition='gpu', job_state='RUNNING',

@@ -841,6 +841,8 @@ try {
       await plan('queue');
       assert.match(await evaluate("document.getElementById('queue-history').textContent"),/unavailable/i);
       await plan('efficiency');
+      assert.match(await evaluate("document.getElementById('balance').textContent"),/unavailable/);
+      await click('#efficiency-all');
       assert.equal(await evaluate("document.getElementById('efficiency-completed').textContent"),'—');
       await plan('failures');
       const bucket=(account,gpus,n,seconds)=>({account,partition:'gpu',model:'a100',gpus,
@@ -850,6 +852,21 @@ try {
           gpu_seconds:n*100*gpus,gpu_telemetry_jobs:0}});
       fixture.sections.planning.data={members,observed_at:now,buckets:[
         bucket(fixture.account,2,4,60),bucket(fixture.service_account,4,1,300),bucket('former1',4,60,700)]};
+      const computeFixture=fixture.sections.compute.data;
+      const free=total=>({total,allocated:0,candidate:total,unavailable:0,unknown:0});
+      computeFixture.nodes.push({...computeFixture.nodes[0],name:'balancefixture',partitions:['gpu'],
+        cpu:free(64),gpu:free(4),gpus:[{model:'a100',...free(4)}],gpu_capable:true,
+        memory_total_bytes:String(503*gib),memory_allocated_bytes:'0',category:'idle',state:['IDLE']});
+      for(const group of fixture.sections.planning.data.buckets) {
+        group.balance=[{node:'balancefixture',cpus:16,memory_bytes:String(256*gib),
+          allocated_cpus:16,allocated_gpus:group.gpus,allocated_memory_bytes:String(256*gib),
+          jobs:group.efficiency.completed,elapsed_seconds:100*group.efficiency.completed,
+          max_peak_kib:30,efficiency:group.efficiency}];
+      }
+      const runningJob=computeFixture.own.rows[0], priorJob=structuredClone(runningJob);
+      Object.assign(runningJob,{nodes:'balancefixture',cpus:64,gpus:1,gpu_types:{a100:1},requested_cpus:64,
+        requested_gpus:1,requested_nodes:1,requested_gpu_types:{a100:1},requested_memory_bytes:String(32*gib),
+        allocated_memory_bytes:String(32*gib)});
       const firstJob=fixture.sections.compute.data.own.rows[1];
       const observedJobs=Math.floor(Date.parse(fixture.sections.compute.data.checks.jobs.last_success_at)/1000);
       Object.assign(firstJob,{submit_time:observedJobs-2400,eligible_time:observedJobs-1200,
@@ -914,6 +931,22 @@ try {
       assert.doesNotMatch(await evaluate("document.getElementById('efficiency-gpu').innerText"),/%/);
       assert.equal(await choose('efficiency-account',fixture.service_account),fixture.service_account);
       assert.equal(await number('efficiency-completed'),1);
+      await click('#efficiency-history');
+      assert.equal(await number('balance-limited'),0);
+      await choose('efficiency-account','');
+      assert.equal(await evaluate("document.querySelector('#balance-checked').textContent"),'5 of 5');
+      assert.equal(await number('balance-limited'),4);
+      assert.equal(await number('balance-high'),0);
+      assert.match(await evaluate("document.querySelector('#balance-examples').textContent"),/251 GiB RAM/);
+      await choose('balance-limit','1');
+      assert.equal(await number('balance-high'),4);
+      await click('#balance-more');
+      assert.equal(await evaluate("document.querySelectorAll('.balance-pattern').length"),2);
+      await click('#efficiency-live');
+      assert.equal(await number('balance-full'),1);
+      assert.match(await evaluate("document.querySelector('#balance-examples').textContent"),/balancefixture/);
+      await click('#efficiency-history');
+      computeFixture.own.rows[0]=priorJob;
       await plan('fit');
       await evaluate("(()=>{const e=document.getElementById('fit-preset'); e.value='large'; e.dispatchEvent(new Event('change'));})()");
       assert.deepEqual(await evaluate("['gpus','cpus','memory'].map(k=>document.getElementById('fit-'+k).value)"),['4','32','256']);
@@ -1010,6 +1043,10 @@ try {
       assert.equal(await evaluate("document.getElementById('queue-gpus').value"),'4');
       assert.equal(await evaluate("document.getElementById('queue-median').textContent"),'7m 0s');
       await plan('efficiency');
+      assert.match(await evaluate("document.getElementById('balance-stamp').textContent"),/cached/i);
+      assert.equal(await number('balance-limited'),4);
+      await click('#efficiency-all');
+      await choose('efficiency-account',fixture.service_account);
       assert.match(await evaluate("document.getElementById('efficiency-stamp').textContent"),/cached/i);
       assert.equal(await number('efficiency-completed'),1);
       fixture.sections.planning.collection_state='ok';
@@ -1512,6 +1549,7 @@ try {
     plannerFixtures:['presets and saved settings','keyboard GPU heatmap','observed zero and gaps','model filter','session opt-in and off','storage growth and cached readings','current lab failures by end time','missing reports','responsive layouts'],
     queueEfficiencyFixtures:['pending ages','held request','RAM request','median and 90th percentile','eligibility vs submission','filter persistence','current member coverage','CPU and memory ratios','GPU telemetry gap','cached and absent planning history'],
     alertReportFixtures:['opt-in and disable','keyboard activation','threshold and banner','deduplication after clearing','legacy daily gaps','CSV download','monthly totals','storage-only former accounts','month selection'],
+    requestFixtures:['per-account capacity','RAM limits below a share threshold','threshold changes','full CPU request','running vs completed','stale node inventory'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));

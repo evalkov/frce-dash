@@ -17,7 +17,7 @@ let active = 'fit', snapshot, connected, freshness, changing = false, changeFail
 
 function ageKey(status,online) {
   const sections=status.sections;
-  const groups={fit:['policy'],queue:['planning','compute'],efficiency:['planning'],
+  const groups={fit:['policy'],queue:['planning','compute'],efficiency:['planning','compute'],
     availability:[],runway:['beegfs','filesystems'],failures:['history','lab_history'],
     alerts:[],reports:['history','lab_history','quotas','filesystems']};
   const flags=[online,readingStatus(sections.compute,'nodes',online).fresh];

@@ -1,0 +1,78 @@
+.balance-heading, #balance-stamp {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px;
+}
+.balance-heading {justify-content: space-between;}
+#efficiency .planning-filters [hidden] {display: none;}
+#efficiency .planning-filters {padding-bottom: 14px; border-bottom: 1px solid var(--line);}
+#efficiency .job-options button {min-height: 34px;}
+#balance {font-size: 13px;}
+#balance .help {margin: 6px 0;}
+#balance #balance-stamp {font-size: 12px; color: var(--muted);}
+#balance-metrics {display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; margin: 14px 0;}
+.balance-metric {padding: 14px; border-radius: 8px; display: grid; align-content: start; gap: 4px; background: var(--bg);}
+.balance-metric.primary {background: var(--soft-blue); color: var(--blue);}
+.balance-metric.warning {background: var(--soft-amber); color: var(--amber);}
+.balance-metric > span {font-weight: 600;}
+.balance-metric strong {font-size: 25px; letter-spacing: -.03em; line-height: 1.25;}
+#balance small {display: block; font-size: 12px; font-weight: 400;}
+#balance-accounts {margin: 0 0 12px;}
+#balance ul {list-style: none; padding: 0; margin: 0;}
+.balance-columns,#balance-accounts li {
+  display: grid; grid-template-columns: 1.45fr 1fr .82fr .92fr 1fr 1.15fr;
+  gap: 6px 2%; align-items: center; padding: 9px 0;
+}
+#balance-accounts.running :is(.balance-columns,li) {grid-template-columns: 1.45fr repeat(3,1fr);}
+.balance-columns,.balance-label {font-size: 12px; font-weight: 600; color: var(--muted);}
+#balance-accounts li {border-top: 1px solid var(--line); font-size: 14px;}
+#balance-accounts .balance-track {display: block; height: 4px; margin-top: 4px; max-width: 145px;}
+#balance-accounts .ram i {background: var(--teal);}
+#balance-accounts .warning-text {color: var(--amber);}
+.balance-label {position: absolute; clip-path: inset(50%); overflow: hidden; width: 1px; height: 1px;}
+#balance-examples {margin-top: 20px;}
+#balance-more {font-size: 13px; padding: 6px 10px;}
+.balance-pattern {
+  display: grid; grid-template-columns: minmax(145px,.8fr) minmax(310px,1.7fr) minmax(230px,1.6fr);
+  padding: 16px 0; gap: 10px 3%; align-items: center; border-top: 1px solid var(--line);
+}
+.balance-identity {display: grid; gap: 3px; justify-items: start; color: var(--muted);}
+.balance-identity strong,.balance-detail > strong {font-size: 14px; color: var(--ink);}
+.balance-shares {display: grid; gap: 7px;}
+.balance-share {display: grid; grid-template-columns: 3em 8.8em minmax(32px,1fr) 4.1em; align-items: center; gap: 7px;}
+.balance-share span:last-child {text-align: right;}
+.balance-track {height: 7px; border-radius: 4px; background: var(--line); overflow: hidden;}
+.balance-track i {display: block; height: 100%; background: var(--blue); border-radius: inherit;}
+.balance-share.constrained {color: var(--amber);}
+.constrained .balance-track i {background: var(--amber);}
+.balance-detail {color: var(--muted);}
+.balance-detail p {margin-top: 3px;}
+@container (max-width: 870px) {
+  #balance-metrics {grid-template-columns: repeat(2,minmax(0,1fr));}
+  .balance-pattern {grid-template-columns: minmax(150px,1fr) minmax(280px,2fr);}
+  .balance-detail {grid-column: 1/-1;}
+}
+@container (max-width: 740px) {
+  #balance-accounts .balance-columns {display: none;}
+  #balance-accounts li,#balance-accounts.running li {grid-template-columns: repeat(3,minmax(0,1fr));}
+  #balance-accounts li > strong {grid-column: 1/-1;}
+  .balance-label {display: block; position: static; clip-path: none; width: auto; height: auto;}
+  #efficiency .job-options {width: 100%;}
+  #efficiency .job-options button {flex: 1 1 126px; padding-inline: 6px;}
+}
+@container (max-width: 510px) {
+  .balance-pattern {grid-template-columns: minmax(0,1fr);}
+  .balance-identity {display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;}
+  #balance-accounts li,#balance-accounts.running li {grid-template-columns: repeat(2,minmax(0,1fr));}
+  .balance-share {grid-template-columns: 3em minmax(0,1fr) 4em; gap: 4px;}
+  .balance-track {grid-row: 2; grid-column: 1/-1; height: 5px;}
+  #balance-metrics {gap: 6px;}
+  .balance-metric {padding: 10px; font-size: 12px;}
+  .balance-metric strong {font-size: 20px;}
+  .balance-metric > span {min-height: 3em;}
+}
+@container (max-width: 344px) {
+  #balance-metrics {grid-template-columns: 1fr;}
+  .balance-metric {grid-template-columns: 1fr auto; align-items: center; gap: 0 6px;}
+  .balance-metric > span {min-height: auto;}
+  .balance-metric small {grid-column: 1/-1;}
+  #efficiency .job-options button {flex-basis: 100%;}
+}

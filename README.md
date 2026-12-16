@@ -30,11 +30,12 @@ The [roadmap](tasks/plan.md#resource-planning-roadmap) and
   after Slurm recorded eligibility, or **Submission** to include earlier
   holds and dependencies. Counts show how many starts had valid dates.
   The longest waits still in progress are absent from these statistics.
-- **Efficiency** covers successful completions in the past seven days.
-  The cards and member rows show measured CPU time, batch memory peaks,
-  allocated GPU-hours and GPU telemetry coverage. Filter by current account,
-  partition or requested hardware. Each measurement shows its own coverage.
-  See [definitions and verification](docs/verification/queue-efficiency.md).
+- **Efficiency** compares GPU requests with the capacity of the nodes
+  that ran them. Choose successful jobs from the last seven days or
+  running jobs. **All allocations** retains the seven-day CPU and GPU
+  breakdown with measured CPU time, batch memory peaks, GPU-hours and
+  telemetry coverage. Filter by account, partition, requested hardware
+  or GPU count. See [how to interpret the results](#reviewing-gpu-requests).
 - **GPU patterns** shows average candidate GPUs in the GPU partition by
   weekday and hour over the last 28 Eastern calendar days. Select a model
   and use the arrow keys or tap a cell for sample counts. Each 15-minute
@@ -65,6 +66,33 @@ The [roadmap](tasks/plan.md#resource-planning-roadmap) and
   account and source. **Print summary** opens a report-only print view
   that you can save as PDF. Both exports include account labels and
   exclude live job details and paths.
+
+### Reviewing GPU requests
+
+The Efficiency panel compares CPU, RAM and GPU shares on single-node
+jobs. The account rows count jobs. The request details group identical
+resource requests and grants across nodes with the same capacity.
+Running requests keep their individual job IDs and assigned nodes.
+
+- **All CPUs or RAM** counts requests for all of either resource with
+  fewer than all GPUs.
+- **Fewer copies fit** checks how many identical requests would fit on an
+  empty node. For example, four one-GPU jobs requesting 128 GiB each
+  need 512 GiB. Only three fit on a four-GPU node with 503 GiB. Other
+  workloads with lower memory needs could still use the fourth GPU.
+- **Large CPU or RAM share** flags a CPU or memory share greater than
+  1.5 times the GPU share by default. This adjustable threshold is a
+  review aid. It is independent of how many copies fit.
+
+Review the measured CPU time, highest comparable batch memory peak and
+sample count for a pattern. The displayed per-job CPU and RAM budgets
+are rounded down to accommodate as many copies as the GPUs allow.
+Preserve workload headroom and benchmark representative jobs before
+changing requests. The dashboard never edits jobs. It cannot establish
+GPU idleness or prove that another job was delayed.
+
+See [GPU request checks](docs/verification/gpu-requests.md) and the
+[CPU and RAM definitions](docs/verification/queue-efficiency.md).
 
 ### Local alerts
 
@@ -443,7 +471,7 @@ cd /Users/valkove2/Developer/frce-dash
 ./'Open FRCE Dashboard.command'
 ```
 
-The normal URL is `http://127.0.0.1:8765`. If that port is occupied by an unrelated or older service, the launcher checks the next nine ports. It reuses a matching application, configuration and build. The launcher prints the URL it opens.
+The normal URL is `http://127.0.0.1:8765`. The launcher checks up to 20 local ports for a matching application, configuration and build. It prints the URL it opens. Discovery checks do not keep older services awake.
 
 For a foreground service that stops with Ctrl-C:
 
@@ -539,6 +567,9 @@ Compute history stores daily sums, GPU model totals and recent failure counts pe
 The planner makes one separate, bounded seven-day accounting query including
 job steps. It retains wait-time frequencies, sample counts and efficiency
 totals grouped by current account, partition and requested hardware.
+For comparable GPU jobs it also groups CPU, GPU and memory requests and
+grants, elapsed time and peak memory by node. These historical groups
+exclude job IDs, directories and job names.
 Raw accounting rows are discarded. Reopening the page reuses the saved series.
 Manual refreshes and retries can request history once every five minutes.
 Logs contain local startup and error information. An optional

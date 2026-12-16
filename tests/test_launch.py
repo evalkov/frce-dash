@@ -6,7 +6,7 @@ import threading
 import time
 import unittest
 import urllib.request
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from frce_dashboard.launch import ensure_service, find_service, service_identity
 from frce_dashboard.collector import load_config, with_former_members
@@ -18,6 +18,44 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class LaunchTests(unittest.TestCase):
+    @patch('frce_dashboard.launch.service_identity')
+    def test_spillover_after_ten_old_builds_and_reuse_at_end_of_range(self, identify):
+        old = dict(app_id='frce-dashboard-v1', config_id='lab', build_id='old')
+        occupied = {port:old for port in range(8765, 8775)}
+        identify.side_effect = occupied.get
+        self.assertEqual(find_service('lab', 'new', 8765), (None, 8775))
+        self.assertEqual(identify.call_count, 20)
+        occupied[8784] = dict(old, build_id='new')
+        self.assertEqual(find_service('lab', 'new', 8765), ('http://127.0.0.1:8784', 8775))
+
+    @patch('frce_dashboard.launch.service_identity')
+    def test_search_stops_at_the_last_valid_port(self, identify):
+        identify.return_value = dict(other_service=True)
+        self.assertEqual(find_service('lab', 'new', 65534), (None, None))
+        self.assertEqual([c.args[0] for c in identify.call_args_list], [65534, 65535])
+
+    def test_identity_discovery_does_not_count_as_activity_or_copy_the_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            clock = Mock(return_value=10)
+            dashboard = Dashboard(load_config(ROOT / 'config.json'), Path(directory) / 'cache.json', clock=clock)
+            self.addCleanup(dashboard.close)
+            status = dashboard.snapshot()
+            expected = {key:status[key] for key in ('app_id', 'config_id', 'build_id')}
+            with patch('frce_dashboard.server.ThreadingHTTPServer') as server, \
+                    patch.object(dashboard, 'snapshot', wraps=dashboard.snapshot) as snapshot:
+                create_server(dashboard)
+                handler = server.call_args.args[1]
+                request = Mock(path='/api/identity')
+                request.allowed_host.return_value = True
+                clock.return_value = 30
+                handler.do_GET(request)
+                request.send_json.assert_called_once_with(200, expected)
+                self.assertEqual(dashboard.last_seen, 10)
+                snapshot.assert_not_called()
+                request.path = '/api/session'
+                handler.do_GET(request)
+                self.assertEqual(dashboard.last_seen, 30)
+
     def test_existing_matching_service_is_reused_without_spawning(self):
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / 'config.json'

@@ -4,14 +4,14 @@ from collections import Counter, defaultdict
 from datetime import datetime
 import re
 
-from .efficiency import add_efficiency, new_efficiency
+from .efficiency import _fields, _kib, add_efficiency, new_efficiency
 from .lab_slurm import _argv, _response
 from .slurm import _absolute_path, _count, _job_counts, _job_folder
 
 
 FIELDS = ('DBIndex,JobIDRaw,User,State,Partition,Submit,Eligible,Start,End,ElapsedRaw,'
           'AllocCPUS,AllocTRES,ReqTRES,TotalCPU,MaxRSS,TRESUsageInAve,TRESUsageInMax,'
-          'NTasks,NNodes,WorkDir,StdOut,StdErr').split(',')
+          'NTasks,NNodes,NodeList,WorkDir,StdOut,StdErr').split(',')
 WEEK = 7 * 86400
 
 
@@ -62,6 +62,43 @@ def _request(row):
     return (model.lower() if re.fullmatch(r'[\w.+-]{1,64}', model) else 'unknown'), gpus
 
 
+def _add_balance(group, row, steps, span):
+    """Group complete single-node GPU shapes without storing attempt identities."""
+    node = row['NodeList']
+    if (not group['gpus'] or row['NNodes'] != '1' or not 1 <= len(node) <= 253
+            or node.lower() in ('unknown', 'none', 'null', 'unassigned')
+            or not re.search('[a-zA-Z]', node)
+            or not all(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}', part) for part in node.split('.'))):
+        return
+    request, allocation = _fields(row['ReqTRES']), _fields(row['AllocTRES'])
+    if any(fields.get('node', '1') != '1' for fields in (request, allocation)):
+        return
+    cpus = _count(request.get('cpu', ''))
+    allocated_cpus, allocated_gpus, _ = _job_counts(row['AllocTRES'])
+    memory, allocated_memory = _kib(request.get('mem')), _kib(allocation.get('mem'))
+    elapsed = _count(row['ElapsedRaw'])
+    if (not all((cpus, memory, allocated_cpus, allocated_gpus, allocated_memory))
+            or allocated_cpus != _count(row['AllocCPUS']) or elapsed is None or elapsed > span):
+        return
+    key = node, cpus, memory, allocated_cpus, allocated_gpus, allocated_memory
+    profiles = group['balance']
+    if key not in profiles:
+        profiles[key] = dict(node=node, cpus=cpus, memory_bytes=str(memory*1024),
+                             allocated_cpus=allocated_cpus, allocated_gpus=allocated_gpus,
+                             allocated_memory_bytes=str(allocated_memory*1024),
+                             jobs=0, elapsed_seconds=0, max_peak_kib=None, efficiency=new_efficiency())
+    profile = profiles[key]
+    profile['jobs'] += 1
+    profile['elapsed_seconds'] += elapsed
+    efficiency = profile['efficiency']
+    before = efficiency['peak_kib']
+    add_efficiency(efficiency, row, steps)
+    # Only eligible single-task batch measurements increment this sum.
+    peak = efficiency['peak_kib'] - before
+    if peak:
+        profile['max_peak_kib'] = max(profile['max_peak_kib'] or 0, peak)
+
+
 def normalize_planning(text, config, observed_at):
     members, _, raw = _response(text, config, history=True)
     root = _absolute_path(config['beegfs_path'])
@@ -100,7 +137,7 @@ def normalize_planning(text, config, observed_at):
         if key not in groups:
             groups[key] = dict(account=name, partition=partition, model=model, gpus=gpus,
                                started=0, waits=Counter(), submission_waits=Counter(),
-                               efficiency=new_efficiency())
+                               efficiency=new_efficiency(), balance={})
         group = groups[key]
         if started:
             group['started'] += 1
@@ -110,9 +147,11 @@ def normalize_planning(text, config, observed_at):
                 group['submission_waits'][start-submit] += 1
         if completed:
             add_efficiency(group['efficiency'], row, steps)
+            _add_balance(group, row, steps, finish-start)
     # Histograms preserve exact percentiles for any selection without keeping
     # individual job IDs, submission times, directories or raw accounting data.
     for group in groups.values():
+        group['balance'] = list(group['balance'].values())
         for field in ('waits', 'submission_waits'):
             group[field] = sorted([seconds, count] for seconds, count in group[field].items())
     return dict(observed_at=observed_at, members=members, buckets=list(groups.values()), skipped=skipped)
