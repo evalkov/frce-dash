@@ -102,7 +102,7 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
             supplied = self.headers.get('X-Dashboard-Token', '')
             if not self.allowed_host() or origin not in valid_origins or not secrets.compare_digest(supplied, token):
                 return self.send_json(403, {'error': 'Refresh requires the local dashboard session'})
-            if self.path not in ('/api/refresh', '/api/folders/scan', '/api/folders/cancel'):
+            if self.path not in ('/api/refresh', '/api/folders/scan', '/api/folders/cancel', '/api/folders/levels'):
                 return self.send_json(404, {'error': 'Not found'})
             try:
                 size = int(self.headers.get('Content-Length', '0'))
@@ -116,6 +116,10 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                     if not getattr(dashboard, 'folders', None):
                         return self.send_json(503, {'error':'Folder inventory is unavailable'})
                     dashboard.touch()
+                    if self.path.endswith('/levels'):
+                        if data != {'force':True}:
+                            raise ValueError('A three-level scan requires a manual request')
+                        return self.send_json(202, {'started':dashboard.folders.start_levels()})
                     if self.path.endswith('/cancel'):
                         dashboard.folders.cancel()
                         return self.send_json(202, {'cancel_requested':True})

@@ -12,7 +12,8 @@ import uuid
 from .collector import atomic_json
 from .folder_history import FolderHistory, iso
 from .folder_index import FolderIndex
-from .index_scan import collect_indexed
+from .index_scan import ScanCancelled, collect_indexed
+from .level_scan import collect_levels, publish_levels
 
 
 class FolderMonitor:
@@ -28,6 +29,8 @@ class FolderMonitor:
         self.cancel_path = self.directory/'cancel.json'
         self.thread = None
         self.mutex = threading.Lock()
+        self.level_stop = threading.Event()
+        self.level_check = dict(running=False)
 
     def status(self):
         try:
@@ -53,17 +56,72 @@ class FolderMonitor:
 
     @property
     def running(self):
-        return self.status().get('running', False)
+        return self.level_check['running'] or self.status().get('running', False)
 
     def view(self, path=None, offset=0, order='usage'):
         result = self.history.view(path, offset, order)
         result['scan'] = {k:v for k,v in self.status().items() if k not in ('token','pid')}
-        indexed=self.index.status()
+        result['level_check'] = self.level_check.copy()
+        indexed=self.index.cycle_info()
+        scan=result['scan']
+        pending=max(0, scan['total']-scan.get('completed',0)) if scan.get('total') is not None else None
         result['index']=dict(ready=bool(indexed.get('last_full_at')),unfinished=indexed.get('active',False),
-                             pending=indexed.get('pending',0),last_full_at=iso(indexed.get('last_full_at')),
+                             pending=pending,last_full_at=iso(indexed.get('last_full_at')),
                              last_full_complete=indexed.get('last_full_complete',False),
                              next_full_at=iso(indexed['last_full_at']+7*86400) if indexed.get('last_full_at') else None)
         return result
+
+    def start_levels(self):
+        """An explicit depth-limited refresh has no access to the deep work queue."""
+        with self.mutex:
+            if self.running:
+                return False
+            descriptor = os.open(self.directory/'scan.lock', os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(descriptor)
+                return False
+            self.level_stop.clear()
+            self.level_check = dict(running=True, checked=0)
+            try:
+                self.thread = threading.Thread(target=self._run_levels, args=(descriptor,),
+                                               name='three-level-scan', daemon=True)
+                self.thread.start()
+            except Exception:
+                self.level_check = dict(running=False)
+                os.close(descriptor)
+                raise
+            return True
+
+    def _run_levels(self, descriptor):
+        stopped = self.level_stop.is_set
+        counts = [0, 0]
+        prior_count = 0
+
+        def progress(service, folders, files):
+            counts[int(service)] = folders
+            self.level_check['checked'] = prior_count + sum(counts)
+
+        try:
+            result = collect_levels(self.config, stopped, progress)
+            publish_levels(self.history, self.index, result, stopped)
+            # Show the first map promptly, then finish remaining shallow folders
+            # within this same manual request. Never schedule a later restart.
+            if (result['timed_out'] and not stopped() and
+                    len(json.dumps(result['covered'])) < 850000):
+                prior_count = len(result['covered'])
+                counts[:] = [0, 0]
+                result = collect_levels(self.config, stopped, progress, budget=215, previous=result)
+                publish_levels(self.history, self.index, result, stopped)
+        except ScanCancelled:
+            self.level_check['stopped'] = True
+        except Exception as exc:
+            self.level_check['error'] = str(exc)[:500]
+        finally:
+            with self.mutex:
+                os.close(descriptor)
+                self.level_check['running'] = False
 
     def start(self, force=False, full=False):
         if not isinstance(force, bool) or not isinstance(full,bool):
@@ -99,6 +157,9 @@ class FolderMonitor:
 
     def cancel(self):
         with self.mutex:
+            if self.level_check['running']:
+                self.level_stop.set()
+                return
             status = self.status()
             if status.get('running'):
                 atomic_json(self.cancel_path, dict(token=status['token']))

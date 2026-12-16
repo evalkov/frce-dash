@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from frce_dashboard.collector import load_config
 from frce_dashboard.service import Dashboard
@@ -156,6 +157,9 @@ class HTTPTests(unittest.TestCase):
             self.assertFalse(monitor.running)
             self.assertEqual(self.request('GET', '/api/folders')[0], 200)
             self.assertEqual(self.request('GET', '/api/folders?path=/etc')[0], 400)
+            third = '/api/folders?path=' + monitor.history.root + '/cryoem/project/job'
+            self.assertEqual(self.request('GET', third)[0], 200)
+            self.assertEqual(self.request('GET', third + '/maps')[0], 400)
             self.assertEqual(self.request('POST', '/api/folders/scan', '{}')[0], 403)
             _, data = self.request('GET', '/api/session')
             headers = {'Origin':self.origin, 'X-Dashboard-Token':json.loads(data)['token']}
@@ -171,6 +175,27 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(self.request('POST', '/api/folders/cancel', '{}', headers)[0], 202)
         finally:
             monitor.close()
+
+    def test_folder_levels_require_an_authenticated_manual_request(self):
+        from frce_dashboard.folders import FolderMonitor
+        monitor = FolderMonitor(self.dashboard.config, Path(self.folder.name))
+        self.dashboard.folders = monitor
+        self.addCleanup(monitor.close)
+        endpoint = '/api/folders/levels'
+        manual = '{"force":true}'
+        _, session = self.request('GET', '/api/session')
+        headers = {'Origin': self.origin, 'X-Dashboard-Token': json.loads(session)['token']}
+        with patch.object(monitor, 'start_levels', return_value=True) as start_levels, \
+                patch.object(monitor, 'start') as start_recursive:
+            self.assertEqual(self.request('POST', endpoint, manual, {'Origin': self.origin})[0], 403)
+            for body in ['{}', '{"force":false}', '{"force":"yes"}', '{"force":true,"full":true}']:
+                with self.subTest(body=body):
+                    self.assertEqual(self.request('POST', endpoint, body, headers)[0], 400)
+            start_levels.assert_not_called()
+            code, response = self.request('POST', endpoint, manual, headers)
+            self.assertEqual((code, json.loads(response)), (202, {'started': True}))
+            start_levels.assert_called_once_with()
+            start_recursive.assert_not_called()
 
 
 if __name__ == '__main__':

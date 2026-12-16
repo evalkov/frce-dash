@@ -69,6 +69,95 @@ class Inspector:
             except (OSError,ValueError) as exc:
                 emit(dict(kind='gap',path=os.path.dirname(path),message=str(exc)))
 
+    def levels(self,scopes,emit,covered=()):
+        # The caller partitions scopes by account. Seed each at its actual
+        # depth so a CryoSPARC project starts at level two, not level zero.
+        levels=[{} for _ in range(4)]
+        for scope in scopes:
+            path=self.checked(scope['path'])
+            depth=path[len(self.root):].count('/')
+            if depth<len(levels):
+                levels[depth][path]=scope['shallow']
+
+        covered=set(covered)
+        batch=[]
+        listed={}
+        failed=set()
+        def gap(path,reason):
+            if path not in failed:
+                failed.add(path)
+                emit(dict(kind='gap',path=path,message=str(reason)[:1000]))
+
+        def verified(event):
+            if event['kind']=='gap':
+                gap(event['path'],event['message'])
+            elif event['placement']=='pool1':
+                emit(event)
+
+        def check(records,retry=True):
+            try:
+                self.verify(records,verified)
+            except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
+                # A disappearing file can invalidate a whole placement response.
+                # Split once at a folder boundary, without retrying timeouts.
+                parents=[os.path.dirname(r['path']) for r in records]
+                if retry and isinstance(exc,ValueError) and parents[0]!=parents[-1]:
+                    cuts=[i for i in range(1,len(parents)) if parents[i]!=parents[i-1]]
+                    cut=cuts[len(cuts)//2]
+                    check(records[:cut],False)
+                    check(records[cut:],False)
+                    return
+                for parent in parents:
+                    gap(parent,exc)
+
+        def flush():
+            # Placement queries span many small folders. Only already-ended
+            # listings can be marked covered when a large folder fills a batch.
+            if batch:
+                check(batch)
+            batch.clear()
+            for path,stamp in listed.items():
+                if path in failed:
+                    continue
+                try:
+                    if self.directory(path)['stamp']!=stamp:
+                        raise ValueError('Directory changed during collection')
+                except (OSError,ValueError) as exc:
+                    gap(path,exc)
+                else:
+                    emit(dict(kind='covered',path=path))
+            listed.clear()
+
+        for depth,folders in enumerate(levels):
+            for path,shallow in folders.items():
+                # Continue an interrupted pass without rechecking its direct files.
+                # Re-list parents only to discover the remaining child directories.
+                if path in covered and (shallow or depth==3):
+                    continue
+                try:
+                    before=self.directory(path)
+                    with os.scandir(path) as entries:
+                        for entry in entries:
+                            try:
+                                if path not in covered and entry.is_file(follow_symlinks=False):
+                                    batch.append(self.file(entry.path))
+                                    if len(batch)>=256:
+                                        flush()
+                                elif (not shallow and depth<3 and
+                                      entry.is_dir(follow_symlinks=False)):
+                                    levels[depth+1].setdefault(entry.path,False)
+                            except (OSError,ValueError) as exc:
+                                gap(path,exc)
+                    if path not in covered:
+                        listed[path]=before['stamp']
+                except (OSError,ValueError) as exc:
+                    gap(path,exc)
+                if len(listed)>=64:
+                    flush()
+            flush()
+            folders.clear()
+            failed.clear()
+
     def execute(self,command,output):
         self.metrics=dict(directories_checked=0,files_checked=0,placement_files=0,reused_files=0)
         result=dict(kind='done',complete=True)
@@ -81,7 +170,9 @@ class Inspector:
             if (current.st_dev,current.st_ino)!=(self.root_info.st_dev,self.root_info.st_ino):
                 raise ValueError('Lab mount changed during collection')
             op=command['op']
-            if op=='inspect':
+            if op=='levels':
+                self.levels(command['scopes'],emit,command.get('covered',()))
+            elif op=='inspect':
                 if len(command['paths'])>64:
                     raise ValueError('Directory batch exceeds limit')
                 for path in command['paths']:

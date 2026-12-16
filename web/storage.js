@@ -51,8 +51,8 @@ export function renderUsage(snapshot) {
   accounts.replaceChildren(totals,change,
     ...(view.length ? [table(['Account','Used',since],view,'Pool 1 account usage')] : []),
     muted((rows.length>view.length ? 'Top six shown. ' : '')+'Subtotal by owner across Pool 1. Files can be outside the lab folder. Missing readings are unknown.'),
-    el('p',{class:'help usage-source-note'},'Refresh checks accounts and samples directory changes down to level 3. Only a ',
-      el('a',{href:'#folders-panel',id:'manual-scan-link'},'manual deep scan'),' updates saved folder sizes.'));
+    el('p',{class:'help usage-source-note'},'Refresh checks accounts and samples directory changes. ',
+      el('a',{href:'#folders-panel',id:'manual-scan-link'},'Scan 3 levels'),' updates direct file sizes and keeps older estimates for deeper data.'));
 }
 
 export function poolSummary(snapshot) {

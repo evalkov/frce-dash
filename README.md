@@ -50,16 +50,29 @@ of the saved Pool 1 sizes.
 
 ## Detailed folder inventory
 
-The **Valkov lab / Pool 1 folders** panel adds a clickable sunburst and folder
-tables for all owners under `/mnt/beegfs/valkov`, including CryoSPARC. Select a
-sector or folder to drill down; use the breadcrumbs to return. The ranking
-selector shows current usage, seven-day increases, all signed changes, or recent
-file activity. Paths can be copied directly.
+The **Valkov lab / Pool 1 folders** panel includes a sunburst and folder
+tables for all owners under `/mnt/beegfs/valkov`, including CryoSPARC. The
+lab root is level zero. Selecting a folder keeps the same level-three limit
+in both views. For example, `cryoem/project/job` opens a summary of the
+job's saved allocation, file count and recent activity. Use **Up** or the
+breadcrumbs to return. Paths can be copied directly.
 
-**Deep scans are manual only.** Opening the dashboard, pressing **Refresh**,
+**Folder scans run only on request.** Opening the dashboard, pressing **Refresh**,
 selecting a folder, enabling **Auto-refresh** or returning to a tab reads saved
 folder data without starting or resuming an inventory.
 
+- **Scan 3 levels** checks direct files from the root through level 3 using
+  both lab and CryoSPARC access. It never opens a fourth-level directory.
+  The first pass has a 45-second budget. Pool checks and local aggregation
+  take additional time. If the deadline interrupts collection and the saved
+  folder list fits in a request, the dashboard publishes a first estimate
+  and continues once for up to 215 seconds. **Stop 3-level scan** retains
+  the last published map. The recursive work queue stays untouched.
+- The map separates verified bytes from older local measurements. Files
+  below level 3 and files in unchecked folders can contribute their last
+  indexed sizes. These estimates can miss additions or retain deleted files.
+  A three-level scan alone cannot establish net weekly growth. Use **Recent**
+  to locate folders containing recently modified files.
 - **Start deep scan** requests one batch with a two-hour limit. A new cycle
   performs full verification if the initial index is missing or the last full
   pass is at least seven days old. Other updates can reuse unchanged placements.
@@ -74,8 +87,9 @@ Only one scan runs at a time across tabs and service versions. Partial maps
 appear at checkpoints. Unchecked or unreadable areas are listed in Coverage
 gaps. Completed directory work persists across local service restarts.
 
-The live progress bar refreshes every 15 seconds while the page is visible. It
-shows processed folders out of the discovered total, the current path, file
+Progress refreshes every 15 seconds while the page is visible. The three-level
+scan reports verified folders as it discovers them. The deep scan shows
+processed folders out of the discovered total, the current path, file
 metadata checks, reused placements, and placement checks. The total grows as
 nested folders are discovered. Older scans still report top-level folder
 groups. Folders differ in size and may contain gaps, so the percentage does not

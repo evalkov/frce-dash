@@ -32,6 +32,12 @@
 }
 .folder-controls {padding-bottom: 12px;}
 .folder-controls .help {margin-right: auto;}
+#folder-levels {color: var(--blue); background: var(--soft-blue); border-color: var(--blue); font-weight: 650;}
+#folder-levels:not(:disabled):hover {text-decoration: underline;}
+#folder-level-summary {padding: 18px; margin-top: 14px; background: var(--bg); border-radius: var(--radius); overflow-wrap: anywhere;}
+#folder-level-summary dl {display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,160px),1fr)); gap: 16px; margin: 18px 0;}
+#folder-level-summary dt {font-size: 13px; color: var(--muted);}
+#folder-level-summary dd {font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; margin: 4px 0;}
 .folder-progress {font-size: 13px; min-height: 42px; padding: 10px 12px; background: var(--bg); border-radius: 6px;}
 .folder-scan-meter {flex-basis: 100%; min-width: 0; display: grid; gap: 8px;}
 .folder-progress-count {display: flex; justify-content: space-between; align-items: baseline; gap: 12px;}

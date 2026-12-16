@@ -121,6 +121,110 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(changes[ROOT + '/new'], '200')
         self.assertEqual(view['history_state'], 'ready')
 
+    def test_view_depth_is_absolute_and_preserves_deeper_allocations(self):
+        start = 2_000_000
+        self.scan(start, [record('a/b/c/deeper/file', 'old', 15)])
+        self.scan(start + 7*86400, [record('a/b/c/deeper/more/file', 'nested', 50, start+1),
+                                    record('a/b/c/file', 'direct', 10)])
+        for level, suffix in enumerate(('', '/a', '/a/b', '/a/b/c')):
+            node = self.history.view(ROOT + suffix)['tree']
+            for depth in range(level, 4):
+                self.assertEqual(node['level'], depth)
+                self.assertEqual((node['bytes'], node['files']), ('60', 2))
+                if depth < 3:
+                    node, = node['children']
+            self.assertEqual(node['children'], [])
+            self.assertEqual(node['direct_bytes'], '10')
+        with self.assertRaises(ValueError):
+            self.history.view(ROOT + '/a/b/c/deeper')
+
+    def test_terminal_card_reads_only_selected_path_for_both_scans_and_includes_deletions(self):
+        start = 2_000_000
+        self.scan(start, [record('a/b/c/d/f', 'file', 30), record('a/b/gone/d/f', 'old', 4)])
+        self.scan(start + 7*86400, [record('a/b/c/d/f', 'file', 50, start+1)])
+        rows = self.history.view(ROOT + '/a/b')['changes']
+        self.assertEqual([row['delta'] for row in rows], ['20', '-4'])
+        self.assertEqual((rows[0]['bytes'], rows[0]['files'], rows[0]['recent_bytes'],
+                          rows[0]['previous_bytes']), ('50', 1, '50', '30'))
+        statements = []
+        with self.history.connect() as db, patch.object(self.history, 'connect', return_value=db):
+            db.set_trace_callback(statements.append)
+            for row in rows:
+                view = self.history.view(row['path'])
+                self.assertEqual(view['selected_summary'], row)
+                self.assertEqual((view['changes'], view['child_count']), ([], 0))
+                if row['name'] == 'gone':
+                    self.assertIsNone(view['tree'])
+        self.assertTrue(any('FROM dirs' in sql for sql in statements))
+        self.assertFalse(any('parent' in sql.lower() for sql in statements), statements)
+
+    def test_sunburst_accounts_for_every_byte_and_file_when_node_budget_runs_out(self):
+        # The 120th real node is a group that still has eight subfolders.
+        files = [record(f'p{i}/g{j}/d{k}/deep/f', (i, j, k), 2)
+                 for i in range(8) for j in range(8) for k in range(8)]
+        files[0] = record('p0/g0/d1/deep/another', 'second', 2)
+        files.extend(record(f'p{i}/g{j}/direct', (i, j), 1) for i in range(8) for j in range(8))
+        self.scan(2_000_000, files)
+        tree = self.history.view()['tree']
+        self.assertEqual((tree['bytes'], tree['files']), ('1088', 576))
+        pending = [tree]
+        seen = 0
+        while pending:
+            node = pending.pop()
+            seen += 1
+            if node['level'] < 3:
+                children = node['children']
+                self.assertEqual(int(node['bytes']), int(node['direct_bytes']) +
+                                 sum(int(child['bytes']) for child in children))
+                self.assertEqual(node['files'], int(node['level'] == 2) +
+                                 sum(child['files'] for child in children))
+                pending.extend(child for child in children if child['path'])
+        self.assertEqual(seen, 120)
+
+    def test_unfinished_or_unscoped_partial_readings_on_either_side_disable_growth(self):
+        start = 2_000_000
+        for side in ('current', 'baseline'):
+            for reason in ('unfinished', 'root', 'unspecified'):
+                with self.subTest(side=side, reason=reason):
+                    self.history.scope = side + reason
+                    for name, when, amount in [('baseline', start, 10), ('current', start+7*86400, 100)]:
+                        gaps = [dict(path=ROOT)] if name == side and reason == 'root' else []
+                        if name != side and reason == 'unfinished':
+                            gaps = [dict(path=ROOT+'/unrelated')]
+                        partial = bool(gaps) or (name == side and reason == 'unspecified')
+                        scan = self.scan(when, [record('a/b/c/file', 'file', amount)], gaps,
+                                         'partial' if partial else 'complete')
+                        if name == side and reason == 'unfinished':
+                            with self.history.connect() as db:
+                                db.execute('INSERT INTO scan_metadata VALUES (?,?)',
+                                           (scan, json.dumps(dict(unfinished=True))))
+                    self.assertIsNone(self.history.view()['changes'][0]['delta'])
+                    view = self.history.view(ROOT + '/a/b/c')
+                    self.assertIsNone(view['selected_summary']['delta'])
+                    self.assertIsNone(view['baseline'])
+
+    def test_an_unfinished_checkpoint_cannot_hide_a_valid_weekly_baseline(self):
+        start = 2_000_000
+        self.scan(start, [record('a/b/c/file', 'file', 50)])
+        unfinished = self.scan(start+60, [record('a/b/c/file', 'file', 5)])
+        with self.history.connect() as db:
+            db.execute('INSERT INTO scan_metadata VALUES (?,?)', (unfinished, '{"unfinished":true}'))
+        self.scan(start + 7*86400+60, [record('a/b/c/file', 'file', 75)])
+        view = self.history.view(ROOT + '/a/b/c')
+        self.assertEqual(view['selected_summary']['delta'], '25')
+
+    def test_sibling_gaps_in_opposite_scans_do_not_turn_into_additions_or_deletions(self):
+        start = 2_000_000
+        self.scan(start, [record('a/b/old/f', 'old', 20), record('a/b/ok/f', 'ok', 10)],
+                  [dict(path=ROOT+'/a/b/new/missing')], 'partial')
+        self.scan(start + 7*86400, [record('a/b/new/f', 'new', 80), record('a/b/ok/f', 'ok', 50)],
+                  [dict(path=ROOT+'/a/b/old')], 'partial')
+        view = self.history.view(ROOT + '/a/b')
+        self.assertEqual({row['name']: row['delta'] for row in view['changes']},
+                         dict(new=None, old=None, ok='40'))
+        for row in view['changes']:
+            self.assertEqual(self.history.view(row['path'])['selected_summary'], row)
+
     def test_permission_gap_never_becomes_zero_or_growth(self):
         start = 3_000_000
         self.scan(start, [record('private/file', 'p', 400), record('public/file', 'u', 100)])

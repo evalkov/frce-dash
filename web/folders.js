@@ -1,9 +1,30 @@
 import {el,bytes,count,dateTime,age,badge,muted,table,disclosure,observedTime,shortDate} from './ui.js';
 import {renderSunburst,signedBytes} from './sunburst.js';
 
+function levelMeasurement(reading) {
+  const first=reading.cached_from && shortDate(reading.cached_from);
+  const last=reading.cached_until && shortDate(reading.cached_until);
+  const dates=first===last ? first : `${first}–${last}`;
+  const cached=BigInt(reading.cached_bytes || 0)>0n;
+  return `${count(reading.checked_folders)} folders checked through level 3 · ${bytes(reading.verified_bytes)} verified`+
+    (cached ? ` · ${bytes(reading.cached_bytes)} from saved readings${dates ? ' ('+dates+')' : ''}` : '');
+}
+
+function levelSummary(row,estimated) {
+  const stat=(label,value)=>el('div',{},el('dt',{},label),el('dd',{},value));
+  return el('section',{id:'folder-level-summary','aria-labelledby':'folder-level-title'},
+    el('p',{class:'eyebrow'},'Level 3 of 3'),
+    el('h3',{id:'folder-level-title'},row.name),
+    el('dl',{},stat(estimated ? 'Estimated size' : 'Pool 1 used',bytes(row.bytes)),
+      stat('Mapped files',row.bytes==null ? '—' : count(row.files)),
+      stat('Modified in 7 days',bytes(row.recent_bytes)),stat('7-day net',signedBytes(row.delta))),
+    muted('The chart stops here. Any saved measurements from deeper folders are included in this total.'),
+    row.delta==null && muted('Net change needs comparable measurements a week apart.'));
+}
+
 function projectSummary(report,select,change) {
   const heading=el('div',{class:'usage-heading'},el('h2',{},'Pool 1 · Saved folder sizes'));
-  if(!report) return [heading,muted('No saved folder measurements yet. A manual deep scan can build them. Directory changes below are checked separately.')];
+  if(!report) return [heading,muted('Choose Scan 3 levels in the folder explorer to save a first estimate. Directory changes are checked separately.')];
   const {root,partial,estimated,finished_at,baseline_at,recent_since,oldest_check,level,order,offset,total}=report;
   heading.append(el('span',{class:'project-stamp'},badge(partial ? 'Partial' : estimated ? 'Estimate' : 'Measured',partial ? 'warning' : 'neutral'),
     el('span',{class:'source-stamp'},'Saved ',observedTime(finished_at))));
@@ -36,7 +57,7 @@ function projectSummary(report,select,change) {
       '7-day net needs comparable measurements a week apart. ',
     oldest_check ? `Oldest check ${shortDate(oldest_check)}. ` : '',
     BigInt(report.above_bytes || 0)>0n ? `${bytes(report.above_bytes)} stored above level ${level}.` : '');
-  return [heading,totals,controls,
+  return [heading,totals,...(report.refresh ? [muted(levelMeasurement(report.refresh))] : []),controls,
     rows.length ? table(['Folder','Size','Recent','7-day net'],rows,'Pool 1 project activity') : muted('No folders mapped at this level.'),
     ...(total>5 ? [pagination] : []),explanation];
 }
@@ -45,13 +66,14 @@ export function startFolders() {
   const host=document.getElementById('folders-content');
   if(!host) return;
   let data=null, path=null, offset=0, mode='usage', token=null, reading=false, signature='', error='';
+  const levels=el('button',{type:'button',id:'folder-levels',disabled:true,onclick:()=>action('levels')},'Scan 3 levels');
   const scan=el('button',{type:'button',id:'folder-scan',disabled:true,onclick:()=>action('scan')},'Start deep scan');
   const full=el('button',{type:'button',id:'folder-full',disabled:true,onclick:()=>action('scan',true)},'Full verification');
   const cancel=el('button',{type:'button',id:'folder-cancel',hidden:true,onclick:()=>action('cancel')},'Pause deep scan');
   const progress=el('div',{id:'folder-progress',class:'folder-progress',role:'status'});
   const content=el('div',{id:'folder-results'});
   host.append(el('div',{class:'folder-controls'},
-    muted('Deep scans run only on request. Refresh reads saved folder sizes.'),scan,full,cancel),progress,content);
+    muted('Folder scans run only on request. Refresh reads the saved map.'),levels,scan,full,cancel),progress,content);
 
   async function action(name,verify=false) {
     try {
@@ -60,37 +82,46 @@ export function startFolders() {
         if(!session.ok) throw new Error('Could not connect to the local service.');
         token=(await session.json()).token;
       }
-      const response=await fetch(`/api/folders/${name}`,{method:'POST',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json','X-Dashboard-Token':token},body:JSON.stringify(name==='scan' ? {force:true,full:verify} : {})});
+      const payload=name==='scan' ? {force:true,full:verify} : name==='levels' ? {force:true} : {};
+      const response=await fetch(`/api/folders/${name}`,{method:'POST',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json','X-Dashboard-Token':token},body:JSON.stringify(payload)});
       if(!response.ok) {token=null;throw new Error('Folder scan request failed.');}
+      if(name!=='cancel' && (await response.json()).started===false) throw new Error('Another folder scan is already running.');
       await reload();
     } catch(e) {error=e.message;showProgress();}
   }
 
   function showProgress() {
     const state=data?.scan || {};
+    const quick=data?.level_check || {};
+    const busy=!!(quick.running || state.running);
     const paused=!state.running && data?.index?.unfinished;
     scan.textContent=paused ? 'Resume deep scan' : 'Start deep scan';
-    scan.disabled=!!state.running;
-    full.disabled=!!state.running;
-    cancel.hidden=!state.running;
+    levels.disabled=scan.disabled=full.disabled=busy || !data;
+    cancel.hidden=!busy;
+    cancel.textContent=quick.running ? 'Stop 3-level scan' : 'Pause deep scan';
     const parts=[];
     if(error) parts.push(el('p',{class:'warning-text'},error));
-    if(state.running) {
+    if(quick.error) parts.push(el('p',{class:'warning-text'},'Three-level scan failed. '+quick.error));
+    if(quick.stopped) parts.push(el('span',{},'Three-level scan stopped. Last saved map retained.'));
+    if(quick.running) {
+      parts.push(badge('Scanning through level 3','neutral'),el('span',{},`${count(quick.checked)} folders checked · includes CryoSPARC`),
+        el('progress',{class:'folder-progress-bar','aria-label':'Three-level scan in progress'}));
+    } else if(state.running) {
       const phase=state.mode==='incremental' ? 'Incremental update' : state.mode==='pending' ? 'Preparing update' : state.bootstrap ? 'Building initial index' : 'Full verification';
       parts.push(badge(phase,'neutral'),el('span',{},`${count(state.files)} ${state.unit==='directories' ? 'file metadata checks' : 'file observations'}`));
       if(state.unit==='directories') parts.push(el('span',{},`${count(state.reused_files || 0)} reused placements · ${count(state.placement_files || 0)} placement checks`));
     } else if(paused && ['partial','cancelled'].includes(state.state)) {
       parts.push(badge(state.state==='partial' ? 'Paused at the two-hour limit' : 'Deep scan paused','neutral'),
-        el('span',{},'Progress saved. Select Resume deep scan to continue.'));
+        el('span',{},'Progress saved. Scanning three levels leaves the deep scan paused.'));
     } else if(['error','interrupted','cancelled'].includes(state.state)) {
       parts.push(badge(state.state==='error' ? 'Scan failed' : state.state==='cancelled' ? 'Scan cancelled' : 'Scan interrupted','warning'),
         el('span',{},state.error || 'Previous completed readings are retained.'));
     } else if(data?.observation) {
       parts.push(badge(data.measurement?.estimated ? 'Estimated usage' : data.observation.state==='complete' ? 'Scan complete' : 'Partial coverage',data.measurement?.estimated || data.observation.state!=='complete' ? 'warning' : 'good'),
         el('span',{},`Observed ${age(data.observation.finished_at)} · ${dateTime(data.observation.finished_at)}`));
-    } else parts.push(el('span',{},'A folder inventory is needed. Large projects can take tens of minutes.'));
+    } else parts.push(el('span',{},'Choose Scan 3 levels to build a first estimate.'));
     const total=Number.isFinite(state.total) && state.total>0 ? state.total : null;
-    if(state.running || total) {
+    if(state.running) {
       const completed=total ? Math.min(total,Math.max(0,state.completed || 0)) : null;
       const label=total ? `${count(completed)} of ${count(total)} ${state.unit==='directories' ? 'discovered folders' : 'folder groups'} processed` : 'Discovering folders…';
       parts.push(el('div',{class:'folder-scan-meter'},
@@ -104,7 +135,7 @@ export function startFolders() {
     }
     if(state.running) parts.push(el('span',{class:'mono folder-scan-path'},`Current folder: ${state.path || 'discovering…'}`));
     progress.replaceChildren(...parts);
-    document.getElementById('folders-stamp').textContent=state.running ? 'Inventory in progress' : data?.observation ? `Snapshot saved ${age(data.observation.finished_at)}` : 'Awaiting first inventory';
+    document.getElementById('folders-stamp').textContent=busy ? 'Inventory in progress' : data?.observation ? `Snapshot saved ${age(data.observation.finished_at)}` : 'Awaiting first inventory';
   }
 
   async function read() {
@@ -120,7 +151,7 @@ export function startFolders() {
       if(requested.path!==path || requested.offset!==offset || requested.mode!==mode) return;
       error='';data=next;
       showProgress();
-      const nextSignature=JSON.stringify([next.observation,next.path,next.offset,next.baseline,next.tree,next.changes,next.gaps,next.measurement,next.index,next.comparison_estimated,requested.mode]);
+      const nextSignature=JSON.stringify([next.observation,next.path,next.offset,next.baseline,next.tree,next.selected_summary,next.changes,next.gaps,next.measurement,next.index,next.comparison_estimated,requested.mode]);
       if(nextSignature!==signature) {signature=nextSignature;render();}
     } catch(e) {error=e.message;showProgress();}
     finally {reading=false;}
@@ -132,6 +163,8 @@ export function startFolders() {
   }
 
   async function select(next,focusTable=false) {
+    const root=data?.root || '/mnt/beegfs/valkov';
+    if(next!==root && (!next?.startsWith(root+'/') || next.slice(root.length+1).split('/').length>3)) return;
     path=next;offset=0;
     await reload();
     document.getElementById(focusTable ? 'table-pool-1-folders' : 'folder-up')?.focus({preventScroll:true});
@@ -156,11 +189,18 @@ export function startFolders() {
     }},'Copy path');
     const panel=el('div',{},crumbs,el('div',{class:'folder-scope'},el('code',{class:'folder-full-path'},selected),copy));
     const measurement=data.measurement || {};
-    if(measurement.mode) panel.append(el('p',{class:'folder-history',id:'folder-measurement'},
+    if(measurement.mode==='levels') panel.append(el('p',{class:'folder-history',id:'folder-measurement'},
+      'Lab estimate · ',levelMeasurement(measurement),'. ',
+      measurement.check_gaps ? `${count(measurement.check_gaps)} scan gaps. ` : '',
+      'Deeper folders were skipped.'));
+    else if(measurement.mode) panel.append(el('p',{class:'folder-history',id:'folder-measurement'},
       `${measurement.estimated ? 'Incremental / cached estimate' : 'Verified file placement'} · ${count(measurement.cached_files || 0)} cached placement records. `+
       `Last full pass: ${measurement.last_full_at ? dateTime(measurement.last_full_at)+(measurement.last_full_complete ? '' : ' · partial coverage') : 'not completed'}.`));
-    if(data.index && !data.index.ready) panel.append(muted('The initial index is incomplete. Further indexing requires a manual deep scan.'));
-    if(!data.tree && !(data.changes || []).length) {
+    if(data.index && !data.index.ready && measurement.mode!=='levels') panel.append(muted('The initial index is incomplete. Only a manual deep scan checks folders below level 3.'));
+    const level=selected.slice(root.length).split('/').filter(Boolean).length;
+    if(level===3 && (data.selected_summary || data.tree)) {
+      panel.append(levelSummary(data.selected_summary || data.tree,measurement.estimated));
+    } else if(!data.tree && !(data.changes || []).length) {
       panel.append(el('div',{class:'folder-empty'},el('div',{class:'folder-empty-ring','aria-hidden':'true'}),
         el('div',{},el('h3',{},data.observation ? 'No measured files at this path' : 'The folder map starts with an inventory'),
           muted(data.observation ? 'This folder may be absent or outside the completed scan. Check coverage below.' : 'Current Pool 1 usage will appear after the first scan. Seven-day comparisons build from saved observations.'))));
@@ -172,7 +212,7 @@ export function startFolders() {
         document.getElementById('folder-rank')?.focus({preventScroll:true});
       }},[['usage','Current usage'],['growth','Largest 7-day increases'],['changes','All 7-day changes'],['recent','Recent activity']].map(([value,label])=>el('option',{value,selected:mode===value},label)));
       ranking.append(el('div',{class:'folder-ranking-heading'},el('h3',{},'Explore folders'),picker),
-        muted('Immediate subfolders · select a folder to explore its projects and jobs.'));
+        muted(level===2 ? 'Select a level 3 folder to see its totals.' : 'Select a folder to explore up to level 3 below the lab root.'));
       const history=data.baseline ? `${data.comparison_estimated ? 'Estimated comparison' : 'Comparison'}: ${dateTime(data.baseline.started_at)} → ${dateTime(data.observation.started_at)}` :
         `Building history${data.first_observed_at ? ` since ${dateTime(data.first_observed_at)}` : ''}. Seven-day growth is not available yet.`;
       ranking.append(el('p',{class:'folder-history',id:'folder-history'},history));
@@ -190,12 +230,15 @@ export function startFolders() {
         el('button',{type:'button',disabled:!offset,onclick:async()=>{offset=Math.max(0,offset-100);await reload();}},'Previous'),
         el('span',{class:'help'},`${count(data.child_count || 0)} subfolders`),
         el('button',{type:'button',disabled:offset+100>=(data.child_count || 0),onclick:async()=>{offset+=100;await reload();}},'Next')));
-      const chart=data.tree ? renderSunburst(data.tree,select,p=>select(p,true)) : el('div',{class:'folder-empty'},
+      const chart=data.tree ? renderSunburst({...data.tree,level},select,p=>select(p,true)) : el('div',{class:'folder-empty'},
         muted('No current measured allocation at this path. Historical subfolders remain available in the table; check coverage before interpreting missing values.'));
       panel.append(el('div',{class:'folder-explorer'},chart,ranking),
         muted(`Sector area shows ${measurement.estimated ? 'estimated' : 'measured'} Pool 1 file allocations. Direct files and grouped small folders are included. This is lab usage, not the capacity of the shared pool.`));
     }
-    if(data.gap_count) panel.append(disclosure('folder-gaps',`Coverage gaps · ${count(data.gap_count)}`,
+    const gapLabel=measurement.mode==='levels' ?
+      (measurement.check_gaps ? `${count(measurement.check_gaps)} scan gaps plus deeper folders` : 'Deeper folders skipped') :
+      count(data.gap_count);
+    if(data.gap_count) panel.append(disclosure('folder-gaps',`Coverage gaps · ${gapLabel}`,
       muted('Unreadable or unchecked regions may retain older cached sizes. Their changes remain unknown and cannot be treated as zero growth.'),
       (data.gaps || []).map(gap=>el('p',{class:'diagnostic'},el('code',{},gap.path),' · ',gap.message))));
     for(const [name,reading] of [['Current',measurement],['Baseline',data.baseline?.measurement]]) {
@@ -205,9 +248,10 @@ export function startFolders() {
           reading.scope_dates.map(scope=>[el('code',{},scope.path),dateTime(scope.oldest_check),dateTime(scope.newest_check),dateTime(scope.oldest_full_check),count(scope.unindexed)]),`${name} folder observation dates`)));
     }
     panel.append(disclosure('folder-method','How folder measurements work',
+      muted('Scan 3 levels checks files stored directly in the lab root and the first three levels. It saves an initial estimate after about a minute and can keep checking for another few minutes. Older records for deeper or unchecked folders may remain in the map.'),
       muted('All owners under the lab root, including CryoSPARC. Full passes verify regular-file placement against Pool 1 targets. Incremental updates reuse unchanged placement records and are labeled estimates. Shared hard links count once. Directory symlinks are skipped.'),
       muted('Scans observe a changing filesystem over time. Folder moves, deletions and pool migrations affect net change. Quota and target occupancy include other accounting and can differ.'),
-      muted('Each request runs one batch for up to two hours. Pausing saves the work queue. Resuming continues from saved progress. A new cycle verifies all files when the last full pass is over a week old. History is kept for 30 days.')));
+      muted('Deep scans run for up to two hours per request. Pausing saves the work queue. Resuming continues from saved progress. A new cycle verifies all files when the last full pass is over a week old. History is kept for 30 days.')));
     content.replaceChildren(panel);
     for(const id of opened) {const node=document.getElementById(id);if(node) node.open=true;}
     if(focused) document.getElementById(focused)?.focus({preventScroll:true});

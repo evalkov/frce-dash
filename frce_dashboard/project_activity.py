@@ -169,7 +169,11 @@ def project_activity(history, level=None, order='growth', offset=0):
                  delta=str(delta) if delta is not None else None)
             for path, usage, recent, delta in top]
     checks = [s['oldest_check'] for s in evidence.get('scope_dates', []) if s.get('oldest_check')]
+    if evidence.get('mode') == 'levels':
+        totals['refresh'] = {key: evidence.get(key) for key in (
+            'verified_bytes', 'cached_bytes', 'checked_folders', 'check_gaps', 'cached_from', 'cached_until')}
     return dict(root=root, started_at=iso(latest['started']), finished_at=iso(latest['finished']),
-                recent_since=iso(latest['started'] - WEEK), oldest_check=min(checks, default=None),
+                recent_since=evidence.get('recent_since') or iso(latest['started'] - WEEK),
+                oldest_check=min(checks, default=evidence.get('cached_from')),
                 partial=bool(blocked), baseline_at=baseline_at,
                 estimated=estimated or bool(evidence.get('estimated')), rows=rows, **totals)

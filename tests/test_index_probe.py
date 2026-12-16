@@ -15,8 +15,10 @@ class ProbeTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory()
         self.root=Path(self.temp.name).resolve()
         self.queries=[]
+        self.batches=[]
         self.pool={}
         def placements(paths):
+            self.batches.append(paths)
             self.queries.extend(paths)
             return {p:self.pool.get(p,'pool1') for p in paths}
         self.probe=Inspector(dict(root=str(self.root),targets=[11]),placements)
@@ -133,6 +135,136 @@ class ProbeTests(unittest.TestCase):
         events,done=self.run_command(op='snapshot',path=str(self.root),shallow=False)
         self.assertFalse(done['complete'])
         self.assertFalse(any(e['kind']=='file' for e in events))
+
+    def test_levels_honor_account_scopes_and_depth_from_the_lab_root(self):
+        folders=['','cryoem','cryoem/project','cryoem/project/job','cryoem/project/job/maps',
+                 'cryoem/other-account','user','user/a','user/a/b','user/a/b/c','another-user']
+        for name in folders:
+            folder=self.root/name
+            folder.mkdir(exist_ok=True)
+            (folder/'data').write_bytes(b'bytes')
+        scopes=[dict(path=str(self.root/name),shallow=shallow,service=True)
+                for name,shallow in [('cryoem/project',False),('user',False),('',True),('cryoem',True)]]
+        with patch('frce_dashboard.index_probe.os.scandir',wraps=os.scandir) as scan:
+            events,done=self.run_command(op='levels',scopes=scopes)
+        expected={str(self.root/name) for name in
+                  ('','cryoem','cryoem/project','cryoem/project/job','user','user/a','user/a/b')}
+        self.assertTrue(done['complete'],events)
+        self.assertEqual({call[0][0] for call in scan.call_args_list},expected)
+        self.assertEqual(set(self.queries),{path+'/data' for path in expected})
+        covered=[e['path'] for e in events if e['kind']=='covered']
+        self.assertCountEqual(covered,expected)
+        self.assertEqual(covered,sorted(covered,key=lambda p:p.count('/')))
+        self.assertEqual({e['kind'] for e in events},{'covered','file'})
+
+    def test_levels_continuation_reopens_only_parents_needed_to_find_uncovered_folders(self):
+        project=self.root/'user'/'project'
+        finished=project/'done'
+        pending=project/'pending'
+        finished.mkdir(parents=True)
+        pending.mkdir()
+        covered=[self.root,project.parent,project,finished]
+        for path in covered+[pending]:
+            (path/'data').write_bytes(b'data')
+        scopes=[dict(path=str(self.root),shallow=True,service=False),
+                dict(path=str(project.parent),shallow=False,service=False)]
+        with patch('frce_dashboard.index_probe.os.scandir',wraps=os.scandir) as scan:
+            events,done=self.run_command(op='levels',scopes=scopes,covered=list(map(str,covered)))
+        self.assertTrue(done['complete'],events)
+        self.assertEqual([call[0][0] for call in scan.call_args_list],
+                         [str(project.parent),str(project),str(pending)])
+        self.assertEqual(self.queries,[str(pending/'data')])
+        self.assertEqual([(e['kind'],e['path']) for e in events],
+                         [('file',str(pending/'data')),('covered',str(pending))])
+
+    def test_levels_batch_across_folders_and_stream_coverage_before_the_end(self):
+        for i in range(140):
+            folder=self.root/str(i)
+            folder.mkdir()
+            (folder/'file').write_bytes(b'data')
+        events=[]
+        scans_at_coverage=[]
+        def output(event):
+            events.append(event)
+            if event['kind']=='covered' and event['path']!=str(self.root):
+                scans_at_coverage.append(len(self.queries))
+        done=self.probe.execute(dict(op='levels',scopes=[
+            dict(path=str(self.root),service=False,shallow=False)]),output)
+        self.assertTrue(done['complete'])
+        self.assertEqual(done['metrics']['placement_files'],140)
+        self.assertLessEqual(len(self.batches),3)
+        self.assertLess(scans_at_coverage[0],140)
+        self.assertEqual(len(scans_at_coverage),140)
+        self.assertEqual(sum(e['kind']=='file' for e in events),140)
+
+    def test_levels_skip_symlinks_and_other_placements_and_keep_sibling_coverage(self):
+        for name in ('denied','ok','mixed','other'):
+            (self.root/name).mkdir()
+            (self.root/name/'file').write_bytes(b'data')
+        (self.root/'alias').symlink_to(self.root/'ok',target_is_directory=True)
+        (self.root/'ok'/'alias').symlink_to(self.root/'ok'/'file')
+        (self.root/'other'/'empty').touch()
+        self.pool={str(self.root/'mixed'/'file'):'unmeasured',str(self.root/'other'/'file'):'other',
+                   str(self.root/'other'/'empty'):'other'}
+        original=os.scandir
+        def scan(path):
+            if path==str(self.root/'denied'):
+                raise PermissionError('Access denied')
+            return original(path)
+        with patch('frce_dashboard.index_probe.os.scandir',side_effect=scan):
+            events,done=self.run_command(op='levels',scopes=[
+                dict(path=str(self.root),service=False,shallow=False)])
+        self.assertFalse(done['complete'])
+        self.assertEqual([e['path'] for e in events if e['kind']=='file'],[str(self.root/'ok'/'file')])
+        self.assertEqual({e['path'] for e in events if e['kind']=='gap'},
+                         {str(self.root/'denied'),str(self.root/'mixed')})
+        self.assertEqual({e['path'] for e in events if e['kind']=='covered'},
+                         {str(self.root),str(self.root/'ok'),str(self.root/'other')})
+
+    def test_levels_only_confirm_directories_stable_through_verification(self):
+        (self.root/'file').write_bytes(b'data')
+        def racing(paths):
+            (self.root/'new').touch()
+            return {p:'pool1' for p in paths}
+        self.probe.placements=racing
+        events,done=self.run_command(op='levels',scopes=[
+            dict(path=str(self.root),service=False,shallow=True)])
+        self.assertFalse(done['complete'])
+        self.assertFalse(any(e['kind']=='covered' for e in events))
+        self.assertEqual([e['path'] for e in events if e['kind']=='gap'],[str(self.root)])
+
+    def test_levels_continue_after_a_placement_batch_failure(self):
+        for name in ('bad','ok'):
+            (self.root/name).mkdir()
+            (self.root/name/'file').write_bytes(b'data')
+        def placements(paths):
+            if str(self.root/'bad'/'file') in paths:
+                raise ValueError('Incomplete placement response')
+            return {p:'pool1' for p in paths}
+        self.probe.placements=placements
+        events,done=self.run_command(op='levels',scopes=[
+            dict(path=str(self.root),service=False,shallow=False)])
+        self.assertFalse(done['complete'])
+        self.assertEqual([e['path'] for e in events if e['kind']=='gap'],[str(self.root/'bad')])
+        self.assertEqual([e['path'] for e in events if e['kind']=='covered'],
+                         [str(self.root),str(self.root/'ok')])
+
+    def test_levels_large_directory_is_not_covered_if_an_early_batch_failed(self):
+        for i in range(300):
+            (self.root/str(i)).touch()
+        def placements(paths):
+            self.batches.append(paths)
+            if len(self.batches)==1:
+                raise subprocess.TimeoutExpired('placement',30)
+            return {p:'pool1' for p in paths}
+        self.probe.placements=placements
+        events,done=self.run_command(op='levels',scopes=[
+            dict(path=str(self.root),service=False,shallow=True)])
+        self.assertFalse(done['complete'])
+        self.assertEqual(sum(len(batch) for batch in self.batches),300)
+        self.assertTrue(any(e['kind']=='file' for e in events))
+        self.assertFalse(any(e['kind']=='covered' for e in events))
+        self.assertEqual([e['path'] for e in events if e['kind']=='gap'],[str(self.root)])
 
     def test_remote_protocol_finishes_and_eof_cancels_without_daemon_io_crash(self):
         (self.root/'file').write_bytes(b'data')

@@ -69,6 +69,11 @@ class FolderIndex:
             state['known_directories']=db.execute('SELECT COUNT(*) FROM directories').fetchone()[0]
             return state
 
+    def cycle_info(self):
+        """Read only the saved cycle metadata for interactive views."""
+        with self.connect() as db:
+            return self._state(db)
+
     def begin(self,targets,scopes,full=False,now=None):
         now=time.time() if now is None else now
         targets=sorted(set(targets))

@@ -30,6 +30,7 @@ const socket = new WebSocket(`ws://127.0.0.1:${port}${endpoint}`);
 await new Promise((resolve,reject) => {socket.addEventListener('open',resolve,{once:true});socket.addEventListener('error',reject,{once:true});});
 let serial=0, sessionId;
 const pending = new Map(), errors=[], requests=[];
+const mockedLevelRequests=[];
 let fixture=null, offlineFixture=false;
 let folderHistoryFixture=true, folderEmptyFixture=false, folderMissingTreeFixture=false;
 let folderEstimatedFixture=false, folderRunningFixture=false;
@@ -52,14 +53,18 @@ function projectResponse(url) {
 }
 function folderFixture(requestUrl) {
   const root='/mnt/beegfs/valkov', unit=1024n**4n;
-  const leaf=(parent,name,size)=>({path:parent+'/'+name,name,bytes:String(BigInt(size)*unit),direct_bytes:String(BigInt(size)*unit),recent_bytes:String(unit),files:12,complete:true,children:[]});
+  const leaf=(parent,name,size)=>({path:parent+'/'+name,name,level:parent.slice(root.length).split('/').filter(Boolean).length+1,
+    bytes:String(BigInt(size)*unit),direct_bytes:String(BigInt(size)*unit),recent_bytes:String(unit),files:12,complete:true,children:[]});
   const cryo=leaf(root,'cryoem',65);
   cryo.direct_bytes='0';
   cryo.children=[leaf(cryo.path,'CS-not7-binders',35),leaf(cryo.path,'CS-drosha-dgcr8-sy',30)];
-  const tree={path:root,name:'valkov',bytes:String(102n*unit),direct_bytes:String(2n*unit),files:300,complete:false,
+  const binders=cryo.children[0];
+  binders.direct_bytes='0';
+  binders.children=[leaf(binders.path,'J1',35)];
+  const tree={path:root,name:'valkov',level:0,bytes:String(102n*unit),direct_bytes:String(2n*unit),files:300,complete:false,
     children:[cryo,leaf(root,'protein_design',20),leaf(root,'lea-collaborations',15)]};
   const selected=new URL(requestUrl).searchParams.get('path') || root;
-  const nodes=[tree,...tree.children,...cryo.children];
+  const nodes=[tree,...tree.children,...cryo.children,...binders.children];
   const node=nodes.find(n=>n.path===selected) || tree;
   node.estimated=folderEstimatedFixture;
   const now=new Date(folderFixtureTime).toISOString(), before=new Date(folderFixtureTime-7*86400000).toISOString();
@@ -69,6 +74,9 @@ function folderFixture(requestUrl) {
   });
   if(new URL(requestUrl).searchParams.get('order')==='growth') changes.sort((a,b)=>Number(BigInt(b.delta || 0)-BigInt(a.delta || 0)));
   return {root,path:node.path,tree:folderEmptyFixture || folderMissingTreeFixture ? null : node,
+    selected_summary:!folderEmptyFixture && node.level===3 ? {
+      path:node.path,name:node.name,bytes:node.bytes,previous_bytes:folderHistoryFixture ? String(BigInt(node.bytes)-unit) : null,
+      delta:folderHistoryFixture ? String(unit) : null,recent_bytes:node.recent_bytes,complete:node.complete,files:node.files} : null,
     observation:folderEmptyFixture ? null : {id:1,started_at:now,finished_at:now,state:'partial'},
     baseline:folderHistoryFixture ? {started_at:before,finished_at:before,measurement:{last_full_at:before,
       scope_dates:[{path:root+'/cryoem',oldest_check:before,newest_check:before,oldest_full_check:before,unindexed:0}]}} : null,
@@ -95,13 +103,15 @@ socket.addEventListener('message', event => {
       const route=new URL(message.params.request.url).pathname;
       if(offlineFixture) send('Fetch.failRequest',{requestId,errorReason:'ConnectionRefused'}).catch(error=>errors.push(error.message));
       else {
+        if(route==='/api/folders/levels') mockedLevelRequests.push(message.params.request);
         if(route==='/api/folders/scan' && folderResumeFixture==='ready') {
           folderResumeFixture=null;folderRunningFixture=true;
         }
         if(route==='/api/folders/cancel' && folderResumeFixture) folderResumeFixture='cancelled';
         const body=route==='/api/status' ? fixture : route==='/api/folders' ? folderFixture(message.params.request.url)
           : route==='/api/project-activity' ? projectResponse(message.params.request.url)
-          : route==='/api/session' ? {token:'browser-fixture-token',app_id:'frce-dashboard-v1'} : {started:[]};
+          : route==='/api/session' ? {token:'browser-fixture-token',app_id:'frce-dashboard-v1'}
+          : route==='/api/folders/levels' ? {started:true} : {started:[]};
         if(route==='/api/folders' && holdNextFolderRead) {
           heldFolderResponse={requestId,body};holdNextFolderRead=false;return;
         }
@@ -208,6 +218,7 @@ try {
   const folderSummaryMs=Math.round(performance.now()-navigationStarted);
   assert(folderSummaryMs<10000,'A local folder summary should not wait for the inventory');
   assert.equal(requests.some(r=>r.url.endsWith('/api/folders/scan')),false);
+  assert.equal(requests.some(r=>r.url.endsWith('/api/folders/levels')),false,'Live-page checks must not start a three-level refresh');
   await until("Date.parse(document.querySelector('#usage-time')?.dateTime) >= performance.timeOrigin - 15000 && !document.querySelector('#usage-cached')?.textContent",60000);
   const usageRenderMs=Math.round(performance.now()-navigationStarted);
   assert(usageRenderMs<60000,'Pool 1 estimate exceeded one minute');
@@ -287,9 +298,39 @@ try {
   assert.equal(requests.some(r=>r.url.endsWith('/api/folders/scan')),false);
   await click('#project-content .folder-link');
   await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov/cryoem/CS-not7-binders'");
+  await until("document.querySelectorAll('.sunburst-sector').length>0");
+  assert.equal(await evaluate("[...document.querySelectorAll('.sunburst-sector')].every(node=>node.dataset.level==='3')"),true,
+    'A level-two selection may display only level-three arcs');
+  await send('DOM.enable');
+  const {root:levelDomRoot}=await send('DOM.getDocument');
+  const {nodeId:levelJobNode}=await send('DOM.querySelector',{nodeId:levelDomRoot.nodeId,
+    selector:'path[data-folder-path="/mnt/beegfs/valkov/cryoem/CS-not7-binders/J1"]'});
+  assert(levelJobNode,'The terminal job sector must remain keyboard selectable');
+  await send('DOM.focus',{nodeId:levelJobNode});
+  await key('Enter');
+  await until("document.querySelector('#folder-level-summary') && document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov/cryoem/CS-not7-binders/J1'");
+  assert.equal(await evaluate("document.querySelectorAll('.sunburst-sector').length"),0,'Level three must not display deeper or synthetic arcs');
+  assert.equal(await evaluate("document.querySelector('#folder-level-summary').textContent.includes('35.0 TiB')"),true);
+  await click('#folder-up');
+  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov/cryoem/CS-not7-binders' && document.querySelector('.sunburst-sector')");
+  assert.equal(await evaluate("[...document.querySelectorAll('.sunburst-sector')].every(node=>node.dataset.level==='3')"),true);
+  await click('#folders-content button.folder-link[title="/mnt/beegfs/valkov/cryoem/CS-not7-binders/J1"]');
+  await until("document.querySelector('#folder-level-summary')");
+  assert.equal(await evaluate("document.querySelectorAll('.sunburst-sector').length"),0,'Clicking a terminal table row must respect the same cap');
   await click('.folder-breadcrumbs button:nth-of-type(2)');
   await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov'");
+  assert.equal(await evaluate("[...document.querySelectorAll('.sunburst-sector')].every(node=>Number(node.dataset.level)>=1 && Number(node.dataset.level)<=3)"),true);
   assert.equal(await evaluate("document.querySelector('#folders-content').textContent.includes('−1.0 TiB')"),true);
+  // Fetch interception is enabled above: this button must never reach a real scan endpoint.
+  assert.equal(mockedLevelRequests.length,0,'Three-level collection must not start automatically');
+  await click('#folder-levels');
+  for(let i=0;i<40 && !mockedLevelRequests.length;i++) await delay(50);
+  assert.equal(mockedLevelRequests.length,1,'The manual button must issue one intercepted three-level request');
+  const levelRequest=mockedLevelRequests[0];
+  assert.equal(new URL(levelRequest.url).pathname,'/api/folders/levels');
+  assert.equal(levelRequest.method,'POST');
+  assert.equal(Object.entries(levelRequest.headers).find(([name])=>name.toLowerCase()==='x-dashboard-token')?.[1],
+    'browser-fixture-token','The intercepted action must use the mocked local session');
   projectFixture.baseline_at=new Date(folderFixtureTime-7*86400000).toISOString();
   projectFixture.rows[0].delta='536870912';
   await click('#refresh');
@@ -509,7 +550,7 @@ try {
   const unexpectedErrors=errors.filter(error=>!error.includes('net::ERR_CONNECTION_REFUSED'));
   assert.deepEqual(unexpectedErrors,[],'Only the deliberate offline fixture may produce network errors');
   const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,usageRenderMs,folderSummaryMs,
-    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return'],
+    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));

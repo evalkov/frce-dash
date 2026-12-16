@@ -27,6 +27,10 @@ export function bytes(value) {
     let divisor = 1n, unit = 0;
     while (raw >= divisor * 1024n && unit < units.length - 1) { divisor *= 1024n; unit++; }
     if (!unit) return `${raw.toLocaleString()} B`;
+    if (unit===4 && raw<10n*divisor) {
+      const hundredths=(raw*100n+divisor/2n)/divisor;
+      return `${hundredths/100n}.${(hundredths/10n)%10n}${hundredths%10n || ''} TiB`;
+    }
     const tenths = (raw * 10n + divisor / 2n) / divisor;
     return `${(tenths / 10n).toLocaleString()}.${tenths % 10n} ${units[unit]}`;
   } catch { return '—'; }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sunburstLayout, arcPath, signedBytes} from '../web/sunburst.js';
+import {sunburstLayout, arcPath, signedBytes, renderSunburst} from '../web/sunburst.js';
 
 test('sunburst includes direct files and preserves parent proportions', () => {
   const tree={path:'/lab',bytes:'100',direct_bytes:'20',children:[
@@ -22,6 +22,82 @@ test('zero and huge byte values produce finite bounded chart geometry', () => {
   const path=arcPath(arcs[0]);
   assert(!/NaN|Infinity/.test(path));
   assert.equal((path.match(/ A /g)||[]).length,4,'Full circles require paired arcs');
+});
+
+function deepTree(level=0) {
+  const tree={path:'/lab',level,bytes:'100',direct_bytes:'0',children:[]};
+  let parent=tree;
+  for(let i=1;i<=6;i++) {
+    const child={path:parent.path+'/child',name:'child',bytes:'100',direct_bytes:'0',children:[]};
+    parent.children.push(child);
+    parent=child;
+  }
+  return tree;
+}
+
+test('zooming preserves the absolute third-level limit despite deeper supplied children', () => {
+  for(const level of [0,1,2]) {
+    const arcs=sunburstLayout(deepTree(level));
+    assert.deepEqual(arcs.map(arc=>arc.level),Array.from({length:3-level},(_,i)=>level+i+1));
+    assert.equal(arcs.at(-1).level,3);
+    assert.equal(arcs.at(-1).node.path, '/lab'+'/child'.repeat(3-level));
+  }
+});
+
+test('terminal folders expose neither child arcs nor synthetic direct-file slices', () => {
+  const terminal={level:3,bytes:'100',direct_bytes:'100',get children(){throw new Error('Deeper children must not be read');}};
+  assert.deepEqual(sunburstLayout(terminal),[]);
+  const parent={level:2,path:'/lab/a/b',bytes:'100',children:[terminal]};
+  const arcs=sunburstLayout(parent);
+  assert.equal(arcs.length,1);
+  assert.equal(arcs[0].level,3);
+  assert.equal(arcs[0].node,terminal);
+  assert.equal(arcs[0].node.direct,undefined);
+  for(const level of [-1,4,1.5,'2',null,NaN]) assert.deepEqual(sunburstLayout({...deepTree(),level}),[]);
+});
+
+test('one and two remaining rings fill the available radius with finite geometry', () => {
+  const radius=path=>280-Number(path.match(/^M 280,([\d.]+)/)[1]);
+  const root=sunburstLayout(deepTree());
+  for(const level of [1,2]) {
+    const arcs=sunburstLayout(deepTree(level));
+    assert.equal(arcs.length,3-level);
+    assert(radius(arcPath(arcs[0]))>radius(arcPath(root[0])));
+    assert.equal(radius(arcPath(arcs.at(-1))),249);
+    assert(arcs.every(arc=>!/NaN|Infinity/.test(arcPath(arc))));
+  }
+});
+
+test('level-three sectors retain accessible selection and explain the limit', () => {
+  class Element {
+    constructor(tag) {this.tag=tag;this.attributes={};this.children=[];this.listeners={};}
+    setAttribute(name,value) {this.attributes[name]=String(value);}
+    append(...children) {this.children.push(...children);}
+    addEventListener(name,callback) {this.listeners[name]=callback;}
+  }
+  const oldDocument=globalThis.document, oldNode=globalThis.Node;
+  globalThis.Node=Element;
+  globalThis.document={createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),
+    createTextNode:text=>Object.assign(new Element('#text'),{textContent:text})};
+  try {
+    const selected=[];
+    const figure=renderSunburst(deepTree(2),path=>selected.push(path),()=>assert.fail('Unexpected Other selection'));
+    const svg=figure.children.find(node=>node.tag==='svg');
+    const sectors=svg.children.filter(node=>node.tag==='path');
+    assert.equal(sectors.length,1);
+    const sector=sectors[0];
+    assert.equal(sector.attributes['data-level'],'3');
+    assert.equal(sector.attributes.role,'button');
+    assert.equal(sector.attributes.tabindex,'0');
+    assert.match(sector.attributes['aria-label'],/stops at level 3 below the lab root/);
+    sector.listeners.focus();
+    assert.match(figure.children.at(-1).textContent,/earlier measurements from deeper folders/);
+    sector.listeners.keydown({key:'Enter',preventDefault(){}});
+    assert.deepEqual(selected,['/lab/child']);
+  } finally {
+    if(oldDocument===undefined) delete globalThis.document;else globalThis.document=oldDocument;
+    if(oldNode===undefined) delete globalThis.Node;else globalThis.Node=oldNode;
+  }
 });
 
 test('signed growth formats reductions without treating them as negative raw bytes', () => {

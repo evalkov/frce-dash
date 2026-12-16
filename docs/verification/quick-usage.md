@@ -1,5 +1,25 @@
 # Quick Pool 1 estimate
 
+## Three-level scan and sunburst
+
+Checked on December 16, 2026 with build `d3c44b252aa4c5f77480`. A manual
+read-only check used the lab and CryoSPARC accounts. The first pass returned
+after about 46 seconds. A bounded continuation checked additional level-three
+folders. Both streams reached their time limits. Access and BeeGFS errors
+also left gaps. The result was marked partial and weekly net changes were
+left unknown. The saved deep queue remained paused with identical counters.
+
+Replaying the observations locally reproduced the published tree. The map
+and ranked table agreed down to the byte. Fresh and cached allocations
+summed to the root total. The level-three API returned a folder summary and
+no children. A fourth-level request returned HTTP 400.
+
+All 168 Python tests and 12 JavaScript tests passed. Chrome displayed the
+saved table in 189 ms and fresh account readings in 3.10 seconds. The
+browser test exercised keyboard and pointer navigation through level three,
+returning to the parent, and manual scan requests with intercepted responses.
+Opening the page issued no scan request.
+
 ## Three-level view and manual scans
 
 Checked on December 16, 2026 with build `f49b761b85de5fd89f8b`. Opening

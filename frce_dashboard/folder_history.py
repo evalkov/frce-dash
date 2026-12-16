@@ -9,6 +9,9 @@ import sqlite3
 import time
 
 
+MAX_FOLDER_LEVEL = 3
+
+
 def iso(value):
     return datetime.fromtimestamp(value, timezone.utc).isoformat() if value is not None else None
 
@@ -134,92 +137,138 @@ class FolderHistory:
                        (state, when, json.dumps(gaps), scan))
             if final:
                 db.execute('DELETE FROM files WHERE scan=?', (scan,))
-            expired = [r[0] for r in db.execute('SELECT id FROM scans WHERE finished < ?', (when-30*86400,))]
-            for identifier in expired:
-                db.execute('DELETE FROM dirs WHERE scan=?', (identifier,))
-                db.execute('DELETE FROM files WHERE scan=?', (identifier,))
-                db.execute('DELETE FROM scans WHERE id=?', (identifier,))
-                db.execute('DELETE FROM scan_metadata WHERE scan=?',(identifier,))
+            self.prune(db, when)
+
+    @staticmethod
+    def prune(db, when):
+        expired = [r[0] for r in db.execute('SELECT id FROM scans WHERE finished < ?', (when-30*86400,))]
+        for identifier in expired:
+            db.execute('DELETE FROM dirs WHERE scan=?', (identifier,))
+            db.execute('DELETE FROM files WHERE scan=?', (identifier,))
+            db.execute('DELETE FROM scans WHERE id=?', (identifier,))
+            db.execute('DELETE FROM scan_metadata WHERE scan=?',(identifier,))
 
     def view(self, path=None, offset=0, order='growth'):
         path = self.checked_path(path or self.root)
+        level = path.count('/') - self.root.count('/')
+        if level > MAX_FOLDER_LEVEL:
+            raise ValueError('Folder view is limited to three levels below the lab root')
         if not isinstance(offset, int) or not 0 <= offset <= 1_000_000:
             raise ValueError('Invalid folder offset')
         if order not in ('growth', 'usage', 'recent'):
             raise ValueError('Invalid folder order')
         with self.connect() as db:
+            # Read the chart, comparison, and coverage from one published checkpoint.
+            db.execute('BEGIN')
             latest = db.execute('''SELECT * FROM scans WHERE scope=? AND state IN ('complete','partial')
                 ORDER BY started DESC,id DESC LIMIT 1''', (self.scope,)).fetchone()
             empty = dict(root=self.root, path=path, tree=None, children=[], changes=[], baseline=None,
+                         selected_summary=None, child_count=0,
                          history_state='building', observation=None, gaps=[], first_observed_at=None)
             if latest is None:
                 return empty
-            candidates = db.execute('''SELECT * FROM scans WHERE scope=? AND state IN ('complete','partial')
-                AND started BETWEEN ? AND ? ORDER BY started DESC''',
-                                   (self.scope, latest['started']-8*86400, latest['started']-7*86400)).fetchall()
             gaps = json.loads(latest['gaps'])
 
-            def complete(p, errors):
-                return not any(p == g['path'] or p.startswith(g['path']+'/') or
-                               g['path'].startswith(p+'/') for g in errors)
+            def coverage(scan, errors):
+                row = db.execute('SELECT details FROM scan_metadata WHERE scan=?', (scan['id'],)).fetchone()
+                details = json.loads(row[0]) if row else {}
+                missing = {g['path'] for g in errors}
+                missing.update(s['path'] for s in details.get('scope_dates', []) if s.get('unindexed'))
+                if details.get('unfinished') or (scan['state'] == 'partial' and not missing):
+                    missing = {self.root}
+                return details, missing
 
-            def measurement(observation):
-                row=db.execute('SELECT details FROM scan_metadata WHERE scan=?',(observation['id'],)).fetchone() if observation else None
-                return json.loads(row[0]) if row else {}
+            def complete(p, missing):
+                return not any(p == gap or p.startswith(gap+'/') or gap.startswith(p+'/')
+                               for gap in missing)
 
-            usable=[candidate for candidate in candidates if complete(path,json.loads(candidate['gaps']))]
-            base=next((candidate for candidate in usable if not measurement(candidate).get('estimated')),
-                      usable[0] if usable else candidates[0] if candidates else None)
-            evidence=measurement(latest)
-            comparison_estimated=bool(evidence.get('estimated') or measurement(base).get('estimated'))
-            old_gaps = json.loads(base['gaps']) if base else []
+            evidence, missing = coverage(latest, gaps)
+            base, old_evidence, old_missing = None, {}, set()
+            if self.root not in missing:
+                candidates = db.execute('''SELECT * FROM scans WHERE scope=? AND state IN ('complete','partial')
+                    AND started BETWEEN ? AND ? AND finished<=? ORDER BY started DESC,id DESC''',
+                    (self.scope, latest['started']-8*86400, latest['started']-7*86400, latest['started']))
+                for candidate in candidates:
+                    details, excluded = coverage(candidate, json.loads(candidate['gaps']))
+                    if self.root in excluded:
+                        continue
+                    # Prefer complete coverage, then verified placement. A localized
+                    # gap in the parent can still leave comparable children.
+                    rank = (not complete(path, excluded), bool(details.get('estimated')))
+                    if base is None or rank < best:
+                        base, old_evidence, old_missing, best = candidate, details, excluded, rank
+                    if not any(rank):
+                        break
+            comparison_estimated = bool(evidence.get('estimated') or old_evidence.get('estimated'))
 
-            budget = [120]
+            def selected(scan):
+                return db.execute('SELECT * FROM dirs WHERE scan=? AND path=?',
+                                  (scan['id'], path)).fetchone()
 
-            def node(p, depth=0):
-                row = db.execute('SELECT * FROM dirs WHERE scan=? AND path=?', (latest['id'], p)).fetchone()
+            def children(scan, parent):
+                return db.execute('SELECT * FROM dirs WHERE scan=? AND parent=? ORDER BY bytes DESC,path',
+                                  (scan['id'], parent)).fetchall()
+
+            budget = 120
+
+            def node(row, depth, rows=None):
+                nonlocal budget
                 if row is None:
                     return None
-                budget[0] -= 1
-                result = dict(path=p, name=PurePosixPath(p).name, bytes=str(row['bytes']),
+                p = row['path']
+                budget -= 1
+                result = dict(path=p, level=depth, name=PurePosixPath(p).name, bytes=str(row['bytes']),
                               direct_bytes=str(row['direct_bytes']), recent_bytes=str(row['recent']),
-                              files=row['files'], complete=complete(p, gaps), children=[])
-                result['estimated']=bool(evidence.get('estimated'))
-                if depth < 3 and budget[0] > 0:
-                    rows = db.execute('SELECT path,bytes FROM dirs WHERE scan=? AND parent=? ORDER BY bytes DESC,path',
-                                      (latest['id'], p)).fetchall()
-                    shown = rows[:min(8, budget[0])]
-                    for child in shown:
-                        if budget[0] <= 0:
+                              files=row['files'], complete=complete(p, missing), children=[],
+                              estimated=bool(evidence.get('estimated')))
+                if depth < MAX_FOLDER_LEVEL:
+                    if rows is None:
+                        rows = children(latest, p)
+                    for child in rows[:8]:
+                        if budget <= 0:
                             break
-                        result['children'].append(node(child['path'], depth+1))
+                        result['children'].append(node(child, depth+1))
+                    # Group all omitted children even if this parent used the last slot.
                     omitted = rows[len(result['children']):]
                     if omitted:
                         result['children'].append(dict(path=None, name=f'Other ({len(omitted)} folders)',
                                                        bytes=str(sum(r['bytes'] for r in omitted)), children=[],
+                                                       files=sum(r['files'] for r in omitted),
+                                                       recent_bytes=str(sum(r['recent'] for r in omitted)),
                                                        direct_bytes='0', other=True, parent=p))
                 return result
 
-            current = {r['path']: r for r in db.execute('SELECT * FROM dirs WHERE scan=? AND parent=?', (latest['id'], path))}
-            previous = {r['path']: r for r in db.execute('SELECT * FROM dirs WHERE scan=? AND parent=?', (base['id'], path))} if base else {}
-            changes = []
-            for p in current.keys() | previous.keys():
-                now, old = current.get(p), previous.get(p)
-                valid = complete(p, gaps) and (base is not None and complete(p, old_gaps))
-                changes.append(dict(path=p, name=PurePosixPath(p).name,
-                                    bytes=str(now['bytes']) if now else ('0' if complete(p, gaps) else None),
-                                    previous_bytes=str(old['bytes'] if old else 0) if base and complete(p, old_gaps) else None,
-                                    delta=str((now['bytes'] if now else 0)-(old['bytes'] if old else 0)) if valid else None,
-                                    recent_bytes=str(now['recent']) if now else None,
-                                    complete=complete(p, gaps), files=now['files'] if now else 0))
-            sort_field = {'growth':'delta', 'usage':'bytes', 'recent':'recent_bytes'}[order]
-            changes.sort(key=lambda r: (-int(r[sort_field] or 0), -int(r['bytes'] or 0), r['path']))
+            def change(p, now, old):
+                covered = complete(p, missing)
+                previous_covered = base is not None and complete(p, old_missing)
+                size, previous_size = now['bytes'] if now else 0, old['bytes'] if old else 0
+                return dict(path=p, name=PurePosixPath(p).name,
+                            bytes=str(size) if now or covered else None,
+                            previous_bytes=str(previous_size) if previous_covered else None,
+                            delta=str(size - previous_size) if covered and previous_covered else None,
+                            recent_bytes=str(now['recent']) if now else None,
+                            complete=covered, files=now['files'] if now else 0)
+
+            current_row = selected(latest)
+            rows, changes, summary = [], [], None
+            if level == MAX_FOLDER_LEVEL:
+                old_row = selected(base) if base else None
+                if current_row or old_row:
+                    summary = change(path, current_row, old_row)
+            else:
+                rows = children(latest, path)
+                current = {r['path']: r for r in rows}
+                previous = {r['path']: r for r in children(base, path)} if base else {}
+                changes = [change(p, current.get(p), previous.get(p)) for p in current.keys() | previous.keys()]
+                sort_field = {'growth':'delta', 'usage':'bytes', 'recent':'recent_bytes'}[order]
+                changes.sort(key=lambda r: (-int(r[sort_field] or 0), -int(r['bytes'] or 0), r['path']))
             first = db.execute("SELECT MIN(started) FROM scans WHERE scope=? AND state IN ('complete','partial')", (self.scope,)).fetchone()[0]
-            return dict(root=self.root, path=path, tree=node(path), changes=changes[offset:offset+100],
+            return dict(root=self.root, path=path, tree=node(current_row, level, rows),
+                        selected_summary=summary, changes=changes[offset:offset+100],
                         child_count=len(changes), offset=offset,
                         history_state='ready' if base else 'building', first_observed_at=iso(first),
                         observation=dict(id=latest['id'], started_at=iso(latest['started']),
                                          finished_at=iso(latest['finished']), state=latest['state']),
-                        baseline=dict(started_at=iso(base['started']), finished_at=iso(base['finished']),measurement=measurement(base)) if base else None,
+                        baseline=dict(started_at=iso(base['started']), finished_at=iso(base['finished']), measurement=old_evidence) if base else None,
                         gaps=gaps[:100], gap_count=len(gaps),measurement=evidence,
                         comparison_estimated=comparison_estimated)
