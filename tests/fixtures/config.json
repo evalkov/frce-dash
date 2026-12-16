@@ -1,0 +1,68 @@
+{
+  "hosts": {
+    "compute": "frce",
+    "storage": "frce-xfer"
+  },
+  "beegfs_config": "/etc/beegfs/beegfs-client.conf",
+  "pool_labels": {
+    "1": "SSD · performance",
+    "2": "Capacity",
+    "3": "Balancing"
+  },
+  "capacity_thresholds": {
+    "warning_free_percent": 15,
+    "critical_free_percent": 5
+  },
+  "cadence": {
+    "compute": 60,
+    "policy": 600,
+    "beegfs": 120,
+    "quotas": 300,
+    "filesystems": 120
+  },
+  "default_partitions": [
+    "norm",
+    "gpu"
+  ],
+  "account": "example_owner",
+  "service_account": "example_worker",
+  "lab_group": "example_team",
+  "beegfs_path": "/mnt/beegfs/example",
+  "locations": [
+    {
+      "id": "home",
+      "label": "FRCE home",
+      "host": "frce-xfer",
+      "path": "/home/example_owner",
+      "aliases": []
+    },
+    {
+      "id": "beegfs",
+      "label": "BeeGFS lab",
+      "host": "frce-xfer",
+      "path": "/mnt/beegfs/example",
+      "aliases": []
+    },
+    {
+      "id": "scratch",
+      "label": "Shared scratch",
+      "host": "frce-xfer",
+      "path": "/scratch/cluster_scratch/example_owner",
+      "aliases": []
+    },
+    {
+      "id": "archive",
+      "label": "Example archive",
+      "host": "frce-xfer",
+      "path": "/mnt/example-archive",
+      "aliases": []
+    },
+    {
+      "id": "local",
+      "label": "Transfer-host scratch",
+      "host": "frce-xfer",
+      "path": "/scratch/example-local",
+      "aliases": []
+    }
+  ]
+}

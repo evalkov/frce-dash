@@ -1,0 +1,2 @@
+example-manager [ID: 1]
+   Reachable: <yes>

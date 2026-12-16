@@ -117,10 +117,9 @@ Click the gear next to **Refresh**, make your changes, then click **Save changes
 | Defaults | Opening view, GPU model, partitions, history ranges, and auto-refresh |
 | Profile & lab | Lab details and CryoSPARC account. Use **Detect account** if your SSH login changes. |
 | Storage | Network shares shown alongside your home and scratch folders |
-| Monitoring | Refresh intervals, low-space warnings, and daily scratch checks |
+| Monitoring | Refresh intervals, low-space warnings, and [daily scratch checks](docs/guide.md#daily-personal-scratch-estimate) |
 
 Your settings stay on your Mac in `~/Library/Application Support/FRCE Dashboard/`.
 The repository contains only shared FRCE defaults. Leave `config.json` as it is.
 
-For the full guide and troubleshooting tips, switch to the `dev` branch on
-GitHub and open `docs/guide.md`.
+[Full dashboard guide](docs/guide.md) · [Troubleshooting](docs/guide.md#configuration-and-troubleshooting)

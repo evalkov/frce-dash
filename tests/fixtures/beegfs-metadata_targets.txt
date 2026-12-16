@@ -1,0 +1,5 @@
+TargetID     Reachability  Consistency        Total         Free    %      ITotal       IFree    %   NodeID
+========     ============  ===========        =====         ====    =      ======       =====    =   ======
+     301           Online         Good     256.0GiB     128.0GiB  50%      100.0M       80.0M  80%      301
+     302           Online         Good     256.0GiB     128.0GiB  50%      100.0M       80.0M  80%      302
+     303           Online         Good     256.0GiB     128.0GiB  50%      100.0M       80.0M  80%      303
