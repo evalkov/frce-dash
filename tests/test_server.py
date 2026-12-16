@@ -91,7 +91,7 @@ class DashboardTests(unittest.TestCase):
             self.dashboard.refresh(True, ['shell'])
 
     def test_all_groups_start_deadlines_without_waiting_for_other_collectors(self):
-        barrier = threading.Barrier(5, timeout=1)
+        barrier = threading.Barrier(len(self.dashboard.snapshot()['sections']), timeout=1)
         def collect(group):
             barrier.wait()
             return dict(data={'group':group}, collection_state='ok')

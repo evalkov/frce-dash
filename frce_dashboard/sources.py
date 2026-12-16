@@ -7,6 +7,7 @@ import json
 import threading
 import time
 
+from . import usage_history
 from .collector import collect_ssh, merge_reading
 from .slurm import normalize_nodes, normalize_jobs, normalize_policy, payload_rows
 from .beegfs import (parse_pools, parse_targets, parse_nodes, parse_mirrors, parse_quota,
@@ -64,6 +65,8 @@ class Sources:
             return [('nodes', ['scontrol', '--json', 'show', 'nodes']),
                     ('jobs', ['squeue', '--json', f'--user={account}']),
                     ('cryosparc_jobs', ['squeue', '--json', f"--user={self.config['service_account']}"])]
+        if group == 'history':
+            return [('history', usage_history.history_argv(account))]
         if group == 'policy':
             return [('partitions', ['scontrol', '--json', 'show', 'partitions']),
                     ('qos', ['sacctmgr', '-nP', 'show', 'qos', 'format=Name,MaxTRESPU,MaxJobsPU,Flags']),
@@ -94,7 +97,7 @@ class Sources:
 
     def _fetch(self, group, commands):
         deadline = time.monotonic() + 28
-        default = self.config['hosts']['compute' if group in ('compute', 'policy') else 'storage']
+        default = self.config['hosts']['compute' if group in ('compute', 'policy', 'history') else 'storage']
         hosts = {row['id']: row['host'] for row in self.config['locations']} if group == 'filesystems' else {}
         batches = {}
         for key, argv in commands:
@@ -159,6 +162,21 @@ class Sources:
     def __call__(self, group):
         commands = self.commands(group)
         fresh = self._fetch(group, commands)
+        if group == 'history':
+            # Keep the raw allocation report out of both source caches. The
+            # dashboard retains the previous daily aggregate if this fails.
+            result = fresh['history']
+            if result['timed_out'] or result['exit_code'] or result['stderr'].strip():
+                problem = 'timed out' if result['timed_out'] else 'failed'
+                return dict(data=None, collection_state='error',
+                            diagnostics=[f'Personal accounting query {problem}'])
+            try:
+                data = usage_history.normalize_history(result['stdout'], self.config['account'], result['observed_at'])
+            except (ValueError, TypeError, KeyError, OverflowError):
+                return dict(data=None, collection_state='error', diagnostics=['Invalid personal accounting report'])
+            skipped = data['skipped']
+            diagnostics = [f"Skipped {skipped} accounting record{'s' if skipped != 1 else ''}"] if skipped else []
+            return dict(data=data, collection_state='partial' if skipped else 'ok', diagnostics=diagnostics)
         readings = self.readings.setdefault(group, {})
         observations = self.observations.setdefault(group, {})
         for key, result in fresh.items():

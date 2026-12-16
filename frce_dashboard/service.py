@@ -14,7 +14,9 @@ from .collector import atomic_json
 
 
 APP_ID = 'frce-dashboard-v1'
-GROUPS = ('compute', 'beegfs', 'quotas', 'filesystems', 'policy')
+GROUPS = ('compute', 'beegfs', 'quotas', 'filesystems', 'policy', 'history')
+HISTORY_CADENCE = 3600
+HISTORY_COOLDOWN = 300
 
 
 def configuration_id(config: dict) -> str:
@@ -48,12 +50,13 @@ class Dashboard:
                               pool_labels=config['pool_labels'],
                               capacity_thresholds=config['capacity_thresholds'], sections={})
         for group in GROUPS:
-            host = config['hosts']['compute' if group in ('compute', 'policy') else 'storage']
+            host = config['hosts']['compute' if group in ('compute', 'policy', 'history') else 'storage']
             if group == 'filesystems':
                 host = ', '.join(sorted({row['host'] for row in config['locations']}))
             self._snapshot['sections'][group] = dict(
                 collection_state='unavailable', last_attempt_at=None, last_success_at=None,
-                duration_ms=None, source=host, cadence_seconds=config['cadence'][group],
+                duration_ms=None, source=host,
+                cadence_seconds=HISTORY_CADENCE if group == 'history' else config['cadence'][group],
                 refreshing=False, data=None, diagnostics=[])
         try:
             saved = json.loads(cache_path.read_text())
@@ -64,6 +67,17 @@ class Dashboard:
                         self._snapshot['sections'][group].update(section, refreshing=False)
         except (OSError, ValueError, TypeError):
             pass
+        # Reconstruct the cooldown for the large accounting query only. Live
+        # sections can refresh immediately on a newly started dashboard.
+        history = self._snapshot['sections']['history']
+        saved_at = (history.get('last_success_at') if history['collection_state'] in ('ok', 'partial')
+                    else history.get('last_attempt_at'))
+        if isinstance(saved_at, str):
+            try:
+                age = datetime.now(timezone.utc) - datetime.fromisoformat(saved_at.replace('Z', '+00:00'))
+                self.attempts['history'] = clock() - max(0, age.total_seconds())
+            except (TypeError, ValueError):
+                pass
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -80,10 +94,15 @@ class Dashboard:
         started = []
         with self.lock:
             now = self.clock()
-            for group in groups:
+            for group in sorted(groups, key=lambda name: name == 'history'):
                 section = self._snapshot['sections'][group]
                 age = now - self.attempts.get(group, -float('inf'))
-                if section['refreshing'] or age < (15 if force else self.config['cadence'][group]):
+                if group == 'history':
+                    retry = section['collection_state'] in ('error', 'unavailable')
+                    interval = HISTORY_COOLDOWN if force or retry else HISTORY_CADENCE
+                else:
+                    interval = 15 if force else self.config['cadence'][group]
+                if section['refreshing'] or age < interval:
                     continue
                 self.attempts[group] = now
                 section['refreshing'] = True
@@ -121,7 +140,9 @@ class Dashboard:
                             check['state'] = 'cached'
                         check.setdefault('notes', []).append('Previous values retained after an incomplete refresh')
                 section['data']['checks'] = updates
-            if result['collection_state'] == 'ok':
+            if group == 'history' and result.get('data') is not None:
+                section['last_success_at'] = result['data'].get('observed_at') or datetime.now(timezone.utc).isoformat()
+            elif result['collection_state'] == 'ok':
                 section['last_success_at'] = datetime.now(timezone.utc).isoformat()
             try:
                 atomic_json(self.cache_path, self._snapshot)

@@ -3,8 +3,8 @@
 Double-click **[Open FRCE Dashboard.command](Open%20FRCE%20Dashboard.command)** to open the live dashboard on this Mac. It starts or reuses a private local service and opens your default browser. Use the launcher when reopening after a long break; a bookmarked URL alone cannot restart the service.
 
 The dashboard opens with your Slurm jobs and the Valkov lab's CryoSPARC jobs.
-Cluster availability follows, then Pool 1 usage, storage locations and BeeGFS
-health.
+Cluster availability, personal compute history, Pool 1 usage, storage
+locations and BeeGFS health follow.
 
 ## Jobs and compute availability
 
@@ -36,6 +36,34 @@ filters the GPU rows and **Node inventory**. Expand the inventory to see
 free GPUs, CPUs and scheduler memory together, sorted by free GPUs and then
 CPUs. Partition and model choices leave the two job lists unchanged.
 See the [live Slurm and browser checks](docs/verification/lab-jobs.md).
+
+## My compute history
+
+The charts cover your personal account across all partitions. The separate
+CryoSPARC service account is excluded. **3 months** shows weekly totals
+from the same date three calendar months ago through the latest check.
+Weeks begin on Monday and boundary weeks can be partial. **30 days** and
+**7 days** show daily totals. All date boundaries use Eastern time.
+
+Move the pointer over either chart, tap a bar or focus the chart and use
+the arrow keys to inspect the same period on both charts. The colored
+segments show the contribution of each GPU model. **Daily breakdown**
+lists all dates and model hours for the selected range.
+
+The dashboard sums allocated devices or logical CPUs multiplied by the
+time Slurm recorded for each job allocation. Four GPUs and 12 CPUs assigned
+for two hours contribute eight GPU-hours and 24 CPU-hours. These figures
+measure time assigned to jobs. They do not measure how busy the hardware
+was. The [Slurm accounting query](https://slurm.schedmd.com/sacct.html)
+excludes job steps. Failed and cancelled jobs contribute time they held
+resources. Requeued attempts count separately. Pending time contributes
+nothing. Jobs crossing midnight contribute to each date they ran.
+
+The chart uses the job records available to the configured account.
+Zero means no allocation time was recorded for that date. The panel
+identifies the first recorded use if it falls after the range starts.
+The [verification notes](docs/verification/compute-history.md) explain
+coverage and the comparison with Slurm summary reports.
 
 ## Quick Pool 1 estimate
 
@@ -244,6 +272,7 @@ The [10 December quota assessment](docs/quota-assessment-2026-12-10.md) establis
 | Source | Visible-page refresh cadence |
 | --- | --- |
 | Both Slurm job queues and node availability | 60 seconds |
+| Personal CPU and GPU history | 1 hour |
 | BeeGFS targets and health | 120 seconds |
 | Filesystem locations | 120 seconds |
 | BeeGFS ownership quotas and directory changes | 300 seconds |
@@ -280,8 +309,11 @@ the last successful shallow listings. `background.json` stores the opt-in.
 Temporary history records support deduplication during publication and are
 removed after it finishes. Progress and cancellation files are also private.
 
-The private snapshot includes job names, assigned devices and folder paths.
+The private snapshot includes current job names, assigned devices and folder paths.
 It excludes raw queue responses, command lines, SSH keys and session tokens.
+Personal compute history stores daily sums and GPU model totals. Raw
+accounting rows are discarded. Reopening the page reuses the saved series.
+Manual refreshes and retries can request history once every five minutes.
 Logs contain local startup and error information. An optional
 `--cache /path/to/file.json` selects a separate snapshot file for testing.
 
@@ -298,8 +330,7 @@ Capacity warnings default to below 15% free, and critical below 5%, for pools an
 ```sh
 python3 -m unittest discover -s tests -v
 python3 -m compileall -q frce_dashboard
-node --test tests/ui.test.mjs
-node --test tests/folders.test.mjs
+node --test tests/*.test.mjs
 node tests/browser.mjs
 ```
 

@@ -1,0 +1,128 @@
+/* Both charts share the same date columns and one keyboard / pointer target. */
+#history-panel {
+  --hist-cpu: #24846e;
+  --hist-l40: #316bb1;
+  --hist-h200: #db9632;
+  --hist-v100: #8666b0;
+  --hist-a100: #c75c5a;
+  --hist-p100: #3999bb;
+  --hist-other: #687987;
+  scroll-margin-top: 12px;
+}
+#history-panel .panel-heading {align-items: center; flex-wrap: wrap; padding-bottom: 12px;}
+#history-scope {margin-top: 4px;}
+#history-controls {display: grid; justify-items: end; gap: 4px;}
+#history-stamp {max-width: none;}
+#history-panel .job-options button {font-variant-numeric: tabular-nums;}
+.hist-keys {display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; color: var(--muted); font-size: 12px;}
+.hist-key {display: inline-flex; gap: 6px; align-items: center;}
+.hist-key strong {color: var(--ink); font-weight: 600;}
+.hist-key i {height: 10px; width: 10px; border-radius: 2px;}
+.hist-color-0 {background: var(--hist-l40);}
+.hist-color-1 {background: var(--hist-h200);}
+.hist-color-2 {background: var(--hist-v100);}
+.hist-color-3 {background: var(--hist-a100);}
+.hist-color-4 {background: var(--hist-p100);}
+.hist-color-other {background: var(--hist-other);}
+.hist-color-cpu {background: var(--hist-cpu);}
+.hist-legend {border-block: 1px solid var(--line); padding: 12px 0; margin-top: 4px;}
+.hist-plots {
+  display: grid;
+  grid-template-columns: minmax(160px,16%) 60px minmax(0,1fr);
+  grid-template-rows: 132px 132px 18px;
+  row-gap: 28px;
+  padding: 24px 12px 12px 0;
+  --chart-column: 3;
+  --gpu-row: 1;
+  --cpu-row: 2;
+}
+.hist-metric {grid-column: 1; align-self: center; display: grid; line-height: 1.35; min-width: 0;}
+.hist-metric.hist-gpu {grid-row: var(--gpu-row); color: var(--blue);}
+.hist-metric.hist-cpu {grid-row: var(--cpu-row); color: var(--teal);}
+.hist-metric h3 {font-size: 14px;}
+.hist-metric strong {font-size: clamp(26px,2.4vw,36px); color: var(--ink); letter-spacing: -.04em; font-weight: 650; margin: 2px 0 5px;}
+.hist-metric small {font-size: 12px; color: var(--muted); line-height: 1.55;}
+.hist-track,.hist-ticks {grid-column: var(--chart-column); display: grid; grid-template-columns: repeat(var(--periods),minmax(0,1fr));}
+.hist-track {position: relative; min-height: 0;}
+.hist-track.hist-gpu {grid-row: var(--gpu-row);}
+.hist-track.hist-cpu {grid-row: var(--cpu-row);}
+.hist-gridline {position: absolute; inset-inline: 0; height: 1px; border-top: 1px dashed var(--line);}
+.hist-gridline:nth-child(3) {border-top-style: solid;}
+.hist-gridline span {position: absolute; right: calc(100% + 10px); transform: translateY(-55%); font-size: 11px; color: var(--muted);}
+.hist-mark {position: relative; min-height: 0; display: flex; justify-content: center; align-items: end;}
+.hist-mark.is-selected {background: var(--soft-blue); border-radius: 4px 4px 0 0; box-shadow: inset 0 -2px var(--blue);}
+.hist-cpu .hist-mark.is-selected {background: var(--soft-green); box-shadow: inset 0 -2px var(--teal);}
+.hist-mark.is-selected::after {content: ''; position: absolute; top: -7px; width: 6px; height: 6px; border-radius: 50%; background: var(--blue);}
+.hist-cpu .hist-mark.is-selected::after {background: var(--teal);}
+.hist-bar {height: 100%; width: min(65%,60px); display: flex; flex-direction: column-reverse;}
+.hist-bar span {display: block; min-height: 1px;}
+.hist-bar span:last-child {border-radius: 3px 3px 0 0;}
+.hist-ticks {align-self: start; margin-top: -17px; font-size: 11px; color: var(--muted);}
+.hist-ticks span {white-space: nowrap; justify-self: center; display: none;}
+.hist-ticks .tick-0 {display: inline;}
+.hist-ticks span:first-child {justify-self: start;}
+.hist-ticks span:last-child {justify-self: end;}
+#history-cursor {
+  grid-column: var(--chart-column);
+  grid-row: var(--gpu-row) / span 2;
+  z-index: 1;
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  min-width: 0;
+  opacity: 0;
+  cursor: crosshair;
+}
+.hist-plots:has(#history-cursor:focus-visible) .hist-track {outline: 2px solid var(--blue); outline-offset: 4px;}
+#history-detail {padding: 12px 16px; border-radius: 6px; background: var(--bg); display: flex; flex-wrap: wrap; gap: 4px 24px; align-items: baseline; font-size: 13px;}
+#history-detail>strong {min-width: 175px;}
+#history-detail>span:nth-child(2) strong {color: var(--blue);}
+#history-detail>span:nth-child(3) strong {color: var(--teal);}
+#history-detail .hist-keys {gap: 4px 12px;}
+#history-help,.hist-notes {margin-top: 7px; font-size: 12px;}
+.hist-notes {margin-top: 2px;}
+#history-days {margin-top: 12px;}
+#history-days .table-scroll {max-height: 320px;}
+#history-days th {position: sticky; top: 0; background: var(--surface);}
+#history-days :is(td,th):not(:first-child) {text-align: right;}
+#history-days td:first-child {white-space: nowrap;}
+@media(prefers-color-scheme:dark) {
+  #history-panel {--hist-cpu: #4bab93; --hist-l40: #6d9dde; --hist-h200: #efb760; --hist-v100: #b096d6; --hist-a100: #eb8680; --hist-p100: #4ab4d6;}
+}
+@media(max-width:1080px) {
+  .hist-ticks span.tick-0 {display: none;}
+  .hist-ticks span.tick-1 {display: inline;}
+  .hist-plots {grid-template-columns: 140px 52px minmax(0,1fr);}
+}
+@media(max-width:700px) {
+  #history-controls {justify-items: start;}
+  #history-panel .panel-heading {gap: 10px;}
+  .hist-plots {
+    --chart-column: 2/4;
+    --gpu-row: 2;
+    --cpu-row: 3;
+    grid-template-columns: 44px minmax(0,1fr) minmax(0,1.4fr);
+    grid-template-rows: auto 96px 96px 14px;
+    padding: 16px 0 8px;
+  }
+  .hist-metric.hist-gpu {grid-area: 1/1/2/3; align-self: start;}
+  .hist-metric.hist-cpu {grid-area: 1/3/2/4; align-self: start;}
+  .hist-metric strong {font-size: 23px;}
+  .hist-metric small {font-size: 11px;}
+  .hist-track::before {position: absolute; bottom: 100%; left: 0; content: 'GPU-hours'; font-size: 11px; color: var(--blue); font-weight: 600; margin-bottom: 3px;}
+  .hist-track.hist-cpu::before {content: 'CPU-hours'; color: var(--teal);}
+  .hist-gridline span {right: calc(100% + 6px); font-size: 10px;}
+  .hist-keys {gap: 4px 14px;}
+  .hist-key {gap: 4px;}
+  .hist-legend>span:first-child {width: 100%;}
+  #history-detail {padding: 10px; gap: 4px 12px;}
+  #history-detail .hist-keys {width: 100%;}
+  #history-panel .job-options button {padding-inline: 9px;}
+}
+@media(max-width:520px) {
+  .hist-ticks span.tick-1 {display: none;}
+  .hist-ticks span.tick-2 {display: inline;}
+  .hist-bar span:last-child {border-radius: 1px 1px 0 0;}
+  .hist-metric strong {font-size: 21px;}
+  #history-detail>strong {width: 100%;}
+}

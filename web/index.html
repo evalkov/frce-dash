@@ -7,6 +7,7 @@
   <title>FRCE · Compute & storage</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/dashboard.css">
+  <link rel="stylesheet" href="/history.css">
   <script type="module" src="/dashboard.js"></script>
 </head>
 <body>
@@ -29,6 +30,24 @@
         <span id="compute-stamp" class="source-stamp">Not checked</span>
       </div>
       <div id="compute-content" class="panel-content"><p class="empty">Waiting for Slurm readings.</p></div>
+    </section>
+    <section class="panel" id="history-panel" aria-labelledby="history-title">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">PERSONAL · SLURM</p>
+          <h2 id="history-title">My compute history</h2>
+          <p id="history-scope" class="help"></p>
+        </div>
+        <div id="history-controls">
+          <div class="job-options" role="group" aria-label="History date range">
+            <button type="button" id="history-7d" aria-pressed="false">7 days</button>
+            <button type="button" id="history-30d" aria-pressed="false">30 days</button>
+            <button type="button" id="history-3m" aria-pressed="true">3 months</button>
+          </div>
+          <span id="history-stamp" class="source-stamp"></span>
+        </div>
+      </div>
+      <div id="history-content" class="panel-content"><p class="empty">Checking Slurm accounting…</p></div>
     </section>
     <section class="panel" id="usage-panel" aria-labelledby="usage-title">
       <div class="usage-column">

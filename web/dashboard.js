@@ -1,6 +1,7 @@
 import {el, count, bytes, age, fresh, stamp, metric, badge, dateTime} from './ui.js';
 import {computeSummary, renderCompute} from './compute.js';
 import {jobOverview, renderJobs, readingStatus} from './jobs.js';
+import {renderHistory, updateHistoryAge} from './history.js';
 import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, startUsageViews, updateUsageAge} from './storage.js';
 import {startFolders} from './folders.js';
 
@@ -33,6 +34,7 @@ function render() {
     metric('Pool 1 · your usage', bytes(own?.used_bytes), quotaLabel(own), '#pool-panel'));
   byId('jobs-content').replaceChildren(renderJobs(status, view, render));
   byId('compute-content').replaceChildren(renderCompute(status, view, render));
+  renderHistory(status.sections.history,status.account);
   renderUsage(status);
   byId('pool-content').replaceChildren(renderPool(status));
   byId('storage-content').replaceChildren(renderStorage(status));
@@ -98,6 +100,7 @@ function updateFreshness() {
   byId('health-stamp').textContent = stamp(status.sections.beegfs);
   document.querySelectorAll('time[data-relative-time]').forEach(node => { node.textContent=age(node.dateTime); });
   updateUsageAge(status.sections.quotas, serviceOnline);
+  updateHistoryAge(status.sections.history,serviceOnline);
   const quotaAge = byId('quota-age-qualifier');
   if (quotaAge) quotaAge.textContent=serviceOnline && fresh(status.sections.quotas) ? '' : ' · incomplete or cached check';
   const policyAge = byId('policy-freshness');
@@ -144,7 +147,7 @@ function disconnected(error) {
   updateFreshness();
 }
 
-async function refresh(force=false) {
+async function refresh(force=false, opening=false) {
   if (pending) return;
   pending = true;
   try {
@@ -154,7 +157,15 @@ async function refresh(force=false) {
       token = (await session.json()).token;
     }
     await readStatus();
-    const response = await fetch('/api/refresh', {method:'POST', headers:{'Content-Type':'application/json','X-Dashboard-Token':token}, body:JSON.stringify({force})});
+    const request={force};
+    const history=status.sections.history;
+    // Opening the page still asks for fresh live jobs and quotas. Respect
+    // the much longer accounting interval when a recent series is cached.
+    if(opening && history?.data && Date.now()-Date.parse(history.data.observed_at)<history.cadence_seconds*1000 &&
+       ['ok','partial'].includes(history.collection_state)) {
+      request.groups=Object.keys(status.sections).filter(key=>key!=='history');
+    }
+    const response = await fetch('/api/refresh', {method:'POST', headers:{'Content-Type':'application/json','X-Dashboard-Token':token}, body:JSON.stringify(request)});
     if (!response.ok) { token=null; throw new Error('Refresh failed. Please try again.'); }
     await readStatus();
   } catch (error) { disconnected(error); }
@@ -176,8 +187,8 @@ setInterval(() => {
 }, 15000);
 startUsageViews();
 const initialHash=location.hash;
-const firstRender=Promise.all([refresh(true),startFolders()]);
-if(['#account-sunburst','#folders-panel','#jobs-panel','#compute-panel'].includes(initialHash)) {
+const firstRender=Promise.all([refresh(true,true),startFolders()]);
+if(['#account-sunburst','#folders-panel','#jobs-panel','#compute-panel','#history-panel'].includes(initialHash)) {
   // The initial readings expand the panels above the browser's fragment target.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {

@@ -179,7 +179,7 @@ async function click(selector) {
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',...point});
 }
 async function key(key,code=key) {
-  const virtualKey={ArrowDown:40,ArrowUp:38,Enter:13,Escape:27,Tab:9,Home:36,End:35,' ':32}[key] || 0;
+  const virtualKey={ArrowDown:40,ArrowUp:38,ArrowLeft:37,ArrowRight:39,Enter:13,Escape:27,Tab:9,Home:36,End:35,' ':32}[key] || 0;
   await send('Input.dispatchKeyEvent',{type:key==='Enter' ? 'keyDown' : 'rawKeyDown',key,code,windowsVirtualKeyCode:virtualKey,...(key==='Enter' ? {text:'\r',unmodifiedText:'\r'} : {})});
   await send('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:virtualKey});
 }
@@ -238,10 +238,21 @@ function jobReadings(account,service) {
         folder:unsafeJobPath,folder_source:'output',workdir:'/home/fixture-cryosparc',reason:'Resources',start_time:null})]}
   };
 }
+function historyReading(account,observed_at) {
+  const calendar=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'})
+    .formatToParts(new Date(observed_at));
+  const part=type=>calendar.find(value=>value.type===type).value;
+  const end=`${part('year')}-${part('month')}-${part('day')}`;
+  const midnight=Date.parse(end+'T00:00:00Z');
+  const days=Array.from({length:92},(_,index)=>({date:new Date(midnight-(91-index)*86400000).toISOString().slice(0,10),
+    gpu_seconds:(index+1)*3600,cpu_seconds:(index+1)*7200,models:{l40s:(index+1)*3600}}));
+  return {account,timezone:'America/New_York',start:days[0].date,end,observed_at,days,allocations:92,skipped:0,estimated:false};
+}
 function freshFixture(snapshot) {
   const copy=structuredClone(snapshot), now=new Date().toISOString();
   copy.account='Browser test fixture';
   copy.service_account='fixture-cryosparc';
+  copy.sections.history={...copy.sections.history,cadence_seconds:3600,data:historyReading(copy.account,now)};
   Object.assign(copy.sections.compute.data,jobReadings(copy.account,copy.service_account));
   copy.sections.compute.data.checks={...copy.sections.compute.data.checks,
     jobs:{state:'ok',last_success_at:now,last_attempt_at:now,error:null},
@@ -465,6 +476,114 @@ try {
     fixture=freshFixture(baseline);
     await click('#refresh');
     await until(`document.querySelector('#jobs-personal').innerText.includes(${JSON.stringify(unsafeJobName)})`);
+  }
+  // Historical allocations are synthetic and all API traffic is intercepted.
+  {
+    const hours=selector=>evaluate(`(()=>{
+      const text=document.querySelector(${JSON.stringify(selector)})?.textContent || '';
+      const raw=text.match(/[0-9][0-9.,\\s\\u00a0\\u202f]*/)?.[0];
+      if(!raw) return null;
+      const parts=new Intl.NumberFormat().formatToParts(12345.6);
+      const group=parts.find(part=>part.type==='group')?.value;
+      const decimal=parts.find(part=>part.type==='decimal')?.value;
+      const value=(group ? raw.split(group).join('') : raw).replace(decimal || '.', '.').trim();
+      return Number(value);
+    })()`);
+    const totals=async(gpu,cpu)=>{
+      assert.equal(await hours('#history-gpu-total'),gpu,'GPU-hours must reconcile to the selected fixture days');
+      assert.equal(await hours('#history-cpu-total'),cpu,'CPU-hours must reconcile to the selected fixture days');
+    };
+    const selectRange=async id=>{
+      await click('#history-'+id);
+      await until(`document.getElementById('history-${id}').getAttribute('aria-pressed')==='true'`);
+    };
+    await until("document.querySelector('#history-cursor') && document.querySelector('#history-3m').getAttribute('aria-pressed')==='true'");
+    assert.equal(await evaluate("document.getElementById('compute-panel').nextElementSibling?.id"),'history-panel',
+      'Personal history belongs immediately after availability');
+    assert.equal(fixture.sections.history.data.days.length,92);
+    await totals(4278,8556);
+    const weeklyMax=await evaluate("Number(document.getElementById('history-cursor').max)");
+    assert(weeklyMax>0 && weeklyMax<91,'The three-month view groups daily readings into weekly buckets');
+    assert.equal(await evaluate("document.querySelectorAll('#history-panel input[type=range]').length"),1,
+      'GPU and CPU history share one date cursor');
+    assert.equal(await evaluate("Boolean(document.getElementById('history-cursor').getAttribute('aria-label'))"),true);
+
+    await selectRange('30d');
+    await totals(2325,4650);
+    assert.equal(await evaluate("Number(document.getElementById('history-cursor').max)"),29);
+    await selectRange('7d');
+    await totals(623,1246);
+    assert.equal(await evaluate("Number(document.getElementById('history-cursor').max)"),6);
+    assert.deepEqual(await evaluate("['3m','30d','7d'].map(range=>document.getElementById('history-'+range).getAttribute('aria-pressed'))"),['false','false','true']);
+    const days=fixture.sections.history.data.days;
+    await evaluate("document.getElementById('history-cursor').focus()");
+    await key('Home');
+    await until(`document.getElementById('history-detail').dataset.date===${JSON.stringify(days.at(-7).date)}`);
+    assert.equal(await evaluate("Number(document.getElementById('history-cursor').value)"),0);
+    let detail=await evaluate("document.getElementById('history-detail').textContent");
+    assert.match(detail,/\b86\b/);
+    assert.match(detail,/\b172\b/);
+    await key('End');
+    await until(`document.getElementById('history-detail').dataset.date===${JSON.stringify(days.at(-1).date)}`);
+    detail=await evaluate("document.getElementById('history-detail').textContent");
+    assert.match(detail,/\b92\b/);
+    assert.match(detail,/\b184\b/);
+    await key('ArrowLeft');
+    await until(`document.getElementById('history-detail').dataset.date===${JSON.stringify(days.at(-2).date)}`);
+    detail=await evaluate("document.getElementById('history-detail').textContent");
+    assert.match(detail,/\b91\b/);
+    assert.match(detail,/\b182\b/);
+    assert.equal(await evaluate('document.activeElement.id'),'history-cursor','Keyboard inspection must preserve cursor focus');
+    await totals(623,1246);
+    const historyAX=await send('Accessibility.getFullAXTree');
+    assert(historyAX.nodes.some(node=>!node.ignored && node.role?.value==='slider' && node.name?.value),
+      'The shared date cursor must be exposed as a named slider');
+    for(const range of ['3m','30d']) {
+      await selectRange(range);
+      for(const width of [320,768,1440]) {
+        await viewport(width,900);
+        assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,
+          `History ${range} layout overflows at ${width}px`);
+        assert.equal(await evaluate("document.getElementById('history-cursor').getBoundingClientRect().width>0 && document.getElementById('history-detail').getClientRects().length>0"),true,
+          'Date inspection remains visible at narrow widths');
+      }
+    }
+    await selectRange('3m');
+    await screenshot('personal-history-fixture',true);
+
+    const historyOld=new Date(Date.now()-10800000).toISOString();
+    fixture.sections.history.collection_state='error';
+    fixture.sections.history.last_success_at=historyOld;
+    fixture.sections.history.last_attempt_at=new Date().toISOString();
+    fixture.sections.history.diagnostics=['Fixture: accounting refresh failed'];
+    fixture.sections.history.data.observed_at=historyOld;
+    await click('#refresh');
+    await until("/cached/i.test(document.getElementById('history-stamp').textContent)");
+    await totals(4278,8556);
+    assert.equal(await evaluate("Number(document.getElementById('history-cursor').max)"),weeklyMax,
+      'A failed refresh must retain the prior historical series');
+
+    fixture=freshFixture(baseline);
+    Object.assign(fixture.sections.history,{collection_state:'error',data:null,last_success_at:null,
+      diagnostics:['Fixture: first accounting reading unavailable']});
+    await click('#refresh');
+    await until("/unavailable/i.test(document.getElementById('history-panel').textContent)");
+    assert.equal(await hours('#history-gpu-total'),null,'Missing GPU history must not become zero hours');
+    assert.equal(await hours('#history-cpu-total'),null,'Missing CPU history must not become zero hours');
+    assert.equal(await evaluate("!document.getElementById('history-cursor') || document.getElementById('history-cursor').disabled"),true);
+
+    fixture=freshFixture(baseline);
+    fixture.sections.history.data.allocations=0;
+    fixture.sections.history.data.days=fixture.sections.history.data.days.map(day=>({...day,gpu_seconds:0,cpu_seconds:0,models:{}}));
+    await click('#refresh');
+    await until("document.getElementById('history-gpu-total') && !/unavailable/i.test(document.getElementById('history-stamp').textContent)");
+    await totals(0,0);
+    fixture=freshFixture(baseline);
+    await click('#refresh');
+    // The preceding successful zero-usage reading has the same controls and
+    // freshness label. Wait for the new series before asserting its totals.
+    await until("document.getElementById('history-cursor') && document.getElementById('history-gpu-total').textContent!=='0' && !/cached|unavailable/i.test(document.getElementById('history-stamp').textContent)");
+    await totals(4278,8556);
   }
   assert.match(await evaluate("document.querySelector('#usage-accounts').innerText"),/3.0 TiB[\s\S]*2 of 3[\s\S]*\+1.0 GiB[\s\S]*CryoSPARC[\s\S]*—/);
   assert.match(await evaluate("document.querySelector('#project-content').innerText"),/Partial[\s\S]*1.0 GiB/);
@@ -848,6 +967,7 @@ try {
   assert.deepEqual(unexpectedErrors,[],'Only the deliberate offline fixture may produce network errors');
   const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,usageRenderMs,folderSummaryMs,
     fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return','background opt-in and due continuation','background stop while waiting and running','hidden-tab authentication race','stop during continuation authentication','verified and cached background measurements','saved owner reconciliation','personal and CryoSPARC job rows','job GPU devices and folder provenance','literal unsafe job names and paths','keyboard job state filters','empty versus unavailable job readings','job readings without node availability','cached and legacy job readings','responsive jobs layout'],
+    historyFixtures:['92 consecutive personal days','three-month and shorter-range hour totals','weekly and daily buckets','one accessible shared date cursor','keyboard date and synchronized resource detail','cached history after failed refresh','unavailable history remains unknown','successful zero-hour reading','narrow weekly and daily graphics'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));
@@ -859,6 +979,6 @@ try {
     await new Promise(resolve=>{browser.once('exit',resolve);setTimeout(resolve,1500);});
     if(browser.exitCode==null) browser.kill('SIGKILL');
     await browserLog.close();
-    await fs.rm(ownedDirectory,{recursive:true,force:true});
+    await fs.rm(ownedDirectory,{recursive:true,force:true,maxRetries:4,retryDelay:150});
   }
 }
