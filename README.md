@@ -9,19 +9,78 @@ The dashboard runs on your Mac using your FRCE login.
 ## Install on macOS
 
 You’ll need Git, Python 3.11 or newer, and SSH access to this GitHub repository.
-There’s nothing else to install.
+Your FRCE login is separate.
 
-In Terminal, check that both commands print the same FRCE username without
-asking for a password.
+### Check your FRCE login
+
+Connect to the NIH network or VPN. The dashboard needs to log in to both
+FRCE hosts without prompting you. In Terminal, run these two checks.
 
 ```sh
-ssh -o BatchMode=yes frce whoami
-ssh -o BatchMode=yes frce-xfer whoami
+ssh -S none -o BatchMode=yes -o StrictHostKeyChecking=yes frce whoami
+ssh -S none -o BatchMode=yes -o StrictHostKeyChecking=yes frce-xfer whoami
 ```
 
-If either fails, check your VPN and the aliases in `~/.ssh/config`.
+If both print your NIH username, skip to [Download and open](#download-and-open).
+Otherwise, expand the instructions below.
 
-Once both work, run these commands to install and open the dashboard.
+<details>
+<summary><strong>Set up passwordless SSH on your Mac and FRCE</strong></summary>
+
+Run these steps in Terminal on your Mac. [macOS Keychain](https://developer.apple.com/library/archive/technotes/tn2449/_index.html)
+remembers your SSH key’s passphrase so you don’t have to type it on every refresh.
+
+**1. Create a key.** Choose a passphrase when prompted. If you already have
+an FRCE key, skip `ssh-keygen` and use your existing key’s filename throughout.
+Never overwrite an existing key.
+
+```sh
+mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_frce
+/usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519_frce
+```
+
+**2. Give the [FRCE hosts](https://ncifrederick.cancer.gov/staff/FRCE/Documentation/UsageGuides/QuickStart) short names.**
+Run `nano ~/.ssh/config`. Add or update these entries above any `Host *`
+section. Replace `your_nih_id` with your lowercase NIH username, without
+the domain.
+
+```sshconfig
+Host frce
+    HostName batch.ncifcrf.gov
+
+Host frce-xfer
+    HostName fsitgl-xfer03p.ncifcrf.gov
+
+Host frce frce-xfer
+    User your_nih_id
+    IdentityFile ~/.ssh/id_ed25519_frce
+    IdentitiesOnly yes
+    AddKeysToAgent yes
+    UseKeychain yes
+```
+
+Press **Control-O**, **Return**, then **Control-X** to save and exit.
+
+**3. Add your public key to FRCE.** Check each new host’s fingerprint with
+[FRCE support](https://ncifrederick.cancer.gov/staff/FRCE/Support/ContactUs)
+before accepting it. Enter your NIH password if prompted during setup.
+Only the `.pub` file goes to FRCE. Keep the private key on your Mac.
+
+```sh
+chmod 600 ~/.ssh/config
+ssh-copy-id -i ~/.ssh/id_ed25519_frce.pub frce
+ssh-copy-id -i ~/.ssh/id_ed25519_frce.pub frce-xfer
+```
+
+It’s fine if the second host says the key already exists. Rerun the
+[two login checks](#check-your-frce-login) above. If you’re still stuck,
+see [FRCE’s SSH key guide](https://ncifrederick.cancer.gov/staff/FRCE/Documentation/UsageGuides/SSHkeybasedauthentication).
+
+</details>
+
+### Download and open
 
 ```sh
 git clone git@github.com:evalkov/frce-dash.git ~/Developer/frce-dash
