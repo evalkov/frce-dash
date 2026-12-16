@@ -1,9 +1,9 @@
 import {el, count, age, badge, dateTime} from './ui.js';
 
 export function jobOverview(data) {
-  const groups=[data?.own,data?.cryosparc];
+  const groups=[data?.own,data?.cryosparc,...(data?.lab?.accounts || [])];
   if(groups.some(group=>!group)) return null;
-  const total=key=>groups.every(group=>group[key]!=null) ? groups[0][key]+groups[1][key] : null;
+  const total=key=>groups.every(group=>group[key]!=null) ? groups.reduce((n,group)=>n+group[key],0) : null;
   return {active:total('running_records'),pending:total('pending_records'),cpus:total('cpus'),gpus:total('gpus')};
 }
 
@@ -99,14 +99,14 @@ function jobEntry(job,group,when) {
     jobFolder(job,id));
 }
 
-function jobGroup(snapshot, filter, service) {
+function jobGroup(snapshot, filter, service, member) {
   const section=snapshot.sections.compute;
-  const group=service ? 'cryosparc' : 'personal';
-  const key=service ? 'cryosparc_jobs' : 'jobs';
-  const data=section.data?.[service ? 'cryosparc' : 'own'];
-  const title=service ? 'Lab CryoSPARC' : 'My jobs';
+  const group=member ? 'member-'+member.name : service ? 'cryosparc' : 'personal';
+  const key=member ? 'lab_jobs' : service ? 'cryosparc_jobs' : 'jobs';
+  const data=member ? member.jobs : section.data?.[service ? 'cryosparc' : 'own'];
+  const title=member ? member.label : service ? 'Lab CryoSPARC' : 'My jobs';
   const id='jobs-'+group;
-  const account=data?.account || (service ? snapshot.service_account : snapshot.account);
+  const account=member?.name || data?.account || (service ? snapshot.service_account : snapshot.account);
   const rows=Array.isArray(data?.rows) ? jobRows(data,filter) : null;
   const missing=!data ? (section.refreshing ? 'Checking Slurm…' : 'Job reading unavailable. See collection details.') :
     !rows ? 'Job details unavailable in this saved summary.' :
@@ -118,7 +118,7 @@ function jobGroup(snapshot, filter, service) {
       data ? el('div',{class:'job-totals'},
         el('span',{},`${count(data.running_records)} active · ${count(data.pending_records)} pending`),
         el('strong',{},`${quantity(data.cpus,'CPU')} · ${quantity(data.gpus,'GPU')}`)) : null,
-      el('span',{class:'source-stamp',id:id+'-stamp'})),
+      el('span',{class:'source-stamp',id:id+'-stamp','data-queue-check':key})),
     rows?.length ? el('ul',{class:'job-list','aria-label':title},rows.map(job=>
       jobEntry(job,group,section.data.checks?.[key]?.last_success_at))) :
       el('p',{class:'job-empty help'},missing),
@@ -126,13 +126,21 @@ function jobGroup(snapshot, filter, service) {
       `Slurm reported no Valkov lab folder for ${quantity(data.excluded_records,'service account job')}. These jobs are excluded.`) : null);
 }
 
-export function renderJobs(snapshot,view,onChange) {
+export function renderJobs(snapshot,view,onChange,model,selected,picker) {
+  const people=model.rows.filter(r=>!r.service && !r.owner && !r.former &&
+    (selected ? selected.name===r.name : r.jobs?.rows?.length));
   return el('div',{},el('div',{class:'job-controls'},
     el('div',{},el('p',{class:'eyebrow'},'SLURM · ALL PARTITIONS'),el('h2',{id:'jobs-title'},'Valkov lab jobs')),
+    picker,
     el('div',{role:'group',class:'job-options','aria-label':'Filter jobs by state'},
       ['all','active','pending'].map(key=>el('button',{id:'jobs-'+key,type:'button',
         'aria-pressed':String(view.jobs===key),onclick:()=>{view.jobs=key;onChange();}},
         key==='all' ? 'All jobs' : key==='active' ? 'Active' : 'Pending')))),
-    jobGroup(snapshot,view.jobs,false),jobGroup(snapshot,view.jobs,true),
+    !selected || selected.owner ? jobGroup(snapshot,view.jobs,false) : null,
+    !selected || selected.service ? jobGroup(snapshot,view.jobs,true) : null,
+    people.map(row=>jobGroup(snapshot,view.jobs,false,row)),
+    selected?.former ? el('p',{class:'help job-empty'},'Former members are included in history and storage only.') : null,
+    !snapshot.sections.compute.data?.lab && model.rows.length && !selected ?
+      el('p',{class:'help job-empty warning-text'},'Other member queues are unavailable.') : null,
     el('p',{class:'help job-note'},'GPU IDs are local to each node. Pending requests are excluded from allocation totals.'));
 }

@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 
@@ -173,6 +174,156 @@ class StorageHistoryTests(unittest.TestCase):
                 self.history.insert([('1-service', NOW.isoformat(), '2'), sample])
         self.assertEqual(self.history.read(), {})
         self.assertEqual(self.history.read_hourly(), {})
+
+    def test_live_members_each_have_independent_pool_and_timestamp_with_no_missing_zeros(self):
+        later = NOW+timedelta(minutes=2)
+        data = dict(checks=dict(members_1=live(),members_2=live(later)),
+                    members_1=dict(rows=[quota('me',1,50),quota('svc',2,0),quota('alice',7,90)],
+                                   members=[dict(name='missing',id=8)]),
+                    members_2=dict(rows=[quota('alice',7,500)]))
+        self.history.record('quotas',data)
+        data['checks']['members_1'] = dict(live(later),state='error')
+        data['checks']['members_2'] = dict(live(),state='cached')
+        self.history.record('quotas',data)
+        for report in (self.history.read(), self.history.read_hourly()):
+            self.assertEqual(set(report), {'member-1-1','member-1-2','member-1-7','member-2-7',
+                                          '1-members','2-members'})
+            self.assertEqual(report['1-members'][0]['used_bytes'], '140')
+            self.assertEqual(report['2-members'][0]['used_bytes'], '500')
+            self.assertEqual(report['member-1-2'][0]['used_bytes'], '0')
+            self.assertEqual(report['member-1-7'][0]['used_bytes'], '90')
+            self.assertEqual(report['member-2-7'][0]['observed_at'], later.isoformat())
+            self.assertTrue(all(series[0]['count']==1 for series in report.values()))
+
+    def test_member_import_is_per_identity_and_independent_of_pair_migration(self):
+        def remember(offset, rows):
+            data = dict(members_1=dict(rows=rows,requested=len(rows)),
+                        checks=dict(members_1=live(NOW+timedelta(minutes=offset))))
+            account_usage(data,self.cache,'test')
+        def record(offset, rows):
+            self.history.record('quotas',dict(members_1=dict(rows=rows),
+                checks=dict(members_1=live(NOW+timedelta(minutes=offset)))))
+        remember(0, [quota('me',1,44),quota('alice',7,55),quota('bob',8,66)])
+        remember(1, [quota('other',7,77),quota('alice',88,11)])
+        self.history.import_pool1({'1':self.pool})
+        record(2, [quota('me',1,45),quota('alice',7,56)])
+        self.assertEqual(self.history.read()['member-1-1'][0]['first_bytes'],'44')
+        self.assertNotIn('member-1-8', self.history.read())
+        remember(3, [quota('alice',7,900)])
+        self.history = StorageHistory(self.cache,'test',CONFIG)
+        record(4, [quota('alice',7,57),quota('bob',8,67)])
+        for report in (self.history.read(), self.history.read_hourly()):
+            alice = report['member-1-7'][0]
+            self.assertEqual((alice['first_bytes'],alice['max_bytes'],alice['count']),('55','57',3))
+            self.assertEqual(report['member-1-8'][0]['first_bytes'],'66')
+        record(5, [quota('new_owner',7,5)])
+        self.assertEqual(self.history.read()['member-1-7'][0]['first_bytes'],'5')
+        self.assertEqual(self.history.read_hourly()['member-1-7'][0]['count'],1)
+        record(2, [quota('alice',7,56)])
+        self.assertEqual(self.history.read()['member-1-7'][0]['used_bytes'],'5')
+
+    def test_member_retention_and_missing_quota_rows_never_create_zero_points(self):
+        for age in (100,99,2,1,0):
+            report = dict(members=[dict(name='alice',id=7)], rows=[quota('alice',7,age+4)])
+            self.history.record('quotas',dict(members_2=report,
+                checks=dict(members_2=live(NOW-timedelta(days=age)))))
+        report['rows'] = []
+        self.history.record('quotas',dict(members_2=report,
+            checks=dict(members_2=live(NOW+timedelta(minutes=5)))))
+        self.assertEqual([r['used_bytes'] for r in self.history.read()['member-2-7']],['103','6','5','4'])
+        self.assertEqual([r['used_bytes'] for r in self.history.read_hourly()['member-2-7']],['5','4'])
+
+    def test_corrupt_legacy_file_does_not_block_live_quota_writes(self):
+        self.history.insert([('1-you', NOW.isoformat(), '7')])
+        self.history.legacy.write_bytes(b'broken sqlite file')
+        later = live(NOW + timedelta(minutes=1))
+        data = dict(checks=dict(users_1=later, members_1=later, members_2=later),
+                    pools={'1': self.pool}, members_1=dict(rows=[quota('me',1,10)]),
+                    members_2=dict(rows=[quota('alice',7,50)]))
+        self.history.record('quotas', data)
+        self.assertTrue(self.history.member_import_failed)
+        restored = StorageHistory(self.cache, 'test', CONFIG)
+        for report in (restored.read(), restored.read_hourly()):
+            self.assertEqual(report['1-you'][0]['count'], 2)
+            self.assertEqual(report['1-you'][0]['first_bytes'], '7')
+            self.assertEqual(report['1-you'][0]['used_bytes'], '10')
+            self.assertEqual(report['1-members'][0]['used_bytes'], '10')
+            self.assertEqual(report['member-2-7'][0]['used_bytes'], '50')
+        self.history.record('quotas', dict(checks=dict(members_1=dict(state='error'))))
+        self.assertTrue(self.history.member_import_failed)
+        with self.assertRaises(sqlite3.Error):
+            self.history.import_pool1({'1': self.pool})
+
+    def test_incomplete_member_import_rolls_back_and_retries_after_repair(self):
+        data = dict(checks=dict(members_1=live()), members_1=dict(rows=[quota('me',1,8)], requested=1))
+        account_usage(data, self.cache, 'test')
+        db = sqlite3.connect(self.history.legacy)
+        self.addCleanup(db.close)
+        with db:
+            db.execute("INSERT INTO samples VALUES (?, 'null')", (NOW.timestamp()+10,))
+        data['checks']['members_1'] = live(NOW+timedelta(minutes=1))
+        data['members_1']['rows'] = [quota('me',1,10)]
+        self.history.record('quotas', data)
+        self.assertTrue(self.history.member_import_failed)
+        self.assertEqual(self.history.read()['member-1-1'][0]['first_bytes'], '10')
+        with db:
+            db.execute("DELETE FROM samples WHERE accounts='null'")
+        self.history.record('quotas', data)
+        self.assertFalse(self.history.member_import_failed)
+        for report in (self.history.read(), self.history.read_hourly()):
+            for key in ('member-1-1', '1-members'):
+                self.assertEqual(report[key][0]['first_bytes'], '8')
+                self.assertEqual(report[key][0]['used_bytes'], '10')
+                self.assertEqual(report[key][0]['count'], 2)
+
+    def test_member_subtotals_only_compare_the_current_set_of_reported_identities(self):
+        def record(hour, rows, state='ok'):
+            data = dict(members_1=dict(rows=rows,members=[dict(name='missing',id=55)]),
+                        checks=dict(members_1=dict(live(NOW+timedelta(hours=hour)),state=state)))
+            self.history.record('quotas',data)
+        big = 2**64 + 3
+        record(0,[quota('me',1,big), quota('svc',2,20)])
+        record(1,[quota('me',1,500)])
+        self.assertEqual(self.history.read()['1-members'][0]['first_bytes'],'500')
+        self.assertEqual(len(self.history.read_hourly()['1-members']),1)
+        record(2,[quota('renamed',1,400),quota('svc',2,5)])
+        self.assertEqual(self.history.read()['1-members'][0]['first_bytes'],'405')
+        record(3,[quota('svc',2,15),quota('me',1,big),quota('me',1,big)])
+        record(1,[quota('me',1,500)])  # Late replay cannot change the current scope.
+        record(4,[],state='error')
+        day, = self.history.read()['1-members']
+        self.assertEqual((day['first_bytes'],day['used_bytes'],day['count']),(str(big+20),str(big+15),2))
+        self.assertEqual(len(self.history.read_hourly()['1-members']),2)
+        record(5,[])
+        restored = StorageHistory(self.cache,'test',CONFIG)
+        for report in (restored.read(),restored.read_hourly()):
+            self.assertNotIn('1-members',report)
+            self.assertIn('member-1-2',report)
+
+    def test_pool_one_subtotal_import_requires_exact_previous_roster_and_runs_once_per_cohort(self):
+        pair = [quota('me',1,100), quota('svc',2,40)]
+        group = pair + [quota('alice',5,12)]
+        def legacy(hour, rows):
+            data = dict(members_1=dict(rows=rows,requested=len(rows)),
+                        checks=dict(members_1=live(NOW+timedelta(hours=hour))))
+            account_usage(data,self.cache,'test')
+        def current(hour, rows):
+            self.history.record('quotas',dict(members_1=dict(rows=rows),
+                checks=dict(members_1=live(NOW+timedelta(hours=hour)))))
+        legacy(0,pair)
+        legacy(1,group)
+        legacy(2,pair+[quota('other',5,800)])
+        legacy(3,pair+[quota('alice',6,900)])
+        legacy(4,group+[quota('extra',7,20)])
+        self.history.import_pool1({'1':self.pool})
+        current(5,[quota('alice',5,13), *pair])
+        legacy(6,group)
+        self.history = StorageHistory(self.cache,'test',CONFIG)
+        current(7,[quota('alice',5,14), *pair])
+        rows = self.history.read_hourly()['1-members']
+        self.assertEqual([r['used_bytes'] for r in rows],['152','153','154'])
+        current(8,pair)
+        self.assertEqual(len(self.history.read_hourly()['1-members']),2)
 
     def test_construction_is_lazy_and_file_errors_propagate_on_use(self):
         self.assertFalse(self.history.path.exists())

@@ -2,6 +2,7 @@
 
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta, timezone
+import hashlib
 import json
 import os
 import sqlite3
@@ -18,14 +19,32 @@ def _live(checks, source):
     return check.get('last_success_at') if check.get('state') == 'ok' else None
 
 
-def _identity(row, name):
-    return (row and row.get('name') == name and type(row.get('id')) is int and row['id'] >= 0)
+def _identity(row, name=None):
+    return (row and row.get('name') and (name is None or row['name'] == name)
+            and type(row.get('id')) is int and row['id'] >= 0)
+
+
+def _subtotal(pool, rows):
+    """Only identical reported name/UID sets describe comparable allocations."""
+    amounts = {}
+    for row in rows:
+        if not _identity(row):
+            return None, None
+        key = (row['name'], row['id'])
+        amount = int(row['used_bytes'])
+        if amounts.setdefault(key, amount) != amount:
+            return None, None
+    if not amounts:
+        return None, None
+    digest = hashlib.sha256(json.dumps(sorted(amounts)).encode()).hexdigest()
+    return f'{pool}-members:{digest}', str(sum(amounts.values()))
 
 
 class StorageHistory:
     def __init__(self, cache_path, config_id, config):
         self.path = cache_path.with_name(f'{cache_path.stem}-storage-{config_id}.sqlite')
         self.legacy = cache_path.with_name(f'{cache_path.stem}-pool1-{config_id}.sqlite')
+        self.member_import_failed = False
         self.names = dict(you=config['account'], service=config['service_account'], lab=config['lab_group'])
         self.locations = {item['id']: item for item in config.get('locations', [])}
         self.series = {f'{pool}-{scope}' for pool in ('1','2') for scope in self.names}
@@ -50,6 +69,8 @@ class StorageHistory:
                 CREATE TABLE IF NOT EXISTS hourly (
                     hour TEXT, series TEXT, summary TEXT, PRIMARY KEY(hour,series)) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS imported (scope TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS member_names (uid INTEGER PRIMARY KEY, name TEXT, observed TEXT);
+                CREATE TABLE IF NOT EXISTS cohorts (pool TEXT PRIMARY KEY, series TEXT, observed TEXT);
             """)
             yield db
 
@@ -88,19 +109,68 @@ class StorageHistory:
         if not data:
             return
         if group == 'quotas':
-            self.insert(self._quotas(data))
+            with self._connect() as db:
+                self._insert(db, self._quotas(data))
+                backfill = self._members(db, data)
+            # Commit both pools before trying the optional legacy store. On
+            # failure, roll back only the import and retry next live reading.
+            if backfill:
+                try:
+                    with self._connect() as db:
+                        self._import(db, *backfill)
+                except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, OverflowError):
+                    self.member_import_failed = True
+                else:
+                    self.member_import_failed = False
         elif group == 'filesystems':
             self.insert(self._filesystems(data))
+
+    def _members(self, db, data):
+        backfill = None
+        for pool in ('1', '2'):
+            key = 'members_' + pool
+            observed = _live(data.get('checks', {}), key)
+            report = data.get(key)
+            if not observed or not report:
+                continue
+            stamp = datetime.fromisoformat(observed.replace('Z','+00:00'))
+            if stamp.tzinfo is None:
+                raise ValueError('Member observations require a time zone')
+            instant = stamp.astimezone(timezone.utc).isoformat()
+            # Keep the name in the internal key. A recycled UID must never
+            # give a new account its predecessor's observations.
+            identities = {(r['name'], r['id']): f"member-{pool}-{r['id']}:{r['name']}"
+                          for r in [*report.get('members', []), *report['rows']]
+                          if _identity(r)}
+            db.executemany("""INSERT INTO member_names VALUES (?,?,?)
+                ON CONFLICT(uid) DO UPDATE SET name=excluded.name, observed=excluded.observed
+                WHERE excluded.observed>member_names.observed""",
+                ((uid, name, instant) for name, uid in identities))
+            samples = [(identities[r['name'], r['id']], instant, r['used_bytes'])
+                       for r in report['rows'] if (r['name'], r['id']) in identities]
+            cohort, total = _subtotal(pool, report['rows'])
+            # A successful empty report hides earlier subtotals without
+            # writing zero or discarding the earlier measurements.
+            db.execute("""INSERT INTO cohorts VALUES (?,?,?)
+                ON CONFLICT(pool) DO UPDATE SET series=excluded.series, observed=excluded.observed
+                WHERE excluded.observed>=cohorts.observed""", (pool, cohort, instant))
+            if cohort:
+                samples.append((cohort, instant, total))
+            self._insert(db, samples, [*identities.values(), cohort])
+            if pool == '1':
+                backfill = (identities, cohort)
+        return backfill
 
     def insert(self, samples):
         """Merge an iterable of (series, ISO observation time, decimal bytes) atomically."""
         with self._connect() as db:
             self._insert(db, samples)
 
-    def _insert(self, db, samples):
+    def _insert(self, db, samples, members=()):
+        members = set(members)
         updates = {table: {} for table in INTERVALS}
         for series, observed, size in samples:
-            if (series not in self.series or not isinstance(observed, str)
+            if ((series not in self.series and series not in members) or not isinstance(observed, str)
                     or not isinstance(size, str) or not size.isascii() or not size.isdecimal()):
                 raise ValueError('Invalid storage history sample')
             stamp = datetime.fromisoformat(observed.replace('Z', '+00:00'))
@@ -158,34 +228,61 @@ class StorageHistory:
         result = {}
         column, _ = INTERVALS[table]
         with self._connect() as db:
+            db.execute('BEGIN')
+            names = {f'member-{pool}-{uid}:{name}': f'member-{pool}-{uid}'
+                     for uid, name in db.execute('SELECT uid,name FROM member_names')
+                     for pool in (1,2)}
+            names.update({series: f'{pool}-members' for pool, series in
+                          db.execute('SELECT pool,series FROM cohorts WHERE series IS NOT NULL')})
             for series, summary in db.execute(f'SELECT series,summary FROM {table} ORDER BY {column}'):
+                if series not in self.series and series not in names:
+                    continue
+                series = names.get(series, series)
                 result.setdefault(series, []).append(json.loads(summary))
         return result
 
     def import_pool1(self, pools):
         """Import previously successful UID samples once per matched Pool 1 account."""
         pool = pools.get('1', {})
-        matched = {(self.names[k], pool[k]['id']): k for k in ('you','service')
+        matched = {(self.names[k], pool[k]['id']): '1-'+k for k in ('you','service')
                    if _identity(pool.get(k), self.names[k])}
         if not matched:
             return
         with self._connect() as db:
-            previous = {r[0] for r in db.execute('SELECT scope FROM imported')}
-            wanted = {identity: scope for identity, scope in matched.items() if scope not in previous}
-            if not wanted:
-                return
+            self._import(db, matched)
 
-            def samples():
-                uri = self.legacy.absolute().as_uri() + '?mode=ro'
-                with closing(sqlite3.connect(uri, uri=True)) as source:
-                    for stamp, accounts in source.execute('SELECT observed,accounts FROM samples'):
-                        instant = datetime.fromtimestamp(stamp, timezone.utc).isoformat()
-                        for row in json.loads(accounts):
-                            scope = wanted.get((row['name'], row['id']))
-                            if scope and type(row['id']) is int:
-                                yield '1-'+scope, instant, row['used_bytes']
-            # Mark an absent legacy store too. Future member readings have
-            # their own timestamp and must not duplicate live pair readings.
-            if self.legacy.exists():
-                self._insert(db, samples())
-            db.executemany('INSERT OR IGNORE INTO imported VALUES (?)', ((k,) for k in wanted.values()))
+    def _import(self, db, matched, cohort=None):
+        # Preserve the existing 'you' and 'service' migration markers.
+        previous = {r[0] for r in db.execute('SELECT scope FROM imported')}
+        wanted = {identity: series for identity, series in matched.items()
+                  if series.removeprefix('1-') not in previous}
+        if cohort in previous:
+            cohort = None
+        targets = set(wanted.values())
+        if cohort:
+            targets.add(cohort)
+        if not targets:
+            return
+
+        def samples():
+            uri = self.legacy.absolute().as_uri() + '?mode=ro'
+            with closing(sqlite3.connect(uri, uri=True, timeout=0.5)) as source:
+                for stamp, accounts in source.execute('SELECT observed,accounts FROM samples'):
+                    instant = datetime.fromtimestamp(stamp, timezone.utc).isoformat()
+                    rows = json.loads(accounts)
+                    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+                        raise ValueError('Invalid Pool 1 history record')
+                    if cohort:
+                        series, size = _subtotal('1', rows)
+                        if series == cohort:
+                            yield cohort, instant, size
+                    for row in rows:
+                        series = wanted.get((row['name'], row['id']))
+                        if series and type(row['id']) is int:
+                            yield series, instant, row['used_bytes']
+        # Mark an absent legacy store too. Future member readings have
+        # their own timestamp and must not duplicate live pair readings.
+        if self.legacy.exists():
+            self._insert(db, samples(), targets)
+        db.executemany('INSERT OR IGNORE INTO imported VALUES (?)',
+                       ((s if s == cohort else s.removeprefix('1-'),) for s in targets))

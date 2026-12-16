@@ -1,0 +1,100 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {labModel,chartHistory} from '../web/lab.js';
+import {jobOverview} from '../web/jobs.js';
+import {storageDates} from '../web/trends.js';
+
+const members=['me','service','current','former'].map((name,i)=>({name,id:i+1,former:i===3}));
+const dates=storageDates('7d');
+const size=2n**61n;
+const sample=(date,bytes)=>({date,first_at:date+'T15:00:00Z',observed_at:date+'T15:00:00Z',
+  first_bytes:String(bytes),used_bytes:String(bytes),count:1});
+const queue=(account,id,n)=>({account,id,running_records:n,pending_records:1,gpus:n,cpus:2*n,rows:[]});
+const history=(m,n)=>({account:m.name,id:m.id,records:n,allocations:n,observed_at:dates.at(-1)+'T15:00:00Z',
+  days:dates.map(date=>({date,gpu_seconds:n,cpu_seconds:2*n,models:n ? {l40s:n} : {}}))});
+
+function fixture() {
+  const rows=members.map((m,i)=>({...m,used_bytes:String([size,0n,100n,20n][i])}));
+  const data={own:queue('me',1,1),cryosparc:queue('service',2,2),
+    lab:{members:members.slice(0,3),accounts:[queue('current',3,3)]}};
+  return {account:'me',service_account:'service',sections:{
+    compute:{data},history:{data:history(members[0],1),collection_state:'ok'},
+    lab_history:{collection_state:'ok',data:{members,accounts:members.slice(1).map((m,i)=>history(m,i+2))}},
+    quotas:{data:{members_1:{members,rows:rows.slice(0,3)},members_2:{members,rows:[rows[0],rows[3]]},
+      pools:{'2':{you:rows[0]}}}}
+  },storage_history:{
+    '1-members':[sample(dates[0],size+101n),sample(dates[6],size+100n)],
+    '2-you':[sample(dates[0],size-4n),sample(dates[6],size-2n)],
+    'member-2-1':[sample(dates[6],size)],
+    'member-2-4':[sample(dates[6],20n)]
+  }};
+}
+
+test('live jobs exclude former accounts and each member contributes once to lab history',()=>{
+  const status=fixture();
+  const model=labModel(status,'7d');
+  assert.equal(model.current,3);
+  assert.deepEqual(model.totals.jobs,{running_records:6,pending_records:3,gpus:6,cpus:12});
+  assert.deepEqual(jobOverview(status.sections.compute.data),{active:6,pending:3,gpus:6,cpus:12});
+  assert.equal(model.rows.at(-1).jobs,null);
+  assert.equal(model.totals.cpu,140);
+  assert.equal(model.totals.gpu,70);
+  const chart=chartHistory(status,model);
+  assert.equal(chart.data.days[0].models.l40s,10);
+  assert.equal(chart.data.days.length,7);
+  assert.equal(chartHistory(status,model,model.rows.at(-1)).data.days[0].gpu_seconds,4);
+  assert.equal(chartHistory(status,model,model.rows[0]),status.sections.history);
+});
+
+test('byte totals stay exact, real zeroes count and missing quota readings stay unknown',()=>{
+  const status=fixture();
+  const {rows,totals}=labModel(status);
+  assert.equal(totals.pools[0].reported,3);
+  assert.equal(totals.pools[0].used,size+100n);
+  assert.equal(totals.pools[0].change,-1n);
+  assert.equal(totals.pools[1].used,size+20n);
+  assert.equal(rows[1].pools[0].used,0n);
+  assert.equal(rows[3].pools[0].used,null);
+  assert.equal(rows[3].pools[1].change,null);
+  assert.equal(rows[0].pools[1].change,4n);
+  status.sections.quotas.data.pools[2].you={name:'me',id:77};
+  assert.equal(labModel(status).rows[0].pools[1].change,null);
+});
+
+test('a failed lookup stays distinct from a successful empty response',()=>{
+  const status=fixture();
+  const accounts=status.sections.lab_history.data.accounts;
+  accounts[2]=history(members[3],0);
+  assert.equal(labModel(status).rows[3].gpu,0);
+  accounts.pop();
+  const model=labModel(status);
+  assert.equal(model.rows[3].gpu,undefined);
+  assert.equal(chartHistory(status,model,model.rows[3]).data,null);
+  assert.equal(chartHistory(status,model).collection_state,'partial');
+  assert.match(chartHistory(status,model).data.coverage,/3 of 4/);
+});
+
+test('a stale history across midnight uses the same seven dates as the lab chart',()=>{
+  const status=fixture();
+  const {days}=status.sections.history.data;
+  days.pop();
+  days.unshift({...days[0],date:storageDates('30d').at(-8),gpu_seconds:100});
+  status.sections.history.collection_state='error';
+  const model=labModel(status,'7d');
+  const chart=chartHistory(status,model);
+  assert.equal(model.totals.gpu,69);
+  assert.equal(chart.collection_state,'error');
+  assert.equal(chart.data.days.slice(-7).reduce((total,d)=>total+d.gpu_seconds,0),69);
+});
+
+test('verified IDs fill missing roster entries, conflicting identities never contribute twice',()=>{
+  const status=fixture();
+  status.sections.lab_history.data.members=members.map(m=>m.former ? {...m,id:null} : m);
+  assert.equal(labModel(status).rows.at(-1).id,4);
+  status.sections.compute.data.lab.members.push({name:'new',id:4});
+  const changed=labModel(status);
+  assert.equal(changed.rows.some(r=>r.former),false);
+  assert.equal(changed.totals.pools[1].used,size);
+  assert.equal(changed.totals.gpu,42);
+  assert.equal(changed.totals.jobs.gpus,null);
+});

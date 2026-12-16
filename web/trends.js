@@ -11,6 +11,7 @@ const dateFormat=new Intl.DateTimeFormat(undefined,{timeZone:'UTC',month:'short'
 const fullDate=new Intl.DateTimeFormat(undefined,{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});
 const label=day=>(day.includes('T') ? hourFormat : dateFormat).format(new Date(day));
 const owners={you:'You',service:'CryoSPARC',lab:'Lab group'};
+const ownerKey=m=>m.id!=null ? 'member-'+m.id : m.owner ? 'you' : m.service ? 'service' : 'unknown-'+m.name;
 const units=['B','KiB','MiB','GiB','TiB','PiB','EiB'];
 const unitIndex=n=>Math.min(units.length-1,Math.floor(Math.log2(Math.max(1,n))/10));
 const precise=new Intl.NumberFormat(undefined,{maximumSignificantDigits:6});
@@ -57,6 +58,19 @@ export function storageSeries(samples,dates) {
   return {dates,days,points,first,last,change};
 }
 
+// Before the lab roster was available, only the personal and service
+// series were saved for Pool 2. Use earlier intervals for matching IDs.
+export function poolSamples(status,history,pool,member) {
+  if(!member) return history?.[pool+'-members'];
+  const current=history?.['member-'+pool+'-'+member.id] || [];
+  const scope=member.owner ? 'you' : member.service ? 'service' : null;
+  const identity=status.sections.quotas.data?.pools?.[pool]?.[scope];
+  if(!scope || identity?.id!==member.id || identity?.name!==member.name) return current;
+  const previous=history?.[pool+'-'+scope] || [];
+  if(!current.length) return previous;
+  return [...previous.filter(d=>d.date<current[0].date),...current];
+}
+
 export function storageAxis(days) {
   const low=Math.min(...days.map(d=>Number(d.min_bytes)));
   const high=Math.max(...days.map(d=>Number(d.max_bytes)));
@@ -94,15 +108,22 @@ function sourceList(status,state,dates) {
   const rows=(status.sections.filesystems.data?.locations || status.storage_locations || []).filter(row=>
     ['nfs','nfs4','cifs','beegfs'].includes(row.filesystem_type) || status.storage_history?.['fs-'+row.id]);
   const pools=['1','2'].map(id=>({
-    id:'pool-'+id,key:id+'-'+state.owner,name:id==='1' ? 'Pool 1 · SSD' : 'Pool 2 · Capacity',
-    group:'quotas',check:(state.owner==='lab' ? 'group_' : 'users_')+id
+    id:'pool-'+id,key:state.owner.startsWith('member-') ? 'member-'+id+'-'+state.owner.slice(7) : id+'-'+state.owner,
+    name:id==='1' ? 'Pool 1 · SSD' : 'Pool 2 · Capacity',
+    group:'quotas',check:(state.owner==='lab' ? 'group_' : state.owner.startsWith('member') ? 'members_' : 'users_')+id,
+    reported:status.sections.quotas.data?.['members_'+id]?.rows?.length
   }));
   const locations=rows.map(row=>({
     id:'fs-'+row.id,key:'fs-'+row.id,name:row.id==='beegfs' ? 'BeeGFS · all pools' : row.label,
     group:'filesystems',check:row.id,path:row.path
   }));
   const history=state.range==='24h' ? status.storage_hours : status.storage_history;
-  for(const source of [...pools,...locations]) source.series=storageSeries(history?.[source.key],dates);
+  const member=state.accounts?.[state.owner];
+  for(const source of [...pools,...locations]) {
+    const samples=member && source.group==='quotas' ?
+      poolSamples(status,history,source.id.slice(-1),member) : history?.[source.key];
+    source.series=storageSeries(samples,dates);
+  }
   return {pools,locations};
 }
 
@@ -116,7 +137,10 @@ function picker({pools,locations},state,choose) {
   return el('div',{class:'trend-picker'},
     el('div',{class:'trend-group'},
       el('div',{class:'trend-heading'},el('h3',{},'BeeGFS ownership'),el('span',{},'Net change')),
-      el('div',{class:'job-options',role:'group','aria-label':'BeeGFS ownership'},options),
+      state.lab ? el('select',{id:'trends-owner','aria-label':'BeeGFS storage account',
+        onchange:e=>choose(state.id.startsWith('pool-') ? state.id : state.pool,e.target.value)},
+        Object.entries(state.labels).map(([key,title])=>el('option',{value:key,selected:state.owner===key},title))) :
+        el('div',{class:'job-options',role:'group','aria-label':'BeeGFS ownership'},options),
       pools.map(button)),
     el('div',{class:'trend-group'},
       el('div',{class:'trend-heading'},el('h3',{},'Network locations'),el('span',{},'Net change')),
@@ -126,6 +150,10 @@ function picker({pools,locations},state,choose) {
 function sourceNote(source,state) {
   if(source.group==='quotas') {
     if(state.owner==='lab') return 'Files owned by the lab group across this pool. Group ownership can overlap individual accounts.';
+    if(state.owner==='members') return (source.reported==null ? 'Reported accounts' :
+      source.reported+' of '+state.size+' accounts reported')+'. Only readings with the same set of accounts are compared.';
+    if(state.owner.startsWith('member-') || state.owner.startsWith('unknown-'))
+      return 'Account ownership across the pool, including files outside the lab folder. Group ownership is counted separately.';
     const who=state.owner==='you' ? 'your account' : 'the CryoSPARC account';
     return 'Files owned by '+who+' across this pool, including files outside the lab folder.';
   }
@@ -228,7 +256,7 @@ function readingTable(days,hourly) {
 
 function chart(source,state) {
   const {days,first,last,change,dates}=source.series;
-  const title=source.group==='quotas' ? source.name+' · '+owners[state.owner] : source.name;
+  const title=source.group==='quotas' ? source.name+' · '+state.labels[state.owner] : source.name;
   const content=el('div',{class:'trend-body'},el('h3',{id:'trends-name'},title),
     el('p',{class:'trend-note help'},sourceNote(source,state)));
   if(!last) {
@@ -287,16 +315,27 @@ export function updateTrendsAge(status,connected) {
   stamp.textContent=trendStamp(status.sections[group],check,at,online && !errors.includes(group));
   stamp.title=dateTime(at);
   stamp.classList.toggle('warning-text',!at || stamp.textContent.startsWith('Cached'));
-  byId('warning').textContent=errors.some(key=>key!=='import') ?
+  byId('warning').textContent=errors.some(key=>!['import','member_import'].includes(key)) ?
     'Local storage history could not be read or updated. Live capacity readings remain available below.' :
     errors.length ? 'Some older Pool 1 readings could not be imported.' : '';
 }
 
-export function renderTrends(status) {
+export function renderTrends(status,model,member,resetAccount=false) {
   snapshot=status;
-  const next=JSON.stringify([Math.floor(Date.now()/3600000),status.storage_history,status.storage_hours,status.storage_locations,
+  const rows=model.rows;
+  view.lab=Boolean(rows.length);
+  view.size=model.rows.length;
+  view.accounts=Object.fromEntries(rows.map(m=>[ownerKey(m),m]));
+  view.labels=view.lab ? {members:'Lab accounts',...Object.fromEntries(rows.map(m=>
+    [ownerKey(m),m.label+(m.former ? ' · former' : m.owner ? ' · you' : '')])),lab:'Lab group · GID'} : owners;
+  const scope=view.lab ? member ? ownerKey(member) : 'members' : 'you';
+  if(resetAccount || view.scope!==scope || !view.labels[view.owner]) {
+    const pool=member?.pools[0].used==null && member?.pools[1].used!=null ? 'pool-2' : 'pool-1';
+    Object.assign(view,{scope,owner:scope,pool,id:pool,date:null});
+  }
+  const next=JSON.stringify([Math.floor(Date.now()/3600000),scope,view.labels,status.storage_history,status.storage_hours,status.storage_locations,
     status.sections.filesystems.data?.locations?.map(r=>[r.id,r.label,r.path,r.filesystem_type])]);
-  if(signature===next) return;
+  if(!resetAccount && signature===next) return;
   signature=next;
   draw();
 }

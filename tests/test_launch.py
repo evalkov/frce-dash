@@ -9,7 +9,7 @@ import urllib.request
 from unittest.mock import patch
 
 from frce_dashboard.launch import ensure_service, find_service, service_identity
-from frce_dashboard.collector import load_config
+from frce_dashboard.collector import load_config, with_former_members
 from frce_dashboard.server import create_server, run_server
 from frce_dashboard.service import Dashboard
 
@@ -20,17 +20,30 @@ ROOT = Path(__file__).resolve().parents[1]
 class LaunchTests(unittest.TestCase):
     def test_existing_matching_service_is_reused_without_spawning(self):
         with tempfile.TemporaryDirectory() as directory:
-            dashboard = Dashboard(load_config(ROOT / 'config.json'), Path(directory) / 'cache.json')
+            config_path = Path(directory) / 'config.json'
+            config_path.write_bytes((ROOT / 'config.json').read_bytes())
+            config = load_config(config_path)
+            local = config_path.with_name('former-members.local.json')
+            local.write_text(json.dumps(dict(account=config['account'], group=config['lab_group'],
+                                             members=[dict(name='alum', id=42)])))
+            dashboard = Dashboard(with_former_members(config, config_path), Path(directory) / 'cache.json')
             server = create_server(dashboard, 0)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
                 with patch('frce_dashboard.launch.subprocess.Popen') as spawn:
-                    one = ensure_service(ROOT / 'config.json', server.server_port, open_browser=False)
-                    two = ensure_service(ROOT / 'config.json', server.server_port, open_browser=False)
+                    one = ensure_service(config_path, server.server_port, open_browser=False)
+                    two = ensure_service(config_path, server.server_port, open_browser=False)
                     self.assertEqual(one, two)
                     self.assertEqual(one, f'http://127.0.0.1:{server.server_port}')
                     spawn.assert_not_called()
+                local.unlink()
+                updated = Dashboard(with_former_members(config, config_path), dashboard.cache_path)
+                self.addCleanup(updated.close)
+                self.assertNotEqual(updated.config_id, dashboard.config_id)
+                self.assertEqual(updated.storage.path, dashboard.storage.path)
+                found, _ = find_service(updated.config_id, dashboard.snapshot()['build_id'], server.server_port)
+                self.assertIsNone(found)
             finally:
                 server.shutdown(); server.server_close(); thread.join(); dashboard.close()
 

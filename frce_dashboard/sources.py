@@ -7,7 +7,7 @@ import json
 import threading
 import time
 
-from . import usage_history
+from . import lab_slurm, usage_history
 from .collector import collect_ssh, merge_reading
 from .slurm import normalize_nodes, normalize_jobs, normalize_policy, payload_rows
 from .beegfs import (parse_pools, parse_targets, parse_nodes, parse_mirrors, parse_quota,
@@ -17,7 +17,7 @@ from .member_quota import member_probe_argv, parse_member_quota
 from .project_hints import project_hints_argv, parse_project_hints
 
 
-JOB_FIELDS = {'jobs': 'own', 'cryosparc_jobs': 'cryosparc'}
+JOB_FIELDS = {'jobs': 'own', 'cryosparc_jobs': 'cryosparc', 'lab_jobs': 'lab'}
 
 
 class Sources:
@@ -47,6 +47,7 @@ class Sources:
                     management='management', mirrors='mirror_groups', mount='mount').items()}
             elif group == 'quotas':
                 candidates['members_1'] = data.get('members_1')
+                candidates['members_2'] = data.get('members_2')
                 candidates['project_hints'] = data.get('project_hints')
                 for pool, scopes in data.get('pools', {}).items():
                     if scopes.get('you') is not None and scopes.get('service') is not None:
@@ -64,9 +65,12 @@ class Sources:
         if group == 'compute':
             return [('nodes', ['scontrol', '--json', 'show', 'nodes']),
                     ('jobs', ['squeue', '--json', f'--user={account}']),
-                    ('cryosparc_jobs', ['squeue', '--json', f"--user={self.config['service_account']}"])]
+                    ('cryosparc_jobs', ['squeue', '--json', f"--user={self.config['service_account']}"]),
+                    ('lab_jobs', lab_slurm.lab_queue_argv(self.config))]
         if group == 'history':
             return [('history', usage_history.history_argv(account))]
+        if group == 'lab_history':
+            return [('lab_history', lab_slurm.lab_history_argv(self.config))]
         if group == 'policy':
             return [('partitions', ['scontrol', '--json', 'show', 'partitions']),
                     ('qos', ['sacctmgr', '-nP', 'show', 'qos', 'format=Name,MaxTRESPU,MaxJobsPU,Flags']),
@@ -90,14 +94,14 @@ class Sources:
                 prefix = base + ['--getquota', f'--storagepoolid={pool}']
                 commands.extend([(f'users_{pool}', prefix + ['--uid', '--list', f"{account},{self.config['service_account']}", '--csv']),
                                  (f'group_{pool}', prefix + ['--gid', self.config['lab_group'], '--csv'])])
-            commands.append(('members_1', member_probe_argv(self.config, base)))
+            commands.extend((f'members_{pool}', member_probe_argv(self.config, base, pool)) for pool in (1, 2))
             commands.append(('project_hints', project_hints_argv(self.config['beegfs_path'])))
             return commands
         raise ValueError('Unknown collector')
 
     def _fetch(self, group, commands):
         deadline = time.monotonic() + 28
-        default = self.config['hosts']['compute' if group in ('compute', 'policy', 'history') else 'storage']
+        default = self.config['hosts']['compute' if group in ('compute', 'policy', 'history', 'lab_history') else 'storage']
         hosts = {row['id']: row['host'] for row in self.config['locations']} if group == 'filesystems' else {}
         batches = {}
         for key, argv in commands:
@@ -124,6 +128,8 @@ class Sources:
 
     def _parse(self, group, key, text):
         if group == 'compute':
+            if key == 'lab_jobs':
+                return lab_slurm.normalize_lab_queue(text, self.config)
             payload = json.loads(text)
             if key == 'nodes':
                 return normalize_nodes(payload)
@@ -150,7 +156,7 @@ class Sources:
                            mirrors=parse_mirrors, mount=parse_filesystem)
             return parsers[key](text)
         elif group == 'quotas':
-            if key == 'members_1':
+            if key in ('members_1', 'members_2'):
                 return parse_member_quota(text, self.config)
             if key == 'project_hints':
                 return parse_project_hints(text, self.config['beegfs_path'])
@@ -162,21 +168,28 @@ class Sources:
     def __call__(self, group):
         commands = self.commands(group)
         fresh = self._fetch(group, commands)
-        if group == 'history':
+        if group in ('history', 'lab_history'):
             # Keep the raw allocation report out of both source caches. The
             # dashboard retains the previous daily aggregate if this fails.
-            result = fresh['history']
+            result = fresh[group]
+            label = 'Personal' if group == 'history' else 'Lab'
             if result['timed_out'] or result['exit_code'] or result['stderr'].strip():
                 problem = 'timed out' if result['timed_out'] else 'failed'
                 return dict(data=None, collection_state='error',
-                            diagnostics=[f'Personal accounting query {problem}'])
+                            diagnostics=[f'{label} accounting query {problem}'])
             try:
-                data = usage_history.normalize_history(result['stdout'], self.config['account'], result['observed_at'])
+                if group == 'lab_history':
+                    data = lab_slurm.normalize_lab_history(result['stdout'], self.config, result['observed_at'])
+                    skipped = sum(a['skipped'] for a in data['accounts'])
+                else:
+                    data = usage_history.normalize_history(result['stdout'], self.config['account'], result['observed_at'])
+                    skipped = data['skipped']
             except (ValueError, TypeError, KeyError, OverflowError):
-                return dict(data=None, collection_state='error', diagnostics=['Invalid personal accounting report'])
-            skipped = data['skipped']
+                return dict(data=None, collection_state='error', diagnostics=[f'Invalid {label.lower()} accounting report'])
             diagnostics = [f"Skipped {skipped} accounting record{'s' if skipped != 1 else ''}"] if skipped else []
-            return dict(data=data, collection_state='partial' if skipped else 'ok', diagnostics=diagnostics)
+            if data.get('unavailable_former'):
+                diagnostics.append(f"Former account history unavailable for {len(data['unavailable_former'])} accounts")
+            return dict(data=data, collection_state='partial' if diagnostics else 'ok', diagnostics=diagnostics)
         readings = self.readings.setdefault(group, {})
         observations = self.observations.setdefault(group, {})
         for key, result in fresh.items():
@@ -228,6 +241,7 @@ class Sources:
             elif group == 'quotas':
                 data = summarize_quotas(observations, self.config)
                 data['members_1'] = deepcopy(observations.get('members_1'))
+                data['members_2'] = deepcopy(observations.get('members_2'))
                 data['project_hints'] = deepcopy(observations.get('project_hints'))
                 diagnostics.extend(data.pop('diagnostics'))
             elif group == 'filesystems':

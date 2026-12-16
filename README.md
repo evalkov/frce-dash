@@ -2,19 +2,54 @@
 
 Double-click **[Open FRCE Dashboard.command](Open%20FRCE%20Dashboard.command)** to open the live dashboard on this Mac. It starts or reuses a private local service and opens your default browser. Use the launcher when reopening after a long break; a bookmarked URL alone cannot restart the service.
 
-The dashboard opens with your Slurm jobs and the Valkov lab's CryoSPARC jobs.
-Cluster availability, personal compute history, storage history, Pool 1 usage, storage
-locations and BeeGFS health follow.
+The dashboard opens with **Compute & storage by account**. The first row
+summarizes the lab. Select a name to filter the job list, CPU and GPU
+history, and BeeGFS storage chart together. Use **Whole lab** to reset.
+The table and the two history charts have independent time ranges.
+Cluster availability always covers the selected partitions.
+
+## Who is included
+
+The dashboard reads the configured FRCE group's current account list each
+time it checks jobs, accounting or quotas. It adds the configured owner and
+CryoSPARC once. Current members' personal jobs cover all partitions, even
+if their working directory is outside the lab. Service jobs require a lab
+path. Former members contribute to storage and historical compute when
+their identities and records can be verified. The live queue covers current
+accounts only.
+
+The optional `former-members.local.json` beside `config.json` holds verified
+former accounts. Git ignores this private file. For example, a fictitious
+entry would look like this.
+
+```json
+{
+  "account": "owner",
+  "group": "team",
+  "members": [
+    {"name": "alum", "id": 42, "label": "Former Member", "slurm_account": "alum"}
+  ]
+}
+```
+
+Use the configured owner and group, the former login and its verified
+numeric UID. Add `slurm_account` only for a verified Slurm account of the
+same name. This permits an accounting lookup after a login disappears.
+The dashboard checks the account, UID and lab folder before counting those
+records. Ambiguous identities are omitted. Relaunch after editing the file.
+The [lab view checks](docs/verification/lab-resources.md) describe coverage,
+the distinction between missing and empty results, and cache behavior.
 
 ## Jobs and compute availability
 
 **My jobs** covers the configured personal account across all partitions.
 **Lab CryoSPARC** shows jobs from the configured service account with
 a Slurm output, error log or working directory under `/mnt/beegfs/valkov`.
-Jobs without a lab path are omitted and counted separately. The two queue
-readings and the node inventory each retain their own observation time.
+Service jobs without a lab path are omitted and counted separately. Other
+members with jobs appear below these lists. Each queue check and the node
+inventory retain their own observation times.
 
-- Use **Active** or **Pending** to filter both lists. The account totals
+- Use **Active** or **Pending** to filter the lists. The account totals
   always show allocated resources. Pending rows show the request and the
   reason Slurm gives for waiting. Slurm can group pending array tasks.
 - Running rows show the job name, ID, partition, time since the recorded
@@ -34,13 +69,13 @@ For each GPU model, **Max on one node** shows the largest number of free
 devices on a single node and one node with that capacity. The model selector
 filters the GPU rows and **Node inventory**. Expand the inventory to see
 free GPUs, CPUs and scheduler memory together, sorted by free GPUs and then
-CPUs. Partition and model choices leave the two job lists unchanged.
+CPUs. Partition and model choices leave the job lists unchanged.
 See the [live Slurm and browser checks](docs/verification/lab-jobs.md).
 
-## My compute history
+## Compute history
 
-The charts cover your personal account across all partitions. The separate
-CryoSPARC service account is excluded. **3 months** shows weekly totals
+The charts initially show the lab across all partitions. Select your own
+name to see personal allocations alone. **3 months** shows weekly totals
 from the same date three calendar months ago through the latest check.
 Weeks begin on Monday and boundary weeks can be partial. **30 days** and
 **7 days** show daily totals. All date boundaries use Eastern time.
@@ -73,10 +108,12 @@ last reading each day. **30 days** and **3 months** extend the daily view.
 **24 hours** shows the current hour and the preceding 23 hours. Times are
 Eastern. The current hour and current day are partial.
 
-- For BeeGFS Pool 1 and Pool 2, switch between your account, CryoSPARC
-  and the lab group. These are separate ownership measurements. The lab
-  group can overlap the two accounts and differs from the subtotal of
-  reported lab accounts below the chart.
+- For BeeGFS Pool 1 and Pool 2, choose **Lab accounts**, an individual,
+  CryoSPARC or **Lab group · GID**. The group can overlap individual
+  accounts and is measured separately. The lab subtotal compares only
+  readings with the same set of reported usernames and UIDs in that pool.
+  Individual histories can start earlier. If only Pool 2 has a current
+  reading for a selected member, the chart opens there.
 - **BeeGFS · all pools** covers all users. **FRCE home** shows capacity
   usage reported at your home directory. Shared scratch, Cryo-EM, RNABL
   work and RNABL GRID-SPE show whole-share usage, including other users.
@@ -104,8 +141,9 @@ start without any saved readings.
 
 **Lab accounts** shows the Pool 1 space owned by the lab accounts BeeGFS
 reported, including CryoSPARC when available. It checks the configured owner's
-account, the service account and the lab group's listed members in a single
-query. The count beside the subtotal shows coverage. An omitted account has
+account, the service account and the lab group's listed members together.
+Former accounts are checked separately by UID. The count beside the
+subtotal shows coverage. An omitted account has
 unknown usage. If the member check fails, an independent current reading for
 the owner and service account can supply a narrower subtotal.
 
@@ -302,8 +340,8 @@ The [10 December quota assessment](docs/quota-assessment-2026-12-10.md) establis
 
 | Source | Visible-page refresh cadence |
 | --- | --- |
-| Both Slurm job queues and node availability | 60 seconds |
-| Personal CPU and GPU history | 1 hour |
+| Lab job queues and node availability | 60 seconds |
+| Personal and lab CPU and GPU history | 1 hour |
 | BeeGFS targets and health | 120 seconds |
 | Filesystem locations | 120 seconds |
 | BeeGFS ownership quotas and directory changes | 300 seconds |
@@ -350,7 +388,7 @@ removed after it finishes. Progress and cancellation files are also private.
 
 The private snapshot includes current job names, assigned devices and folder paths.
 It excludes raw queue responses, command lines, SSH keys and session tokens.
-Personal compute history stores daily sums and GPU model totals. Raw
+Compute history stores daily sums and GPU model totals per account. Raw
 accounting rows are discarded. Reopening the page reuses the saved series.
 Manual refreshes and retries can request history once every five minutes.
 Logs contain local startup and error information. An optional

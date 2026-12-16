@@ -16,7 +16,8 @@ from .storage_history import StorageHistory
 
 
 APP_ID = 'frce-dashboard-v1'
-GROUPS = ('compute', 'beegfs', 'quotas', 'filesystems', 'policy', 'history')
+ACCOUNTING = ('lab_history', 'history')
+GROUPS = ('compute', 'beegfs', 'quotas', 'filesystems', 'policy', *ACCOUNTING)
 HISTORY_CADENCE = 3600
 HISTORY_COOLDOWN = 300
 STORAGE_ERRORS = (OSError, sqlite3.Error, ValueError, TypeError, KeyError, OverflowError)
@@ -40,6 +41,9 @@ class Dashboard:
     def __init__(self, config: dict, cache_path: Path, collect=None, clock=time.monotonic):
         self.config, self.cache_path, self.clock = config, cache_path, clock
         self.config_id = configuration_id(config)
+        # A changed private roster must invalidate the service and its snapshot.
+        # Retain storage history, keyed separately by each account and UID.
+        self.storage_id = configuration_id({k: v for k, v in config.items() if k != 'former_members'})
         self.collect = collect or (lambda group: dict(data=None, collection_state='unavailable',
                                                        diagnostics=['Collector is not connected yet.']))
         self.lock = threading.RLock()
@@ -54,13 +58,13 @@ class Dashboard:
                               pool_labels=config['pool_labels'],
                               capacity_thresholds=config['capacity_thresholds'], sections={})
         for group in GROUPS:
-            host = config['hosts']['compute' if group in ('compute', 'policy', 'history') else 'storage']
+            host = config['hosts']['compute' if group in ('compute', 'policy', *ACCOUNTING) else 'storage']
             if group == 'filesystems':
                 host = ', '.join(sorted({row['host'] for row in config['locations']}))
             self._snapshot['sections'][group] = dict(
                 collection_state='unavailable', last_attempt_at=None, last_success_at=None,
                 duration_ms=None, source=host,
-                cadence_seconds=HISTORY_CADENCE if group == 'history' else config['cadence'][group],
+                cadence_seconds=HISTORY_CADENCE if group in ACCOUNTING else config['cadence'][group],
                 refreshing=False, data=None, diagnostics=[])
         try:
             saved = json.loads(cache_path.read_text())
@@ -71,22 +75,24 @@ class Dashboard:
                         self._snapshot['sections'][group].update(section, refreshing=False)
         except (OSError, ValueError, TypeError):
             pass
-        self.storage = StorageHistory(cache_path, self.config_id, config)
+        self.storage = StorageHistory(cache_path, self.storage_id, config)
         self._storage_lock = threading.Lock()
         self._storage_days = {}
         self._storage_hours = {}
         self._storage_errors = set()
         self._import_accounts(self._snapshot['sections']['quotas']['data'] or {})
         self._update_storage()
-        # Reconstruct the cooldown for the large accounting query only. Live
-        # sections can refresh immediately on a newly started dashboard.
-        history = self._snapshot['sections']['history']
+        for group in ACCOUNTING:
+            self._restore_cooldown(group)
+
+    def _restore_cooldown(self, group):
+        history = self._snapshot['sections'][group]
         saved_at = (history.get('last_success_at') if history['collection_state'] in ('ok', 'partial')
                     else history.get('last_attempt_at'))
         if isinstance(saved_at, str):
             try:
                 age = datetime.now(timezone.utc) - datetime.fromisoformat(saved_at.replace('Z', '+00:00'))
-                self.attempts['history'] = clock() - max(0, age.total_seconds())
+                self.attempts[group] = self.clock() - max(0, age.total_seconds())
             except (TypeError, ValueError):
                 pass
 
@@ -125,6 +131,11 @@ class Dashboard:
                 self._storage_hours = hours
                 self._storage_errors.discard('read')
                 self._storage_errors.discard(group)
+                if group == 'quotas':
+                    if self.storage.member_import_failed:
+                        self._storage_errors.add('member_import')
+                    else:
+                        self._storage_errors.discard('member_import')
 
     def touch(self) -> None:
         self.last_seen = self.clock()
@@ -137,10 +148,10 @@ class Dashboard:
         started = []
         with self.lock:
             now = self.clock()
-            for group in sorted(groups, key=lambda name: name == 'history'):
+            for group in sorted(groups, key=lambda name: name in ACCOUNTING):
                 section = self._snapshot['sections'][group]
                 age = now - self.attempts.get(group, -float('inf'))
-                if group == 'history':
+                if group in ACCOUNTING:
                     retry = section['collection_state'] in ('error', 'unavailable')
                     interval = HISTORY_COOLDOWN if force or retry else HISTORY_CADENCE
                 else:
@@ -162,7 +173,7 @@ class Dashboard:
                 raise ValueError('Invalid normalized collector response')
             if group == 'quotas' and result.get('data') is not None:
                 self._import_accounts(result['data'])
-                result['data']['usage_1'] = account_usage(result['data'], self.cache_path, self.config_id)
+                result['data']['usage_1'] = account_usage(result['data'], self.cache_path, self.storage_id)
             if (group in ('quotas', 'filesystems') and result['collection_state'] in ('ok', 'partial')
                     and result.get('data')):
                 self._update_storage(group, result['data'])
@@ -187,7 +198,7 @@ class Dashboard:
                             check['state'] = 'cached'
                         check.setdefault('notes', []).append('Previous values retained after an incomplete refresh')
                 section['data']['checks'] = updates
-            if group == 'history' and result.get('data') is not None:
+            if group in ACCOUNTING and result.get('data') is not None:
                 section['last_success_at'] = result['data'].get('observed_at') or datetime.now(timezone.utc).isoformat()
             elif result['collection_state'] == 'ok':
                 section['last_success_at'] = datetime.now(timezone.utc).isoformat()

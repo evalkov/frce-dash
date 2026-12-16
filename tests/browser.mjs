@@ -250,6 +250,11 @@ function historyReading(account,observed_at) {
 }
 function freshFixture(snapshot) {
   const copy=structuredClone(snapshot), now=new Date().toISOString();
+  copy.sections.compute.data.lab=null;
+  if(copy.sections.compute.data.checks) delete copy.sections.compute.data.checks.lab_jobs;
+  if(copy.sections.lab_history) copy.sections.lab_history.data=null;
+  copy.sections.quotas.data.members_1=null;
+  copy.sections.quotas.data.members_2=null;
   copy.account='Browser test fixture';
   copy.service_account='fixture-cryosparc';
   copy.sections.history={...copy.sections.history,cadence_seconds:3600,data:historyReading(copy.account,now)};
@@ -699,6 +704,97 @@ try {
     await selectTrend('you');
     await selectTrend('7d');
   }
+  // Lab fixtures are isolated from both real membership and the owner-only cases.
+  {
+    fixture=freshFixture(baseline);
+    const now=new Date().toISOString(), gib=1024**3;
+    const members=[{name:fixture.account,id:101,label:'You'},{name:fixture.service_account,id:202,label:'CryoSPARC'},
+      {name:'demo1',id:303,label:'Demo One'},{name:'demo2',id:404,label:'Demo Two'}];
+    const demoJobs={...jobReadings('demo1',fixture.service_account).own,id:303};
+    demoJobs.rows=demoJobs.rows.map((row,index)=>({...row,id:30100+index,name:index ? 'Demo1 pending fixture' : 'Demo1 running fixture',
+      folder:rootPath+'/demo1/run',folder_source:'workdir',workdir:rootPath+'/demo1/run'}));
+    const emptyJobs={id:404,account:'demo2',cpus:0,gpus:0,running_records:0,pending_records:0,rows:[],excluded_records:0};
+    fixture.sections.compute.data.lab={members,accounts:[demoJobs,emptyJobs]};
+    fixture.sections.compute.data.checks.lab_jobs={state:'ok',last_success_at:now,last_attempt_at:now,error:null};
+    const readings=members.slice(1).map((member,index)=>{
+      const multiplier=index===2 ? 0 : index+2;
+      const reading=historyReading(member.name,now);
+      return {...reading,id:member.id,records:multiplier ? 92 : 0,allocations:multiplier ? 92 : 0,
+        days:reading.days.map(day=>({...day,gpu_seconds:day.gpu_seconds*multiplier,cpu_seconds:day.cpu_seconds*multiplier,
+          models:multiplier ? {l40s:day.gpu_seconds*multiplier} : {}}))};
+    });
+    fixture.sections.history.data.records=92;
+    fixture.sections.lab_history={...fixture.sections.history,data:{members,accounts:readings,excluded_records:2,observed_at:now}};
+    const poolValues={'1':{'101':10,'202':20,'303':30},'2':{'101':100,'202':200,'303':300,'404':400}};
+    fixture.storage_history={};
+    fixture.storage_hours={};
+    for(const [pool,values] of Object.entries(poolValues)) {
+      const rows=members.filter(member=>values[member.id]!=null).map(member=>({name:member.name,id:member.id,used_bytes:String(values[member.id]*gib)}));
+      fixture.sections.quotas.data['members_'+pool]={members:members.map(({name,id})=>({name,id})),rows,requested:members.length,
+        missing:members.length-rows.length};
+      fixture.sections.quotas.data.checks['members_'+pool]={state:'ok',last_success_at:now,last_attempt_at:now,error:null};
+      for(const row of rows) fixture.storage_history[`member-${pool}-${row.id}`]=fixture.sections.history.data.days.slice(-7).map(({date})=>({
+        date,first_at:date===fixture.sections.history.data.end ? now : date+'T15:00:00Z',observed_at:date===fixture.sections.history.data.end ? now : date+'T20:00:00Z',
+        first_bytes:row.used_bytes,used_bytes:row.used_bytes,min_bytes:row.used_bytes,max_bytes:row.used_bytes,count:1}));
+    }
+    const number=async id=>{
+      const text=await evaluate(`document.getElementById(${JSON.stringify(id)})?.textContent || ''`);
+      return Number(text.replaceAll(',','').match(/[0-9]+(?:\.[0-9]+)?/)?.[0]);
+    };
+    const size=async id=>{
+      const text=await evaluate(`document.getElementById(${JSON.stringify(id)})?.textContent || ''`);
+      const match=text.replaceAll(',','').match(/([0-9]+(?:\.[0-9]+)?)\s*(B|KiB|MiB|GiB|TiB)\b/);
+      return match ? Number(match[1])*1024**['B','KiB','MiB','GiB','TiB'].indexOf(match[2]) : null;
+    };
+    const selectLab=async id=>{
+      await click('#lab-'+id);
+      await until(`document.getElementById('lab-${id}').getAttribute('aria-pressed')==='true'`);
+    };
+    await send('Page.reload');
+    await until("document.getElementById('lab-member-demo1') && document.getElementById('lab-all').getAttribute('aria-pressed')==='true'");
+    assert.equal(await evaluate("document.getElementById('lab-3m').getAttribute('aria-pressed')"),'true');
+    assert.equal(await number('lab-total-gpu-hours'),25668,'Lab history counts own, service and each other member exactly once');
+    assert.equal(await number('lab-total-cpu-hours'),51336);
+    assert.equal(await size('lab-total-pool-1'),60*gib,'Unreported member quota remains outside the reported subtotal');
+    assert.equal(await size('lab-total-pool-2'),1000*gib);
+    assert.equal(await evaluate("document.getElementById('jobs-member-demo1').textContent.includes('Demo1 running fixture')"),true);
+    const detailHours=await number('history-gpu-total');
+    await selectLab('7d');
+    assert.equal(await number('lab-total-gpu-hours'),3738);
+    assert.equal(await number('lab-total-cpu-hours'),7476);
+    assert.equal(await number('history-gpu-total'),detailHours,'Lab summary range must not change detailed history range');
+    await selectLab('30d');
+    assert.equal(await number('lab-total-gpu-hours'),13950);
+    assert.equal(await number('lab-total-cpu-hours'),27900);
+    await selectLab('3m');
+    await evaluate("document.getElementById('lab-member-demo1').focus()");
+    await key('Enter');
+    await until("document.getElementById('lab-member-demo1').getAttribute('aria-pressed')==='true'");
+    const selectedJobs=await evaluate("document.getElementById('jobs-content').innerText");
+    assert(selectedJobs.includes('Demo1 running fixture') && selectedJobs.includes('Demo1 pending fixture'));
+    assert(!selectedJobs.includes(unsafeJobName) && !selectedJobs.includes('CryoSPARC refinement'),'Member selection isolates its jobs');
+    assert.equal(await number('history-gpu-total'),12834);
+    assert.equal(await size('trends-current'),30*gib,'Member selection uses its saved Pool 1 series');
+    await selectLab('member-demo2');
+    assert.equal(await number('history-gpu-total'),0,'A successful account history with no records is zero usage');
+    assert.equal(await size('trends-current'),400*gib,'Open the reported pool for an account with only Pool 2 data');
+    assert.equal(await evaluate("document.getElementById('trends-pool-2').getAttribute('aria-pressed')"),'true');
+    await click('#trends-pool-1');
+    assert.match(await evaluate("document.getElementById('trends-panel').textContent"),/No readings/i);
+    await selectLab('member-demo2');
+    assert.equal(await size('trends-current'),400*gib,'Reselecting an account returns to its reported pool');
+    await selectLab('all');
+    assert.equal(await number('history-gpu-total'),25668,'All members restores the lab history');
+    assert.equal(await evaluate("document.getElementById('jobs-content').innerText.includes('Demo1 running fixture') && document.getElementById('jobs-content').innerText.includes('CryoSPARC refinement')"),true);
+    await viewport(320,900);
+    assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'Lab dashboard overflows at 320px');
+    await viewport(1440,900);
+    fixture=freshFixture(baseline);
+    await send('Page.reload');
+    await until(`document.getElementById('jobs-personal')?.innerText.includes(${JSON.stringify(unsafeJobName)})`);
+    await until("document.querySelector('#project-content .folder-link')");
+    assert.equal(await evaluate("document.getElementById('jobs-member-demo1')"),null,'Restoring the owner-only fixture removes lab member details');
+  }
   assert.match(await evaluate("document.querySelector('#usage-accounts').innerText"),/3.0 TiB[\s\S]*2 of 3[\s\S]*\+1.0 GiB[\s\S]*CryoSPARC[\s\S]*—/);
   assert.match(await evaluate("document.querySelector('#project-content').innerText"),/Partial[\s\S]*1.0 GiB/);
   assert.equal(await evaluate("document.querySelector('#project-content').innerText.includes('+1.0 GiB')"),false);
@@ -1083,6 +1179,7 @@ try {
     fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return','background opt-in and due continuation','background stop while waiting and running','hidden-tab authentication race','stop during continuation authentication','verified and cached background measurements','saved owner reconciliation','personal and CryoSPARC job rows','job GPU devices and folder provenance','literal unsafe job names and paths','keyboard job state filters','empty versus unavailable job readings','job readings without node availability','cached and legacy job readings','responsive jobs layout'],
     historyFixtures:['92 consecutive personal days','three-month and shorter-range hour totals','weekly and daily buckets','one accessible shared date cursor','keyboard date and synchronized resource detail','cached history after failed refresh','unavailable history remains unknown','successful zero-hour reading','narrow weekly and daily graphics'],
     storageHistoryFixtures:['seven Eastern calendar dates and older reading','range-specific first-to-last growth','independent owner and pool scopes','decreasing service usage','network shares','calendar cursor through missing day','cached source retains measured values','missing series stays unknown','320px storage history'],
+    labFixtures:['isolated membership','nonduplicated lab compute and quota totals','independent lab history ranges','keyboard member selection','member jobs and history and storage','zero history versus missing member quota','all-member reset','responsive recovery'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));

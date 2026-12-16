@@ -165,7 +165,7 @@ function dailyTable({shown,models}) {
   const rows=[...shown].reverse().map(d=>[fullDate.format(date(d.date)),hours(d.gpu_seconds),
     hours(d.cpu_seconds),...models.map(key=>hours(d.models[key] || 0))]);
   return disclosure('history-days','Daily breakdown',
-    table(['Date (ET)','GPU-hours','CPU-hours',...models.map(key=>modelName(key)+' hours')],rows,'Daily personal allocations in hours'));
+    table(['Date (ET)','GPU-hours','CPU-hours',...models.map(key=>modelName(key)+' hours')],rows,'Daily allocations in hours'));
 }
 
 function draw(data,view) {
@@ -177,12 +177,14 @@ function draw(data,view) {
   const keys=el('div',{class:'hist-keys hist-legend'},
     models.length ? [el('span',{},'GPU-hours by model'),models.map(key=>modelKey(key,total.models[key]))] : 'No GPU time recorded in this period.');
   const notes=el('p',{class:'hist-notes help'},
-    'Based on your Slurm job records. Four GPUs assigned for two hours count as eight GPU-hours. ',
+    'Four GPUs assigned for two hours count as eight GPU-hours. ',
+    data.records===0 ? 'Slurm returned no matching records in this window. ' : '',
     data.first_record_date && data.first_record_date>total.start ?
       'First recorded allocation in this window on '+label(data.first_record_date)+'.' : '');
   const warnings=[];
   if(data.skipped) warnings.push(`Incomplete accounting. Slurm returned ${count(data.skipped)} unusable records over three months.`);
   if(data.estimated) warnings.push(`Time for ${count(data.estimated)} allocations was distributed proportionally across dates.`);
+  if(data.coverage) warnings.push(data.coverage);
   const content=document.getElementById('history-content');
   const open=document.getElementById('history-days')?.open;
   content.replaceChildren(...warnings.map(note=>el('p',{class:'warning-text help'},note)),

@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 import webbrowser
 
-from .collector import atomic_json, load_config
+from .collector import atomic_json, load_config, with_former_members
 from .launch import CACHE_DIR, ensure_service
 from .server import create_server, run_server
 from .service import Dashboard
@@ -31,8 +31,9 @@ def main():
                              idle_seconds=args.idle_seconds, cache_path=args.cache))
         return
     config = load_config(args.config)
-    sources = Sources(config)
-    dashboard = Dashboard(config, args.cache, collect=sources)
+    roster_config = with_former_members(config, args.config)
+    sources = Sources(roster_config)
+    dashboard = Dashboard(roster_config, args.cache, collect=sources)
     sources.seed(dashboard.snapshot()['sections'])
     folders = None
     try:

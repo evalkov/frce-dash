@@ -9,7 +9,7 @@ import sys
 import time
 import webbrowser
 
-from .collector import load_config
+from .collector import load_config, with_former_members
 from .service import APP_ID, configuration_id, project_build
 
 
@@ -69,7 +69,8 @@ def ensure_service(config_path: Path, first_port: int = 8765, open_browser: bool
     if not 1024 <= first_port <= 65535:
         raise ValueError('Launcher port must be between 1024 and 65535')
     config_path = config_path.resolve()
-    config_id, build_id = configuration_id(load_config(config_path)), project_build()
+    config = with_former_members(load_config(config_path), config_path)
+    config_id, build_id = configuration_id(config), project_build()
     url, port = find_service(config_id, build_id, first_port)
     if not url:
         if port is None:

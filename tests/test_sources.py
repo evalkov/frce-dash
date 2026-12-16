@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from frce_dashboard.collector import load_config
+from frce_dashboard.lab_slurm import lab_queue_argv
 from frce_dashboard.service import Dashboard
 from frce_dashboard.sources import Sources
 
@@ -31,7 +32,10 @@ class SourceTests(unittest.TestCase):
     def test_malformed_success_preserves_previous_value_and_timestamp(self, ssh):
         node = dict(name='test-node', state=['IDLE'], cpus=8, alloc_cpus=0, effective_cpus=8,
                     real_memory=1000, alloc_memory=0, tres='cpu=8', tres_used='cpu=0', gres='', gres_used='')
+        roster = [dict(name=self.config[k], id=i, label=self.config[k])
+                  for i, k in enumerate(('account','service_account'), 1)]
         good = dict(nodes=response(json.dumps({'nodes': [node]})), jobs=response('{"jobs":[]}'),
+                    lab_jobs=response(json.dumps(dict(members=roster, stdout='{"jobs":[]}'))),
                     cryosparc_jobs=response('{"jobs":[]}'))
         ssh.return_value = good
         self.assertEqual(self.sources('compute')['collection_state'], 'ok')
@@ -86,7 +90,7 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(result['collection_state'], 'partial')
 
     @patch('frce_dashboard.sources.collect_ssh')
-    def test_compute_batch_uses_two_fixed_account_queries_and_filters_before_caching(self, ssh):
+    def test_compute_batch_uses_configured_accounts_and_group_and_filters_before_caching(self, ssh):
         config = dict(self.config, account='alice', service_account='labsvc', beegfs_path='/lab')
         sources = Sources(config)
         ssh.return_value = dict(
@@ -124,7 +128,8 @@ class SourceTests(unittest.TestCase):
         self.assertEqual({task['key']:task['argv'] for task in tasks},
                          {'nodes':['scontrol','--json','show','nodes'],
                           'jobs':['squeue','--json','--user=alice'],
-                          'cryosparc_jobs':['squeue','--json','--user=labsvc']})
+                          'cryosparc_jobs':['squeue','--json','--user=labsvc'],
+                          'lab_jobs':lab_queue_argv(config)})
 
     @patch('frce_dashboard.sources.collect_ssh')
     def test_each_queue_keeps_its_own_timestamp_and_snapshot_across_errors_and_restart(self, ssh):

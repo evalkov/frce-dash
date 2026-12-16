@@ -1,0 +1,75 @@
+#lab-panel {scroll-margin-top: 12px;}
+#lab-panel .panel-heading {align-items: center; padding-bottom: 12px; flex-wrap: wrap;}
+#lab-panel .panel-heading .help {margin-top: 3px;}
+.lab-summary,.lab-summary nav,.lab-coverage,#lab-stamp {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px;
+}
+.lab-summary {
+  padding: 10px 24px; justify-content: space-between; background: var(--bg);
+  border-block: 1px solid var(--line); font-size: 13px;
+}
+.lab-summary nav {gap: 4px 12px;}
+.lab-summary a {text-underline-offset: 3px;}
+#lab-table {margin: 0 16px;}
+#lab-table table {font-size: 13px; min-width: 945px; border-collapse: separate; border-spacing: 0;}
+#lab-table :is(td,th) {text-align: right; padding: 6px 10px; vertical-align: middle; white-space: nowrap;}
+#lab-table th:first-child {text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 1;}
+#lab-table thead tr:first-child th {font-size: 12px; text-align: center; padding-top: 12px; color: var(--ink);}
+#lab-table thead tr:first-child th:first-child {text-align: left;}
+#lab-table thead tr:first-child th:nth-child(3) {color: var(--blue);}
+#lab-table thead tr:first-child th:nth-child(4) {color: var(--teal);}
+#lab-table thead tr:first-child th:not(:first-child),
+#lab-table tr:not(:first-child) :is(td,th):is(:nth-child(2),:nth-child(6),:nth-child(8)),
+#lab-table .lab-total td:is(:nth-child(2),:nth-child(6),:nth-child(8)) {border-left: 1px solid var(--line);}
+#lab-table tbody th {padding: 0 6px; border-bottom: 1px solid var(--line);}
+#lab-table tbody tr:last-child th {border-bottom: 0;}
+#lab-table tbody th button {
+  display: flex; align-items: center; gap: 8px; background: transparent; border: 0;
+  padding: 7px 4px; width: 100%; text-align: left; color: var(--ink); font-size: 13px;
+}
+#lab-table tbody th button:hover {color: var(--blue); text-decoration: underline;}
+#lab-table :is(th button, .lab-hours) small {color: var(--muted); font-weight: 500;}
+#lab-table .lab-selected > * {background: var(--soft-blue);}
+#lab-table .lab-selected > th:first-child {background: var(--soft-blue); box-shadow: inset 3px 0 var(--blue);}
+#lab-table tbody th button[aria-pressed=true] {color: var(--blue); font-weight: 650;}
+#lab-table .lab-total > * {font-size: 14px; font-weight: 650; padding-block: 8px;}
+#lab-table .lab-total th button {font-weight: 650; padding-block: 2px;}
+.lab-idle,.lab-missing {color: var(--muted);}
+.lab-missing {font-size: 11px;}
+.lab-busy {font-weight: 600;}
+.lab-hours {position: relative; width: 13%;}
+.lab-hours i {position: absolute; left: 0; top: 18%; height: 64%; border-radius: 0 3px 3px 0; background: var(--blue); opacity: .13;}
+.lab-hours.cpu i {background: var(--teal);}
+.lab-hours span {position: relative;}
+.lab-used {width: 15%;}
+.lab-used small {display: inline-block; width: 78px; color: var(--muted); font-size: 11px; font-weight: 500;}
+.lab-used small.more {color: var(--amber);}
+.lab-used small.less {color: var(--teal);}
+.lab-foot {padding: 12px 24px 16px; border-top: 1px solid var(--line); display: grid; gap: 4px;}
+.lab-foot.help {font-size: 12px;}
+.lab-coverage strong {color: var(--ink); font-weight: 600;}
+#lab-stamp {margin-top: 2px;}
+#jobs-account,#history-account,#trends-owner {max-width: 100%; min-width: 0; font-size: 13px; padding: 6px 10px; font-weight: 550;}
+#trends-owner {width: 100%; margin: 4px 0 8px;}
+#history-controls {display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 5px 12px; max-width: 100%;}
+#history-picker {min-width: 0;}
+#history-stamp {flex-basis: 100%;}
+#history-title {overflow-wrap: anywhere;}
+@media(max-width:900px) {
+  #history-controls {justify-content: start;}
+  #history-stamp {text-align: left;}
+  #lab-table {margin: 0 8px;}
+  #lab-table th:first-child {max-width: 164px; white-space: normal;}
+  #lab-table tbody th button {flex-wrap: wrap; gap: 0 6px; overflow-wrap: anywhere;}
+}
+@media(max-width:600px) {
+  .lab-summary,.lab-foot {padding-inline: 16px;}
+  #lab-panel .job-options button {font-size: 12px;}
+  #lab-table table {min-width: 850px; font-size: 12px;}
+  #lab-table th:first-child {width: 119px;}
+  #lab-table :is(td,th) {padding-inline: 6px;}
+  #lab-table tbody th button {font-size: 12px; line-height: 1.25; min-height: 36px;}
+  #lab-table th:first-child {box-shadow: inset -1px 0 var(--line);}
+  #lab-table .lab-total > * {font-size: 12px;}
+  .lab-summary .help::after {content: ' Scroll across for storage.';}
+}

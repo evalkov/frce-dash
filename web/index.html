@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/dashboard.css">
   <link rel="stylesheet" href="/history.css">
   <link rel="stylesheet" href="/trends.css">
+  <link rel="stylesheet" href="/lab.css">
   <script type="module" src="/dashboard.js"></script>
 </head>
 <body>
@@ -22,6 +23,9 @@
     <div id="notice" role="status" aria-live="polite"></div>
     <section id="overview" class="overview" aria-label="At a glance"><p class="empty">Loading the latest readings…</p></section>
     <div id="attention" class="attention" aria-label="Items needing attention"></div>
+    <section class="panel" id="lab-panel" aria-labelledby="lab-title">
+      <h2 class="empty" id="lab-title">Checking lab accounts…</h2>
+    </section>
     <section class="panel" id="jobs-panel" aria-labelledby="jobs-title">
       <div id="jobs-content"><h2 id="jobs-title" class="empty">Checking Valkov lab jobs…</h2></div>
     </section>
@@ -35,11 +39,12 @@
     <section class="panel" id="history-panel" aria-labelledby="history-title">
       <div class="panel-heading">
         <div>
-          <p class="eyebrow">PERSONAL · SLURM</p>
+          <p class="eyebrow">ALLOCATED TIME · SLURM</p>
           <h2 id="history-title">My compute history</h2>
           <p id="history-scope" class="help"></p>
         </div>
         <div id="history-controls">
+          <div id="history-picker"></div>
           <div class="job-options" role="group" aria-label="History date range">
             <button type="button" id="history-7d" aria-pressed="false">7 days</button>
             <button type="button" id="history-30d" aria-pressed="false">30 days</button>

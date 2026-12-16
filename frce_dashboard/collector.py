@@ -119,6 +119,20 @@ def atomic_json(path: Path, data: dict) -> None:
             temporary.unlink()
 
 
+def with_former_members(config, path):
+    """Apply a private, group-specific list without changing storage cache identity."""
+    local = path.with_name('former-members.local.json')
+    if not local.is_file():
+        return config
+    payload = json.loads(local.read_text())
+    if payload.get('group') != config['lab_group'] or payload.get('account') != config['account']:
+        return config
+    from .lab_slurm import _former
+    merged = dict(config, former_members=payload['members'])
+    _former(merged)
+    return merged
+
+
 def load_config(path: Path) -> dict:
     config = json.loads(path.read_text())
     hosts = [*config['hosts'].values(), *(row['host'] for row in config['locations'])]

@@ -3,23 +3,28 @@ import {computeSummary, renderCompute} from './compute.js';
 import {jobOverview, renderJobs, readingStatus} from './jobs.js';
 import {renderHistory, updateHistoryAge} from './history.js';
 import {renderTrends, updateTrendsAge} from './trends.js';
+import {labModel, chartHistory, accountPicker, renderLab, updateLabAge} from './lab.js';
 import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, startUsageViews, updateUsageAge} from './storage.js';
 import {startFolders} from './folders.js';
 
 let token = null, status = null, pending = false, signature = '';
 let serviceOnline = false, reading = null;
-let view = null;
+let view = null, displayedHistory = null;
 const byId = id => document.getElementById(id);
 
-function render() {
+function render(resetAccount=false) {
   if (!status) return;
-  view ||= {partitions:new Set(status.default_partitions), model:'all', jobs:'all'};
+  view ||= {partitions:new Set(status.default_partitions), model:'all', jobs:'all', focus:'', period:'3m'};
   const opened = [...document.querySelectorAll('details[open]')].map(d => d.id);
   const focused = document.activeElement?.id;
   const scroll = window.scrollY;
   const tableScroll = [...document.querySelectorAll('.table-scroll')].map(node => [node.id,node.scrollLeft,node.scrollTop]);
   const summary = computeSummary(status, view);
-  const jobs = jobOverview(status.sections.compute.data);
+  const model=labModel(status,view.period);
+  const member=model.rows.find(r=>r.name===view.focus);
+  if(!member) view.focus='';
+  const select=name=>{view.focus=name;view.jobs='all';render(true);};
+  const jobs = model.rows.length && !status.sections.compute.data?.lab ? null : jobOverview(status.sections.compute.data);
   const {pool, own} = poolSummary(status);
   byId('account-label').textContent = `${status.account} · FRCE cluster`;
   byId('overview').replaceChildren(
@@ -33,10 +38,16 @@ function render() {
     }),
     metric(`Pool 1 · ${poolCapacityLabel(pool)}`, pool?.free_bytes == null ? '—' : `≈ ${bytes(pool.free_bytes)}`, `${pool?.reported_count ?? '—'} / ${pool?.expected_count ?? '—'} SSD targets · ${poolCapacityLabel(pool)==='shared free' ? 'shared by all users' : 'effective capacity unverified'}`, '#pool-panel'),
     metric('Pool 1 · your usage', bytes(own?.used_bytes), quotaLabel(own), '#pool-panel'));
-  byId('jobs-content').replaceChildren(renderJobs(status, view, render));
+  byId('lab-panel').replaceChildren(renderLab(status,model,view,render,select));
+  byId('jobs-content').replaceChildren(renderJobs(status,view,render,model,member,accountPicker('jobs-account',model,member,select)));
   byId('compute-content').replaceChildren(renderCompute(status, view, render));
-  renderHistory(status.sections.history,status.account);
-  renderTrends(status);
+  displayedHistory=chartHistory(status,model,member);
+  const account=member?.name || (model.rows.length ? 'Whole lab' : status.account);
+  byId('history-title').textContent=member?.owner || !model.rows.length ? 'My compute history' :
+    member ? member.label+' · compute history' : 'Lab compute history';
+  byId('history-picker').replaceChildren(...(model.rows.length ? [accountPicker('history-account',model,member,select)] : []));
+  renderHistory(displayedHistory,account);
+  renderTrends(status,model,member,resetAccount===true);
   renderUsage(status);
   byId('pool-content').replaceChildren(renderPool(status));
   byId('storage-content').replaceChildren(renderStorage(status));
@@ -83,15 +94,15 @@ function updateFreshness() {
   byId('connection').textContent = !serviceOnline ? 'Local service offline' : checking ? 'Checking sources' : connected ? 'Sources current' : hasData ? 'Partial / cached' : 'Awaiting sources';
   byId('connection').className = `badge ${!serviceOnline ? 'warning' : connected ? 'good' : 'neutral'}`;
   const compute=status.sections.compute;
-  const queues=['jobs','cryosparc_jobs','nodes'].map(key=>readingStatus(compute,key,serviceOnline));
-  ['jobs-personal','jobs-cryosparc','compute'].forEach((name,i)=>{
-    const target=byId(name+'-stamp');
-    target.textContent=queues[i].label;
-    target.title=dateTime(queues[i].when);
-    target.classList.toggle('warning-text',!queues[i].fresh);
+  const queues=['jobs','cryosparc_jobs','lab_jobs','nodes'].map(key=>readingStatus(compute,key,serviceOnline));
+  document.querySelectorAll('[data-queue-check], #compute-stamp').forEach(target=>{
+    const reading=readingStatus(compute,target.dataset.queueCheck || 'nodes',serviceOnline);
+    target.textContent=reading.label;
+    target.title=dateTime(reading.when);
+    target.classList.toggle('warning-text',!reading.fresh);
   });
   for(const link of document.querySelectorAll('#overview a[href="#compute-panel"], #overview a[href="#jobs-panel"]')) {
-    const sources=link.hash==='#jobs-panel' ? queues.slice(0,2) : queues.slice(2);
+    const sources=link.hash==='#jobs-panel' ? queues.slice(0,3) : queues.slice(3);
     const cached=sources.some(source=>source.when && !source.fresh);
     const label=link.querySelector('.metric-label');
     if(cached && !label.querySelector('small')) label.append(el('small',{class:'warning-text'},' · cached'));
@@ -102,7 +113,8 @@ function updateFreshness() {
   byId('health-stamp').textContent = stamp(status.sections.beegfs);
   document.querySelectorAll('time[data-relative-time]').forEach(node => { node.textContent=age(node.dateTime); });
   updateUsageAge(status.sections.quotas, serviceOnline);
-  updateHistoryAge(status.sections.history,serviceOnline);
+  updateLabAge(status,serviceOnline);
+  updateHistoryAge(displayedHistory,serviceOnline);
   updateTrendsAge(status,serviceOnline);
   const quotaAge = byId('quota-age-qualifier');
   if (quotaAge) quotaAge.textContent=serviceOnline && fresh(status.sections.quotas) ? '' : ' · incomplete or cached check';
@@ -161,12 +173,15 @@ async function refresh(force=false, opening=false) {
     }
     await readStatus();
     const request={force};
-    const history=status.sections.history;
     // Opening the page still asks for fresh live jobs and quotas. Respect
     // the much longer accounting interval when a recent series is cached.
-    if(opening && history?.data && Date.now()-Date.parse(history.data.observed_at)<history.cadence_seconds*1000 &&
-       ['ok','partial'].includes(history.collection_state)) {
-      request.groups=Object.keys(status.sections).filter(key=>key!=='history');
+    if(opening) {
+      request.groups=Object.keys(status.sections).filter(key=>{
+        if(!['history','lab_history'].includes(key)) return true;
+        const history=status.sections[key];
+        return !history.data || Date.now()-Date.parse(history.data.observed_at)>=history.cadence_seconds*1000 ||
+          !['ok','partial'].includes(history.collection_state);
+      });
     }
     const response = await fetch('/api/refresh', {method:'POST', headers:{'Content-Type':'application/json','X-Dashboard-Token':token}, body:JSON.stringify(request)});
     if (!response.ok) { token=null; throw new Error('Refresh failed. Please try again.'); }
@@ -191,7 +206,7 @@ setInterval(() => {
 startUsageViews();
 const initialHash=location.hash;
 const firstRender=Promise.all([refresh(true,true),startFolders()]);
-if(['#account-sunburst','#folders-panel','#jobs-panel','#compute-panel','#history-panel','#trends-panel'].includes(initialHash)) {
+if(['#account-sunburst','#folders-panel','#jobs-panel','#compute-panel','#history-panel','#trends-panel','#lab-panel'].includes(initialHash)) {
   // The initial readings expand the panels above the browser's fragment target.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {
