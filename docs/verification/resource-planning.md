@@ -1,6 +1,6 @@
 # Resource planner verification
 
-16 December 2026 · [Roadmap](../../tasks/plan.md#resource-planning-roadmap) · [User guide](../../README.md#resource-planner)
+16 December 2026 · [Roadmap](../../tasks/plan.md#resource-planning-roadmap) · [User guide](../guide.md#resource-planner)
 
 Build `0796b5001d1d9c15c702` passed 299 Python tests, 69 JavaScript tests and the Chrome
 suite. The final run showed the cached overview in 187 ms, the saved folder

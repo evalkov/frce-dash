@@ -110,7 +110,7 @@ its own history.
 
 ## Regression checks
 
-Run the [verification commands](../../README.md#verification-and-development)
+Run the [verification commands](../guide.md#verification-and-development)
 against the local service. The 135 Python tests and eight JavaScript tests
 passed. The browser suite checks the one-minute budget, partial accounts,
 unavailable baselines, signed project changes, safe rendering of folder names,

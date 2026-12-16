@@ -1,6 +1,6 @@
 # Reviewing GPU job requests
 
-16 December 2026 · [Guide](../../README.md#reviewing-gpu-requests) · [Accounting definitions](queue-efficiency.md)
+16 December 2026 · [Guide](../guide.md#reviewing-gpu-requests) · [Accounting definitions](queue-efficiency.md)
 
 ## Method
 

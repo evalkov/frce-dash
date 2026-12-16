@@ -1,6 +1,6 @@
 # Queue waits and allocation efficiency
 
-16 December 2026 · [Roadmap](../../tasks/plan.md#resource-planning-roadmap) · [User guide](../../README.md#resource-planner)
+16 December 2026 · [Roadmap](../../tasks/plan.md#resource-planning-roadmap) · [User guide](../guide.md#resource-planner)
 
 ## Reading the views
 
