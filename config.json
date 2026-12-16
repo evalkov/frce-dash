@@ -14,6 +14,8 @@
     {"id": "beegfs", "label": "BeeGFS lab", "host": "frce-xfer", "path": "/mnt/beegfs/valkov", "aliases": []},
     {"id": "scratch", "label": "Shared scratch", "host": "frce-xfer", "path": "/scratch/cluster_scratch/valkove2", "aliases": ["~/data", "~/scratch"]},
     {"id": "cryoem", "label": "Cryo-EM share", "host": "frce-xfer", "path": "/mnt/RBL-MRRD-CryoEM", "aliases": ["~/cryoem"]},
+    {"id": "rnabl", "label": "RNABL work", "host": "frce-xfer", "path": "/mnt/rnabl-work/Valkov", "aliases": []},
+    {"id": "grid", "label": "RNABL GRID-SPE", "host": "frce-xfer", "path": "/mnt/projects/RNABL-GRID-SPE/active/Valkov", "aliases": []},
     {"id": "local", "label": "Transfer-host scratch", "host": "frce-xfer", "path": "/scratch/local", "aliases": [], "scope": "Local to frce-xfer"}
   ]
 }

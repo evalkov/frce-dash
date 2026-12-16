@@ -3,7 +3,7 @@
 Double-click **[Open FRCE Dashboard.command](Open%20FRCE%20Dashboard.command)** to open the live dashboard on this Mac. It starts or reuses a private local service and opens your default browser. Use the launcher when reopening after a long break; a bookmarked URL alone cannot restart the service.
 
 The dashboard opens with your Slurm jobs and the Valkov lab's CryoSPARC jobs.
-Cluster availability, personal compute history, Pool 1 usage, storage
+Cluster availability, personal compute history, storage history, Pool 1 usage, storage
 locations and BeeGFS health follow.
 
 ## Jobs and compute availability
@@ -64,6 +64,37 @@ Zero means no allocation time was recorded for that date. The panel
 identifies the first recorded use if it falls after the range starts.
 The [verification notes](docs/verification/compute-history.md) explain
 coverage and the comparison with Slurm summary reports.
+
+## Storage history
+
+Select a location to see used space and its change from the first to the
+last reading in the selected window. The default **7 days** view shows the
+last reading each day. **30 days** and **3 months** extend the daily view.
+**24 hours** shows the current hour and the preceding 23 hours. Times are
+Eastern. The current hour and current day are partial.
+
+- For BeeGFS Pool 1 and Pool 2, switch between your account, CryoSPARC
+  and the lab group. These are separate ownership measurements. The lab
+  group can overlap the two accounts and differs from the subtotal of
+  reported lab accounts below the chart.
+- **BeeGFS · all pools** covers all users. **FRCE home** shows capacity
+  usage reported at your home directory. Shared scratch, Cryo-EM, RNABL
+  work and RNABL GRID-SPE show whole-share usage, including other users.
+  Transfer-host scratch is local and stays in the capacity table.
+
+Point, tap or use the arrow keys to inspect a time. Dots show measured
+values, vertical bars show the sampled low and high, and dashed lines
+connect observations across gaps. A missing period has no assigned value.
+The breakdown lists measured periods only. Its change column compares
+the last reading with the last reading of the preceding measured period.
+The overall change includes any movement within the first period.
+
+History grows from successful quota and filesystem checks while this page
+is visible with auto-refresh enabled. Manual refreshes also contribute.
+No directory walk or extra background job is needed. The range selector
+does not retrieve older data from the cluster. See the
+[storage history checks](docs/verification/storage-history.md) for the
+initial coverage and how earlier readings were verified.
 
 ## Quick Pool 1 estimate
 
@@ -263,7 +294,7 @@ python3 -m frce_dashboard collect --output /tmp/frce-status.json
 | Filesystem capacity | The filesystem/export's reported space, separate from your own quota and usage. NFS capacity may itself reflect server-side limits. |
 | BeeGFS health | Fresh, complete observations of management, storage targets, metadata targets and the client path. This is not an integrity or performance test. |
 
-The verified storage inventory is home, the BeeGFS lab mount, shared scratch, the Cryo-EM share, and scratch local to the transfer host. Home/shared-scratch/Cryo-EM currently provide no usable personal quota records through the available quota query. The page labels that limitation. The Cryo-EM mount root permits reading/traversal but does not report write permission for this account; subdirectories can have different permissions.
+The verified storage inventory includes home, the BeeGFS lab mount, shared scratch, the Cryo-EM share, the Valkov paths on RNABL work and RNABL GRID-SPE, and scratch local to the transfer host. Home, shared scratch and Cryo-EM currently provide no usable personal quota records through the available quota query. The page labels that limitation. The Cryo-EM mount root permits reading and traversal. Write permission can differ in its subdirectories.
 
 The [10 December quota assessment](docs/quota-assessment-2026-12-10.md) establishes a live home-directory allowance through NFS capacity reporting and identifies writable lab subdirectories. The proposed next iteration will make those distinctions explicit in the dashboard; the current quota column still reflects the standard quota-command result.
 
@@ -293,12 +324,20 @@ The status collectors save their latest normalized snapshot, with user-only perm
 ```text
 ~/Library/Caches/FRCE Dashboard/latest.json
 ~/Library/Caches/FRCE Dashboard/latest-pool1-<configuration>.sqlite
+~/Library/Caches/FRCE Dashboard/latest-storage-<configuration>.sqlite
 ~/Library/Caches/FRCE Dashboard/service-<port>.log
 ```
 
 The private Pool 1 database keeps 30 days of successful account readings,
 pruned on each new sample. It records the observation time, username, UID
 and byte count. Each dashboard configuration has its own history.
+
+The storage chart database retains 100 calendar days of daily summaries
+and 48 hours of hourly summaries relative to the newest measurement.
+It keeps the first, last, minimum and maximum byte counts and sample count
+for each interval. Timestamps prevent duplicate readings. The first time
+the dashboard identifies each Pool 1 account, it imports matching local
+observations for that configuration by username and numeric ID.
 
 Folder observations live in a separate `folders-<scope>/history.sqlite` beneath
 that cache directory. Directory history is pruned to 30 days when scans are

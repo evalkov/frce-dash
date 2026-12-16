@@ -90,6 +90,52 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.dashboard.refresh(True, ['shell'])
 
+    def test_partial_storage_sources_publish_independent_history_across_restarts(self):
+        dashboard = self.dashboard
+        home = next(r for r in dashboard.config['locations'] if r['id']=='home')
+        stamp = '2026-12-14T10:01:11+00:00'
+        check = dict(state='ok', last_success_at=stamp)
+        readings = {
+            'filesystems': dict(locations=[dict(home, state='ok', observed_at=stamp,
+                                    filesystem_type='nfs', used_bytes='100')], checks=dict(home=check)),
+            'quotas': dict(pools={'1':dict(you=dict(name=dashboard.config['account'], id=15, used_bytes='62'),
+                                          service=dict(name=dashboard.config['service_account'], id=16, used_bytes='23'))},
+                           checks=dict(users_1=check))
+        }
+        dashboard.collect = lambda group: dict(collection_state='partial', data=readings[group])
+        dashboard.refresh(True, ['quotas', 'filesystems'])
+        dashboard.wait()
+        before = dashboard.snapshot()
+        for field in ['storage_history', 'storage_hours']:
+            self.assertEqual({k:v[0]['used_bytes'] for k,v in before[field].items()},
+                             {'1-you':'62', '1-service':'23', 'fs-home':'100'})
+            self.assertNotIn(field, json.loads(dashboard.cache_path.read_text()))
+        self.assertEqual(before['storage_history_errors'], [])
+        restarted = Dashboard(dashboard.config, dashboard.cache_path,
+                              collect=lambda group: dict(collection_state='error', data=None))
+        self.addCleanup(restarted.close)
+        restarted.refresh(True, ['quotas', 'filesystems'])
+        restarted.wait()
+        for field in ['storage_history', 'storage_hours']:
+            self.assertEqual(restarted.snapshot()[field], before[field])
+        other = Dashboard(dict(dashboard.config, account='someone_else'), dashboard.cache_path)
+        self.addCleanup(other.close)
+        self.assertEqual(other.snapshot()['storage_history'], {})
+        self.assertEqual(other.snapshot()['storage_hours'], {})
+
+    def test_history_write_failure_keeps_live_capacity_and_recovers(self):
+        dashboard = self.dashboard
+        with patch.object(dashboard.storage, 'record', side_effect=OSError('read only')):
+            dashboard.refresh(True, ['filesystems'])
+            dashboard.wait()
+        snapshot = dashboard.snapshot()
+        self.assertEqual(snapshot['sections']['filesystems']['collection_state'], 'ok')
+        self.assertEqual(snapshot['storage_history_errors'], ['filesystems'])
+        self.clock[0] += 20
+        dashboard.refresh(True, ['filesystems'])
+        dashboard.wait()
+        self.assertEqual(dashboard.snapshot()['storage_history_errors'], [])
+
     def test_all_groups_start_deadlines_without_waiting_for_other_collectors(self):
         barrier = threading.Barrier(len(self.dashboard.snapshot()['sections']), timeout=1)
         def collect(group):

@@ -2,6 +2,7 @@ import {el, count, bytes, age, fresh, stamp, metric, badge, dateTime} from './ui
 import {computeSummary, renderCompute} from './compute.js';
 import {jobOverview, renderJobs, readingStatus} from './jobs.js';
 import {renderHistory, updateHistoryAge} from './history.js';
+import {renderTrends, updateTrendsAge} from './trends.js';
 import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, startUsageViews, updateUsageAge} from './storage.js';
 import {startFolders} from './folders.js';
 
@@ -35,6 +36,7 @@ function render() {
   byId('jobs-content').replaceChildren(renderJobs(status, view, render));
   byId('compute-content').replaceChildren(renderCompute(status, view, render));
   renderHistory(status.sections.history,status.account);
+  renderTrends(status);
   renderUsage(status);
   byId('pool-content').replaceChildren(renderPool(status));
   byId('storage-content').replaceChildren(renderStorage(status));
@@ -101,6 +103,7 @@ function updateFreshness() {
   document.querySelectorAll('time[data-relative-time]').forEach(node => { node.textContent=age(node.dateTime); });
   updateUsageAge(status.sections.quotas, serviceOnline);
   updateHistoryAge(status.sections.history,serviceOnline);
+  updateTrendsAge(status,serviceOnline);
   const quotaAge = byId('quota-age-qualifier');
   if (quotaAge) quotaAge.textContent=serviceOnline && fresh(status.sections.quotas) ? '' : ' · incomplete or cached check';
   const policyAge = byId('policy-freshness');
@@ -188,7 +191,7 @@ setInterval(() => {
 startUsageViews();
 const initialHash=location.hash;
 const firstRender=Promise.all([refresh(true,true),startFolders()]);
-if(['#account-sunburst','#folders-panel','#jobs-panel','#compute-panel','#history-panel'].includes(initialHash)) {
+if(['#account-sunburst','#folders-panel','#jobs-panel','#compute-panel','#history-panel','#trends-panel'].includes(initialHash)) {
   // The initial readings expand the panels above the browser's fragment target.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {

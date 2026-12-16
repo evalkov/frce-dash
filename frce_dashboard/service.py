@@ -6,17 +6,20 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 import threading
 import time
 
 from .account_usage import account_usage
 from .collector import atomic_json
+from .storage_history import StorageHistory
 
 
 APP_ID = 'frce-dashboard-v1'
 GROUPS = ('compute', 'beegfs', 'quotas', 'filesystems', 'policy', 'history')
 HISTORY_CADENCE = 3600
 HISTORY_COOLDOWN = 300
+STORAGE_ERRORS = (OSError, sqlite3.Error, ValueError, TypeError, KeyError, OverflowError)
 
 
 def configuration_id(config: dict) -> str:
@@ -46,6 +49,7 @@ class Dashboard:
         self.last_seen = clock()
         self._snapshot = dict(schema_version=1, app_id=APP_ID, config_id=self.config_id, build_id=project_build(),
                               account=config['account'], service_account=config['service_account'],
+                              storage_locations=[{k: row[k] for k in ('id', 'label', 'path')} for row in config['locations']],
                               default_partitions=config['default_partitions'],
                               pool_labels=config['pool_labels'],
                               capacity_thresholds=config['capacity_thresholds'], sections={})
@@ -67,6 +71,13 @@ class Dashboard:
                         self._snapshot['sections'][group].update(section, refreshing=False)
         except (OSError, ValueError, TypeError):
             pass
+        self.storage = StorageHistory(cache_path, self.config_id, config)
+        self._storage_lock = threading.Lock()
+        self._storage_days = {}
+        self._storage_hours = {}
+        self._storage_errors = set()
+        self._import_accounts(self._snapshot['sections']['quotas']['data'] or {})
+        self._update_storage()
         # Reconstruct the cooldown for the large accounting query only. Live
         # sections can refresh immediately on a newly started dashboard.
         history = self._snapshot['sections']['history']
@@ -81,7 +92,39 @@ class Dashboard:
 
     def snapshot(self) -> dict:
         with self.lock:
-            return deepcopy(self._snapshot)
+            return deepcopy(dict(self._snapshot, storage_history=self._storage_days, storage_hours=self._storage_hours,
+                                 storage_history_errors=sorted(self._storage_errors)))
+
+    def _import_accounts(self, data):
+        if not data.get('pools'):
+            return
+        try:
+            self.storage.import_pool1(data['pools'])
+        except STORAGE_ERRORS:
+            with self.lock:
+                self._storage_errors.add('import')
+        else:
+            with self.lock:
+                self._storage_errors.discard('import')
+
+    def _update_storage(self, group=None, data=None):
+        # Quota and filesystem probes finish independently. Serialize publication
+        # without blocking live reads on SQLite or duplicating history in latest.json.
+        with self._storage_lock:
+            try:
+                if group:
+                    self.storage.record(group, data)
+                days = self.storage.read()
+                hours = self.storage.read_hourly()
+            except STORAGE_ERRORS:
+                with self.lock:
+                    self._storage_errors.add(group or 'read')
+                return
+            with self.lock:
+                self._storage_days = days
+                self._storage_hours = hours
+                self._storage_errors.discard('read')
+                self._storage_errors.discard(group)
 
     def touch(self) -> None:
         self.last_seen = self.clock()
@@ -118,7 +161,11 @@ class Dashboard:
             if result.get('collection_state') not in ('ok', 'partial', 'error', 'unavailable'):
                 raise ValueError('Invalid normalized collector response')
             if group == 'quotas' and result.get('data') is not None:
+                self._import_accounts(result['data'])
                 result['data']['usage_1'] = account_usage(result['data'], self.cache_path, self.config_id)
+            if (group in ('quotas', 'filesystems') and result['collection_state'] in ('ok', 'partial')
+                    and result.get('data')):
+                self._update_storage(group, result['data'])
         except Exception as exc:
             result = dict(collection_state='error', data=None, diagnostics=[str(exc) or type(exc).__name__])
         with self.lock:

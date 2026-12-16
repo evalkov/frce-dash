@@ -585,6 +585,120 @@ try {
     await until("document.getElementById('history-cursor') && document.getElementById('history-gpu-total').textContent!=='0' && !/cached|unavailable/i.test(document.getElementById('history-stamp').textContent)");
     await totals(4278,8556);
   }
+  // Storage trends use only these saved fixture days, never inferred daily values.
+  {
+    const gib=1024**3, today=fixture.sections.history.data.end;
+    const midnight=Date.parse(today+'T00:00:00Z');
+    const dateAgo=days=>new Date(midnight-days*86400000).toISOString().slice(0,10);
+    const day=(date,first,used)=>({date,first_at:date===today ? new Date().toISOString() : date+'T15:00:00Z',observed_at:date===today ? new Date().toISOString() : date+'T20:00:00Z',
+      first_bytes:String(first*gib),used_bytes:String(used*gib),min_bytes:String(Math.min(first,used)*gib),
+      max_bytes:String(Math.max(first,used)*gib),count:2});
+    const series=(first,base,step=1)=>Array.from({length:7},(_,index)=>
+      day(dateAgo(6-index),index ? base+(index-1)*step : first,base+index*step));
+    fixture.storage_history={
+      '1-you':[day(dateAgo(20),2,4),...series(8,10)],
+      '1-service':[day(dateAgo(20),60,55),...series(50,49,-1)],
+      '1-lab':series(298,300),
+      '2-you':series(58,60),
+      'fs-scratch':series(18,20).filter(reading=>reading.date!==dateAgo(1)),
+      'fs-home':[]
+    };
+    const thisHour=Math.floor(Date.now()/3600000)*3600000;
+    const hour=(offset,first,used)=>{
+      const at=new Date(thisHour-offset*3600000).toISOString();
+      return {...day(today,first,used),date:at.slice(0,13)+':00:00Z',first_at:at,observed_at:at};
+    };
+    fixture.storage_hours={'1-you':[hour(29,1,2),hour(3,11,13),hour(0,14,16)]};
+    const trendText=id=>evaluate(`document.getElementById(${JSON.stringify(id)})?.textContent || ''`);
+    const quantity=async id=>{
+      const text=await trendText(id);
+      const match=text.match(/([+\-−]?\s*[0-9]+(?:[.,][0-9]+)?)\s*(B|KiB|MiB|GiB|TiB|PiB)\b/);
+      return match ? Number(match[1].replace(/\s/g,'').replace('−','-').replace(',','.'))*
+        1024**['B','KiB','MiB','GiB','TiB','PiB'].indexOf(match[2]) : null;
+    };
+    const selectTrend=async id=>{
+      await click('#trends-'+id);
+      await until(`document.getElementById('trends-${id}').getAttribute('aria-pressed')==='true'`);
+    };
+    const verifyTrend=async(current,change,rows)=>{
+      assert.equal(await quantity('trends-current'),current*gib,'Only the selected storage scope contributes to current usage');
+      assert.equal(await quantity('trends-change'),change*gib,'Net change starts at the first reading of the first measured day');
+      assert.equal(await evaluate("document.querySelectorAll('#trends-days tbody tr').length"),rows,
+        'The daily table contains measured dates only');
+    };
+    await click('#refresh');
+    await until("document.querySelectorAll('#trends-days tbody tr').length===7 && /16(?:[.,]0)?\\s*GiB/.test(document.getElementById('trends-current')?.textContent || '')");
+    assert.equal(await evaluate("document.getElementById('trends-7d').getAttribute('aria-pressed')"),'true');
+    assert.equal(await evaluate("document.getElementById('trends-you').getAttribute('aria-pressed')"),'true');
+    assert.equal(await evaluate("document.getElementById('trends-pool-1').getAttribute('aria-pressed')"),'true');
+    await verifyTrend(16,8,7);
+    assert.equal(await evaluate("document.getElementById('trends-detail').dataset.date"),today,
+      'Storage inspection defaults to the latest measured day');
+    await evaluate("document.getElementById('trends-cursor').focus()");
+    await key('ArrowLeft');
+    await until(`document.getElementById('trends-detail').dataset.date===${JSON.stringify(dateAgo(1))}`);
+    assert.equal(await evaluate('document.activeElement.id'),'trends-cursor');
+    assert.match(await trendText('trends-detail'),/15(?:[.,]0)?\s*GiB/);
+    await verifyTrend(16,8,7);
+
+    await selectTrend('24h');
+    await verifyTrend(16,5,2);
+    assert.equal(await evaluate("document.getElementById('trends-cursor').max"),'23');
+    assert.match(await trendText('trends-days'),/Hourly breakdown/);
+    await selectTrend('30d');
+    await verifyTrend(16,14,8);
+    await selectTrend('3m');
+    await verifyTrend(16,14,8);
+    await selectTrend('7d');
+    await selectTrend('service');
+    await verifyTrend(43,-7,7);
+    await selectTrend('lab');
+    await verifyTrend(306,8,7);
+    await selectTrend('you');
+    await selectTrend('pool-2');
+    await verifyTrend(66,8,7);
+    await selectTrend('pool-1');
+    await verifyTrend(16,8,7);
+
+    const storageOld=new Date(Date.now()-10800000).toISOString();
+    fixture.sections.quotas.collection_state='error';
+    fixture.sections.quotas.last_success_at=storageOld;
+    for(const check of Object.values(fixture.sections.quotas.data.checks || {})) {
+      Object.assign(check,{state:'error',last_success_at:storageOld,error:'Fixture: storage refresh failed'});
+    }
+    await click('#refresh');
+    await until("/cached/i.test(document.getElementById('trends-stamp').textContent)");
+    await verifyTrend(16,8,7);
+
+    await selectTrend('fs-scratch');
+    await verifyTrend(26,8,6);
+    await evaluate("document.getElementById('trends-cursor').focus()");
+    await key('End');
+    await until(`document.getElementById('trends-detail').dataset.date===${JSON.stringify(today)}`);
+    await key('ArrowLeft');
+    await until(`document.getElementById('trends-detail').dataset.date===${JSON.stringify(dateAgo(1))}`);
+    assert.match(await trendText('trends-detail'),/No reading/i,'An absent calendar day must remain explicitly unmeasured');
+    await verifyTrend(26,8,6);
+    await key('ArrowLeft');
+    await until(`document.getElementById('trends-detail').dataset.date===${JSON.stringify(dateAgo(2))}`);
+    assert.match(await trendText('trends-detail'),/24(?:[.,]0)?\s*GiB/);
+    await viewport(320,900);
+    assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'Storage history overflows at 320px');
+    assert.equal(await evaluate("document.getElementById('trends-cursor').getBoundingClientRect().width>0"),true);
+    await viewport(1440,900);
+    await selectTrend('fs-home');
+    await until("/No readings/i.test(document.getElementById('trends-panel').textContent)");
+    assert.equal(await evaluate("document.querySelectorAll('#trends-days tbody tr').length"),0);
+    assert.equal(await quantity('trends-current'),null,'A missing storage series must not display zero usage');
+
+    // Restore source freshness and the default selection for the remaining fixtures.
+    fixture=freshFixture(baseline);
+    await click('#refresh');
+    await until("document.getElementById('connection').textContent==='Sources current'");
+    await selectTrend('pool-1');
+    await selectTrend('you');
+    await selectTrend('7d');
+  }
   assert.match(await evaluate("document.querySelector('#usage-accounts').innerText"),/3.0 TiB[\s\S]*2 of 3[\s\S]*\+1.0 GiB[\s\S]*CryoSPARC[\s\S]*—/);
   assert.match(await evaluate("document.querySelector('#project-content').innerText"),/Partial[\s\S]*1.0 GiB/);
   assert.equal(await evaluate("document.querySelector('#project-content').innerText.includes('+1.0 GiB')"),false);
@@ -968,6 +1082,7 @@ try {
   const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,usageRenderMs,folderSummaryMs,
     fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return','background opt-in and due continuation','background stop while waiting and running','hidden-tab authentication race','stop during continuation authentication','verified and cached background measurements','saved owner reconciliation','personal and CryoSPARC job rows','job GPU devices and folder provenance','literal unsafe job names and paths','keyboard job state filters','empty versus unavailable job readings','job readings without node availability','cached and legacy job readings','responsive jobs layout'],
     historyFixtures:['92 consecutive personal days','three-month and shorter-range hour totals','weekly and daily buckets','one accessible shared date cursor','keyboard date and synchronized resource detail','cached history after failed refresh','unavailable history remains unknown','successful zero-hour reading','narrow weekly and daily graphics'],
+    storageHistoryFixtures:['seven Eastern calendar dates and older reading','range-specific first-to-last growth','independent owner and pool scopes','decreasing service usage','network shares','calendar cursor through missing day','cached source retains measured values','missing series stays unknown','320px storage history'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));

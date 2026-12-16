@@ -8,6 +8,7 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/dashboard.css">
   <link rel="stylesheet" href="/history.css">
+  <link rel="stylesheet" href="/trends.css">
   <script type="module" src="/dashboard.js"></script>
 </head>
 <body>
@@ -48,6 +49,28 @@
         </div>
       </div>
       <div id="history-content" class="panel-content"><p class="empty">Checking Slurm accounting…</p></div>
+    </section>
+    <section class="panel" id="trends-panel" aria-labelledby="trends-title">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">BEEGFS &amp; NETWORK SHARES</p>
+          <h2 id="trends-title">Storage history</h2>
+          <p id="trends-scope" class="help"></p>
+        </div>
+        <div id="trends-controls">
+          <div class="job-options" role="group" aria-label="Storage date range">
+            <button type="button" id="trends-24h" aria-pressed="false">24 hours</button>
+            <button type="button" id="trends-7d" aria-pressed="true">7 days</button>
+            <button type="button" id="trends-30d" aria-pressed="false">30 days</button>
+            <button type="button" id="trends-3m" aria-pressed="false">3 months</button>
+          </div>
+          <span id="trends-stamp" class="source-stamp"></span>
+        </div>
+      </div>
+      <div class="panel-content">
+        <p id="trends-warning" class="warning-text help" role="status"></p>
+        <div id="trends-content"><p class="empty">Reading saved storage measurements…</p></div>
+      </div>
     </section>
     <section class="panel" id="usage-panel" aria-labelledby="usage-title">
       <div class="usage-column">
