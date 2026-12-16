@@ -60,7 +60,8 @@
 .sunburst-center-name {fill: var(--muted); font-size: 12px;}
 .sunburst-center-value {fill: var(--ink); font-size: 24px; font-weight: 650;}
 .sunburst-center-hint {fill: var(--muted); font-size: 11px;}
-.sunburst-sector {stroke: var(--surface); stroke-width: 1.5px;}
+.sunburst-sector,.account-sector {stroke: var(--surface); stroke-width: 1.5px;}
+.account-sector:hover,.account-sector:focus {stroke: var(--ink); stroke-width: 3px; outline: none;}
 .sunburst-sector[role=button] {cursor: pointer;}
 .sunburst-sector[role=button]:hover,.sunburst-sector[role=button]:focus {stroke: var(--ink); stroke-width: 3px; outline: none;}
 .sunburst-label {fill: #fff; font-size: 11px; font-weight: 550; pointer-events: none;}
@@ -322,6 +323,23 @@ main {
 .project-controls select,.level-picker button {padding: 4px 9px; font-size: 13px;}
 .level-picker {color: var(--muted); font-weight: 600;}
 .level-picker button[aria-pressed="true"] {background: var(--soft-blue); color: var(--blue); border-color: var(--blue);}
+.usage-views {display: grid; grid-template-columns: minmax(400px,1fr) minmax(0,1fr); gap: 24px; align-items: center;}
+.usage-views .level-picker {display: grid; grid-template-columns: 1fr 1fr; gap: 8px;}
+.usage-views button {display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; align-items: baseline; padding: 12px 16px; text-align: left;}
+.usage-views button strong {font-size: 18px; font-variant-numeric: tabular-nums;}
+.usage-views .source-stamp {grid-column: 1/-1; font-weight: 400; text-align: left; white-space: normal;}
+.usage-views .help {overflow-wrap: anywhere; margin: 0;}
+#usage-comparison {color: var(--ink);}
+#account-content .folder-ranking :is(td,th):not(:first-child) {text-align: right; white-space: nowrap;}
+.account-key {display: inline-block; height: 10px; width: 10px; margin-right: 8px; border-radius: 2px;}
+#account-content .folder-ranking td:first-child {overflow-wrap: anywhere; min-width: 108px;}
+@media(max-width:980px) {
+  .usage-views {grid-template-columns: minmax(0,1fr); gap: 12px;}
+}
+@media(max-width:560px) {
+  .usage-views button {grid-template-columns: minmax(0,1fr); padding: 8px;}
+  .usage-views button strong {font-size: 16px;}
+}
 .project-pages {margin-bottom: 8px; gap: 4px;}
 .project-pages button:disabled {cursor: default;}
 #project-content .usage-totals .help {overflow-wrap: anywhere;}

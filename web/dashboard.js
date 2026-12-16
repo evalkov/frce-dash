@@ -1,6 +1,6 @@
 import {el, count, bytes, age, fresh, stamp, metric, badge, dateTime} from './ui.js';
 import {computeSummary, renderCompute} from './compute.js';
-import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, updateUsageAge} from './storage.js';
+import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, startUsageViews, updateUsageAge} from './storage.js';
 import {startFolders} from './folders.js';
 
 let token = null, status = null, pending = false, signature = '';
@@ -148,5 +148,17 @@ setInterval(() => {
   if(byId('auto-refresh').checked) refresh(false);
   else readStatus().catch(disconnected);
 }, 15000);
-refresh(true);
-startFolders();
+startUsageViews();
+const initialHash=location.hash;
+const firstRender=Promise.all([refresh(true),startFolders()]);
+if(['#account-sunburst','#folders-panel'].includes(initialHash)) {
+  // The initial readings expand the panels above the browser's fragment target.
+  const interaction=new AbortController();
+  for(const event of ['pointerdown','wheel','keydown','touchstart']) {
+    window.addEventListener(event,()=>interaction.abort(),{signal:interaction.signal,passive:true});
+  }
+  firstRender.then(()=>{
+    if(!interaction.signal.aborted && location.hash===initialHash) byId('folders-panel').scrollIntoView();
+    interaction.abort();
+  });
+}

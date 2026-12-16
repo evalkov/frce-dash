@@ -48,10 +48,19 @@ deleting or renaming entries may update these timestamps. Changes deeper
 in the tree or in unsampled branches can be missed. The sample is independent
 of the saved Pool 1 sizes.
 
+## Pool 1 sunburst
+
+The **Valkov lab / Pool 1 usage** panel offers two views. **By account**
+uses the same reported subtotal as **Lab accounts**. Each slice shows one
+account's share. Refresh updates the readings without starting a folder scan.
+**By folder** shows saved sizes under `/mnt/beegfs/valkov`. The difference
+between the two totals cannot be assigned to a particular folder. Quotas
+include files elsewhere, and the map may have gaps or include other owners.
+The panel keeps both totals visible when you zoom in.
+
 ## Detailed folder inventory
 
-The **Valkov lab / Pool 1 folders** panel includes a sunburst and folder
-tables for all owners under `/mnt/beegfs/valkov`, including CryoSPARC. The
+The **By folder** sunburst and table include CryoSPARC. The
 lab root is level zero. Selecting a folder keeps the same level-three limit
 in both views. For example, `cryoem/project/job` opens a summary of the
 job's saved allocation, file count and recent activity. Use **Up** or the

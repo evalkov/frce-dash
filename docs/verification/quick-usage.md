@@ -1,5 +1,20 @@
 # Quick Pool 1 estimate
 
+## Account and folder sunbursts
+
+Checked on December 16, 2026 with build `191f31a4da4d30d13f09`. Chrome
+showed the saved folder summary in 217 ms and a fresh account reading in
+3.14 seconds. The **By account** center matched the reported subtotal.
+The **By folder** center matched the saved map, including after switching
+views. The subtotal and the folder map use different scopes. The displayed
+difference is calculated from their integer byte counts before rounding.
+
+The browser checks covered a direct link, keyboard and pointer controls,
+returning to a project, incomplete reports, unavailable quotas and offline
+data at widths from 320 to 1440 pixels. The simulated scan request used an
+intercepted API response. The separate live link check issued no scan request.
+The unit suites passed with 168 Python tests and 16 JavaScript tests.
+
 ## Three-level scan and sunburst
 
 Checked on December 16, 2026 with build `d3c44b252aa4c5f77480`. A manual

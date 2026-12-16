@@ -163,6 +163,16 @@ async function key(key,code=key) {
   await send('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:virtualKey});
 }
 
+async function showAccountView() {
+  await click('#view-accounts');
+  await until("document.querySelector('#account-content .sunburst-center-value') && document.querySelector('#folders-content').hidden");
+  const [center,subtotal]=await evaluate("['#account-content .sunburst-center-value','#usage-accounts .usage-totals strong'].map(s=>document.querySelector(s).textContent)");
+  assert.equal(center,subtotal,'The account chart must use the reported UID subtotal');
+  return center;
+}
+const folderViewVisible="!document.querySelector('#folders-content').hidden && document.querySelector('#account-content').hidden";
+const scanRequested=()=>requests.some(r=>r.method==='POST' && /\/api\/folders\/(scan|levels)$/.test(r.url));
+
 function contrast(first,second) {
   const luminance=color=>{
     let hex=color.trim().replace('#','');
@@ -243,6 +253,20 @@ try {
   await checkContrast();
   await screenshot('dashboard-dark');
   await send('Emulation.setEmulatedMedia',{features:[]});
+  await showAccountView();
+  const mapped=await evaluate("document.querySelector('#project-content .usage-totals strong').textContent");
+  assert.equal(await evaluate("document.querySelector('#folder-total').textContent"),mapped);
+  assert.match(await evaluate("document.querySelector('#usage-comparison').textContent"),/\b(more|less|equal)\b/i);
+  await evaluate("document.querySelector('#folders-panel').scrollIntoView()");
+  await screenshot('account-sunburst');
+  for(const width of [1024,768,320]) {
+    await viewport(width,900);
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'),true,`Account chart overflows at ${width}px`);
+  }
+  await viewport(1440,900);
+  await click('#view-folders');
+  await until(folderViewVisible);
+  assert.equal(scanRequested(),false,'Switching charts must not initiate a scan');
   await click('#partition-picker-summary');
   await click('#partition-norm');
   assert.equal(await evaluate("document.querySelector('#partition-norm').checked"),false);
@@ -296,8 +320,19 @@ try {
   await click('#project-level-2');
   await until("document.querySelector('#project-content .folder-link')?.textContent==='cryoem/CS-not7-binders'");
   assert.equal(requests.some(r=>r.url.endsWith('/api/folders/scan')),false);
+  assert.equal(await showAccountView(),'3.0 TiB');
+  assert.equal(await evaluate("document.querySelectorAll('#account-content .account-sector').length"),2,
+    'Show only the two reported accounts out of three');
+  assert.equal(await evaluate("document.querySelectorAll('#account-content .folder-link, #account-content .account-sector[role=button], #account-content [data-folder-path]').length"),0,
+    'Account sectors cannot open folders');
+  await send('Page.reload');
+  await until("document.querySelector('#account-content .account-sector') && Math.abs(document.querySelector('#folders-panel').getBoundingClientRect().top)<12");
+  await click('#project-level-2');
+  await until("document.querySelector('#project-content .folder-link')?.textContent==='cryoem/CS-not7-binders'");
   await click('#project-content .folder-link');
   await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov/cryoem/CS-not7-binders'");
+  await until(folderViewVisible);
+  assert.equal(scanRequested(),false,'Selecting a project from the account view must only read saved data');
   await until("document.querySelectorAll('.sunburst-sector').length>0");
   assert.equal(await evaluate("[...document.querySelectorAll('.sunburst-sector')].every(node=>node.dataset.level==='3')"),true,
     'A level-two selection may display only level-three arcs');
@@ -477,6 +512,11 @@ try {
   assert.equal(await evaluate("document.querySelector('#metric-cpu-allocation .metric-value').textContent"),'— / —');
   assert.equal(await evaluate("document.querySelector('#health-content').textContent.includes('not been established')"),true);
   await screenshot('dashboard-no-data');
+  await click('#view-accounts');
+  await until("document.querySelector('#account-content').textContent.includes('No account readings')");
+  assert.equal(await evaluate("document.querySelector('#usage-comparison').textContent"),'');
+  assert.equal(await evaluate("document.querySelector('#account-total').textContent"),'—');
+  await click('#view-folders');
 
   fixture=freshFixture(baseline);
   await click('#refresh');
@@ -485,6 +525,7 @@ try {
   await click('#refresh');
   await until("document.querySelector('#connection').textContent==='Local service offline'");
   assert.match(await evaluate("document.querySelector('#usage-cached').textContent"),/cached/i);
+  assert.match(await evaluate("document.querySelector('#account-cached').textContent"),/cached/i);
   await delay(1800);
   assert.equal(await evaluate("document.querySelector('#connection').textContent"),'Local service offline');
   assert.equal(await evaluate("document.querySelector('#notice').textContent.includes('cached')"),true);

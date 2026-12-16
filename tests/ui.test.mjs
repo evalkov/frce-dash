@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {quotaLabel, healthPresentation, poolCapacityLabel} from '../web/storage.js';
+import {quotaLabel, healthPresentation, poolCapacityLabel, usageDifference} from '../web/storage.js';
 import {bytes, percent, sumResource} from '../web/ui.js';
 
 test('byte formatter preserves unknown and handles values above 2^53', () => {
@@ -10,6 +10,14 @@ test('byte formatter preserves unknown and handles values above 2^53', () => {
   assert.equal(bytes(4n * 1024n**4n + 256n * 1024n**3n), '4.25 TiB');
   assert.match(bytes('11847705391267841'), /PiB$/);
   assert.equal(percent('50', '0'), null);
+});
+
+test('comparing unlike storage scopes never treats missing values as zero or assigns a difference to paths', () => {
+  assert.equal(usageDifference(null, '50'), '');
+  assert.equal(usageDifference('50', undefined), '');
+  assert.equal(usageDifference('9007199254740993', '9007199254740992'), 'Accounts report 1 B more.');
+  assert.equal(usageDifference('0', '1024'), 'The folder map shows 1.0 KiB more.');
+  assert.equal(usageDifference('1024', '1024'), 'Both totals are equal.');
 });
 
 test('resource aggregation preserves unknown allocation', () => {

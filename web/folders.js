@@ -1,5 +1,6 @@
 import {el,bytes,count,dateTime,age,badge,muted,table,disclosure,observedTime,shortDate} from './ui.js';
 import {renderSunburst,signedBytes} from './sunburst.js';
+import {setFolderTotal,showUsageView} from './storage.js';
 
 function levelMeasurement(reading) {
   const first=reading.cached_from && shortDate(reading.cached_from);
@@ -135,7 +136,8 @@ export function startFolders() {
     }
     if(state.running) parts.push(el('span',{class:'mono folder-scan-path'},`Current folder: ${state.path || 'discovering…'}`));
     progress.replaceChildren(...parts);
-    document.getElementById('folders-stamp').textContent=busy ? 'Inventory in progress' : data?.observation ? `Snapshot saved ${age(data.observation.finished_at)}` : 'Awaiting first inventory';
+    const label=data?.observation?.state==='partial' ? 'Partial map' : 'Saved map';
+    document.getElementById('folders-stamp').textContent=busy ? 'Inventory in progress' : data?.observation ? `${label} · ${age(data.observation.finished_at)}` : 'Awaiting first inventory';
   }
 
   async function read() {
@@ -270,12 +272,15 @@ export function startFolders() {
       if(request!==projectRequest) return;
       if(report?.unavailable) throw new Error();
       if(report && options.offset && options.offset>=report.total) return readProjects({offset:0});
+      setFolderTotal(report?.root_bytes);
       warning.textContent='';
       const signature=JSON.stringify(report);
       if(projectSignature===signature) return;
       const container=document.getElementById('project-content');
       const focus=container.contains(document.activeElement) && document.activeElement.id;
       container.replaceChildren(...projectSummary(report,async next=>{
+        if(location.hash==='#account-sunburst') history.replaceState(history.state,'','#folders-panel');
+        showUsageView(false);
         await select(next);
         document.getElementById('folders-panel').scrollIntoView();
       },readProjects));
@@ -289,11 +294,10 @@ export function startFolders() {
 
   async function tick() {
     if(document.hidden) return;
-    readProjects();
-    await read();
+    await Promise.all([readProjects(),read()]);
   }
   document.getElementById('refresh').addEventListener('click',()=>readProjects());
   document.addEventListener('visibilitychange',()=>{if(!document.hidden) tick();});
   setInterval(tick,15000);
-  tick();
+  return tick();
 }
