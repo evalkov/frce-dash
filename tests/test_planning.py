@@ -186,12 +186,12 @@ class PlanningTests(unittest.TestCase):
                 return d
             good = dict(stdout=payload(line()),exit_code=0,stderr='',timed_out=False,
                         observed_at=AT,duration_ms=22)
-            ssh.return_value = dict(planning=good)
+            ssh.side_effect = [dict(planning=good), dict(efficiency_history=good)]
             first = dashboard()
             self.assertEqual(first.refresh(groups=['planning']), ['planning'])
             first.wait()
-            self.assertEqual(ssh.call_args.args[0], CONFIG['hosts']['compute'])
-            self.assertEqual(ssh.call_args.args[1][0]['argv'], planning_argv(CONFIG))
+            self.assertEqual(ssh.call_args_list[0].args[0], CONFIG['hosts']['compute'])
+            self.assertEqual(ssh.call_args_list[0].args[1][0]['argv'], planning_argv(CONFIG))
             section = first.snapshot()['sections']['planning']
             self.assertEqual(section['last_success_at'], AT)
             self.assertEqual(section['cadence_seconds'], 3600)
@@ -202,7 +202,7 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual(restored.refresh(True,['planning']), [])
             clock[0] += 301
             self.assertEqual(restored.refresh(False,['planning']), [])
-            ssh.return_value = dict(planning=dict(good,stderr='secret diagnostic'))
+            ssh.side_effect = [dict(planning=dict(good,stderr='secret diagnostic'))]
             self.assertEqual(restored.refresh(True,['planning']), ['planning'])
             restored.wait()
             after = restored.snapshot()['sections']['planning']

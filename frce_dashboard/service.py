@@ -47,7 +47,8 @@ def _restore_lab_roster(section, group):
     lab = data.get('lab') if group == 'compute' else data
     if not isinstance(lab, dict):
         return
-    members = [m for m in lab.get('members', []) if isinstance(m, dict) and not m.get('former')]
+    roster = lab.get('members', [])
+    members = [m for m in roster if isinstance(m, dict) and not m.get('former')]
     names = {m['name'] for m in members if isinstance(m.get('name'), str)}
     lab['members'] = members
     lab['accounts'] = [a for a in lab.get('accounts', []) if isinstance(a, dict)
@@ -58,6 +59,11 @@ def _restore_lab_roster(section, group):
         lab.pop('accounts', None)
         lab['buckets'] = [b for b in lab.get('buckets', []) if isinstance(b, dict)
                           and b.get('account') in names]
+        archive = lab.get('efficiency_history')
+        if (len(members) != len(roster) or not isinstance(archive, dict) or
+                not isinstance(archive.get('buckets'), list) or
+                any(not isinstance(b, dict) or b.get('account') not in names for b in archive['buckets'])):
+            lab.pop('efficiency_history', None)
     if group == 'lab_history':
         section['diagnostics'] = [d for d in section.get('diagnostics', [])
                                   if not d.startswith('Former account history unavailable')]
@@ -69,6 +75,8 @@ class Dashboard:
     def __init__(self, config: dict, cache_path: Path, collect=None, clock=time.monotonic):
         self.config, self.cache_path, self.clock = config, cache_path, clock
         self.config_id = configuration_id(config)
+        self._efficiency_path = cache_path.with_name(f'{cache_path.stem}-efficiency-{self.config_id}.json')
+        self._efficiency_saved = False
         # A changed private roster must invalidate the service and its snapshot.
         # Retain storage history, keyed separately by each account and UID.
         self.storage_id = configuration_id({k: v for k, v in config.items() if k != 'former_members'})
@@ -105,6 +113,8 @@ class Dashboard:
                     if isinstance(section, dict) and 'collection_state' in section:
                         if group in ('compute', 'lab_history', 'planning'):
                             _restore_lab_roster(section, group)
+                        if group == 'planning':
+                            self._restore_efficiency(section)
                         self._snapshot['sections'][group].update(section, refreshing=False)
         except (OSError, ValueError, TypeError):
             pass
@@ -122,8 +132,55 @@ class Dashboard:
         for group in ACCOUNTING:
             self._restore_cooldown(group)
 
+    def _restore_efficiency(self, section):
+        """An older open dashboard may have replaced the main snapshot."""
+        data = section.get('data')
+        if not isinstance(data, dict) or 'efficiency_history' in data:
+            return
+        try:
+            saved = json.loads(self._efficiency_path.read_text())
+            if saved['config_id'] != self.config_id or saved['schema_version'] != 1:
+                return
+            stored = saved['section']
+            _restore_lab_roster(stored, 'planning')
+            old = stored['data']
+            if 'efficiency_history' not in old or old['members'] != data['members']:
+                return
+            # Keep the observation timestamp and the history it covers together.
+            # Failed refreshes for that observation still retain their diagnostic.
+            if old['observed_at'] == data['observed_at']:
+                data['efficiency_history'] = old['efficiency_history']
+            else:
+                # A concurrently running legacy client may have a newer weekly
+                # report with no daily data. Keep this version's complete report
+                # and its original age, so a due refresh still runs normally.
+                section.update(stored)
+            self._efficiency_saved = True
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            return
+
+    def _save_snapshot(self, group):
+        # Write the large aggregate only on planning updates. The much more
+        # frequent live and filesystem checks keep their small weekly snapshot.
+        sections = self._snapshot['sections']
+        planning = sections['planning']
+        data = planning.get('data')
+        snapshot = self._snapshot
+        if isinstance(data, dict) and 'efficiency_history' in data:
+            if group == 'planning' or not self._efficiency_saved:
+                atomic_json(self._efficiency_path, dict(schema_version=1, config_id=self.config_id,
+                                                        section=planning))
+                self._efficiency_saved = True
+            weekly = {k: v for k, v in data.items() if k != 'efficiency_history'}
+            snapshot = dict(snapshot, sections=dict(sections, planning=dict(planning, data=weekly)))
+        atomic_json(self.cache_path, snapshot)
+
     def _restore_cooldown(self, group):
         history = self._snapshot['sections'][group]
+        if (group == 'planning' and history['collection_state'] in ('ok', 'partial')
+                and history.get('data') and 'efficiency_history' not in history['data']):
+            # Upgrade a weekly-only snapshot on the first visible refresh.
+            return
         saved_at = (history.get('last_success_at') if history['collection_state'] in ('ok', 'partial')
                     else history.get('last_attempt_at'))
         if isinstance(saved_at, str):
@@ -313,7 +370,7 @@ class Dashboard:
             elif result['collection_state'] == 'ok':
                 section['last_success_at'] = datetime.now(timezone.utc).isoformat()
             try:
-                atomic_json(self.cache_path, self._snapshot)
+                self._save_snapshot(group)
                 self._snapshot.pop('cache_error', None)
             except OSError as exc:
                 self._snapshot['cache_error'] = f'Could not save the latest reading: {exc}'

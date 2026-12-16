@@ -10,6 +10,7 @@ import time
 from . import lab_slurm, planning, usage_history
 from .cluster_users import cluster_users_argv, normalize_cluster_users
 from .collector import collect_ssh, merge_reading
+from .efficiency_archive import build_archive
 from .slurm import normalize_nodes, normalize_jobs, normalize_policy, payload_rows
 from .beegfs import (parse_pools, parse_targets, parse_nodes, parse_mirrors, parse_quota,
                      summarize_beegfs, summarize_quotas)
@@ -26,12 +27,16 @@ class Sources:
         self.config = config
         self.readings = {}
         self.observations = {}
+        self._planning = None
         self.host_slots = threading.BoundedSemaphore(2)
 
     def seed(self, sections):
         """Restore only normalized observations and their original source timestamps."""
         for group, section in sections.items():
             data = section.get('data')
+            if group == 'planning':
+                self._planning = deepcopy(data)
+                continue
             if not isinstance(data, dict) or not isinstance(data.get('checks'), dict):
                 continue
             checks = data['checks']
@@ -103,8 +108,9 @@ class Sources:
             return commands
         raise ValueError('Unknown collector')
 
-    def _fetch(self, group, commands):
-        deadline = time.monotonic() + 28
+    def _fetch(self, group, commands, *, deadline=None):
+        if deadline is None:
+            deadline = time.monotonic() + 28
         default = self.config['hosts']['compute' if group in ('compute', 'policy', 'history', 'lab_history', 'planning') else 'storage']
         hosts = {row['id']: row['host'] for row in self.config['locations']} if group == 'filesystems' else {}
         batches = {}
@@ -187,6 +193,7 @@ class Sources:
         return None
 
     def _collect(self, group, commands):
+        deadline = time.monotonic() + 28
         fresh = self._fetch(group, commands)
         if group in ('history', 'lab_history', 'planning'):
             # Keep the raw allocation report out of both source caches. The
@@ -209,6 +216,22 @@ class Sources:
                     skipped = data['skipped']
             except (ValueError, TypeError, KeyError, OverflowError):
                 return dict(data=None, collection_state='error', diagnostics=[f'Invalid {label.lower()} accounting report'])
+            if group == 'planning':
+                def backfill(argv):
+                    if deadline - time.monotonic() < 2:
+                        raise TimeoutError('Planning deadline reached')
+                    batch = self._fetch(group, [('efficiency_history', argv)], deadline=deadline)
+                    return batch['efficiency_history']
+
+                try:
+                    data['efficiency_history'] = build_archive(self.config, data, result['stdout'],
+                                                               self._planning, backfill)
+                except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+                    # A damaged supplemental cache or unavailable historical
+                    # report must not invalidate the independent weekly data.
+                    pass
+                else:
+                    self._planning = data
             diagnostics = [f"Skipped {skipped} accounting record{'s' if skipped != 1 else ''}"] if skipped else []
             return dict(data=data, collection_state='partial' if diagnostics else 'ok', diagnostics=diagnostics)
         readings = self.readings.setdefault(group, {})
