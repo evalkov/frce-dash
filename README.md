@@ -6,7 +6,8 @@ The dashboard opens with **Compute & storage by account**. The first row
 summarizes the lab. Select a name to filter the job list, CPU and GPU
 history, and BeeGFS storage chart together. Use **Whole lab** to reset.
 The table and the two history charts have independent time ranges.
-Cluster availability always covers the selected partitions.
+Use **Cluster usage by user** at the top of the page for the full FRCE
+queue. Cluster availability always covers its own selected partitions.
 
 ## Who is included
 
@@ -38,6 +39,34 @@ numeric UID. Only BeeGFS quota checks use the former account list. The
 dashboard omits ambiguous identities. Relaunch after editing the file.
 The [lab view checks](docs/verification/lab-resources.md) describe coverage,
 the distinction between missing and empty results, and cache behavior.
+
+## Cluster usage by user
+
+This live view opens on **All partitions**. Choose one partition or
+**norm + gpu** for the default scope of `cluster_status_v2.py`. These
+controls work independently of lab selection and the availability panel.
+
+- The first three figures summarize GPUs and logical CPUs allocated to
+  running jobs and the running job count. The smaller figures show pending
+  demand. Slurm may combine pending array tasks in one queue record.
+- The user table combines each username's jobs across the selected
+  partitions. Sort by CPU or GPU count, look up a login, or filter by GPU
+  model. The filters affect only the table. Select a username to highlight
+  its allocations across the bars. Select it again to release the highlight.
+- **Node capacity** shows CPU and GPU allocations and the available and
+  blocked resources on the underlying nodes. Colored segments count devices
+  assigned to users. The dashboard separates generic GPU counts from the
+  breakdown by model so a job requesting four GPUs contributes four devices.
+- Expand **All partitions** for node states, memory, CPU and GPU capacity
+  and queue counts side by side. Nodes can serve multiple partitions.
+  A selected partition's nodes can be busy with jobs from other queues.
+  The combined totals count each node and job once. The memory estimate
+  subtracts OS-reported free memory from Slurm's configured capacity.
+
+The cluster view covers all visible users, including all service account
+work. Only the lab view requires CryoSPARC jobs to have a lab folder.
+The [cluster verification notes](docs/verification/cluster-users.md) cover
+the comparison to the terminal script, visibility and sampling limits.
 
 ## Jobs and compute availability
 
@@ -339,7 +368,7 @@ The [10 December quota assessment](docs/quota-assessment-2026-12-10.md) establis
 
 | Source | Visible-page refresh cadence |
 | --- | --- |
-| Lab job queues and node availability | 60 seconds |
+| Cluster usage by user, lab job queues and node availability | 60 seconds |
 | Personal and lab CPU and GPU history | 1 hour |
 | BeeGFS targets and health | 120 seconds |
 | Filesystem locations | 120 seconds |
@@ -385,7 +414,9 @@ the last successful shallow listings. `background.json` stores the opt-in.
 Temporary history records support deduplication during publication and are
 removed after it finishes. Progress and cancellation files are also private.
 
-The private snapshot includes current job names, assigned devices and folder paths.
+The private snapshot includes current lab job names, assigned devices and folder paths.
+The cluster-wide check groups records on FRCE and returns only usernames,
+partitions, resource totals, GPU model counts and queue counts.
 It excludes raw queue responses, command lines, SSH keys and session tokens.
 Compute history stores daily sums and GPU model totals per account. Raw
 accounting rows are discarded. Reopening the page reuses the saved series.

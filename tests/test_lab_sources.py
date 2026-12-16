@@ -14,6 +14,7 @@ SECOND = '2026-12-16T18:00:00+00:00'
 MEMBERS = [dict(name=name, id=i, label=name) for i, name in enumerate(('alice', 'bob', 'svc'), 10)]
 PAST = dict(name='past', id=27, label='Past Member')
 ROW = '1|90347281|bob|COMPLETED|1797339600|1797343200|3600|4|cpu=4,gres/gpu=1|/lab/private-job||'
+EMPTY_CLUSTER = '{"rows":[],"other_records":0}'
 
 
 def reading(stdout, at=FIRST, **kwargs):
@@ -111,7 +112,7 @@ class LabSourceTests(unittest.TestCase):
         lab = report(json.dumps(dict(jobs=[job])))
         first = self.refresh(self.dashboard(), 'compute', nodes=reading(inventory),
                              jobs=reading('{"jobs":[]}'), cryosparc_jobs=reading('{"jobs":[]}'),
-                             lab_jobs=reading(lab))
+                             lab_jobs=reading(lab), cluster_users=reading(EMPTY_CLUSTER))
         self.assertEqual(first['collection_state'], 'ok')
         self.assertEqual(first['data']['lab']['accounts'][0]['gpus'], 2)
         saved = json.loads(self.cache.read_text())
@@ -125,6 +126,7 @@ class LabSourceTests(unittest.TestCase):
         latest = self.refresh(restarted, 'compute', nodes=reading(inventory, SECOND),
                               jobs=reading(json.dumps(dict(jobs=[personal])), SECOND),
                               cryosparc_jobs=reading('{"jobs":[]}', SECOND),
+                              cluster_users=reading(EMPTY_CLUSTER, SECOND),
                               lab_jobs=reading('', SECOND, stderr='private-raw-error', exit_code=1))
         self.assertEqual(latest['collection_state'], 'partial')
         self.assertEqual(latest['data']['lab'], first['data']['lab'])
@@ -134,6 +136,52 @@ class LabSourceTests(unittest.TestCase):
                          ('error', FIRST, SECOND))
         self.assertTrue(any('lab_jobs' in message for message in latest['diagnostics']))
         self.assertNotIn('private-raw-', self.cache.read_text())
+
+    def test_cluster_snapshot_survives_restart_and_malformed_response_while_lab_updates(self):
+        row = dict(user='outside', partition='gpu1', running=1, pending=2, cpus=16, gpus=2,
+                   models={'l40s': 2}, pending_cpus=32, pending_gpus=4)
+        cluster = dict(rows=[row], other_records=1)
+        first = self.refresh(self.dashboard(), 'compute',
+                             cluster_users=reading(json.dumps(cluster), notes=['private-note']))
+        self.assertEqual(first['data']['cluster'], cluster)
+        self.assertIsNone(first['data']['lab'])
+        self.assertIsNone(first['data']['own'])
+        self.assertIsNone(first['data']['nodes'])
+        self.assertEqual(first['collection_state'], 'partial')
+        restarted = self.dashboard()
+        malformed = dict(cluster, rows=[dict(row, command='private-raw-command')])
+        current = self.refresh(restarted, 'compute',
+                               cluster_users=reading(json.dumps(malformed), SECOND),
+                               lab_jobs=reading(report('{"jobs":[]}'), SECOND))
+        self.assertEqual(current['data']['cluster'], cluster)
+        self.assertEqual(current['data']['lab']['members'], MEMBERS)
+        self.assertEqual(current['data']['checks']['lab_jobs']['last_success_at'], SECOND)
+        check = current['data']['checks']['cluster_users']
+        self.assertEqual((check['state'], check['last_success_at'], check['last_attempt_at']),
+                         ('error', FIRST, SECOND))
+        self.assertEqual(check['error'], 'Invalid cluster_users response')
+        self.assertIsNone(restarted.collect.readings['compute']['cluster_users']['stdout'])
+        for text in (self.cache.read_text(), json.dumps(restarted.collect.readings),
+                     json.dumps(restarted.collect.observations)):
+            self.assertNotIn('private-', text)
+
+    def test_first_cluster_timeout_keeps_personal_reading_and_distinguishes_empty_recovery(self):
+        dashboard = self.dashboard()
+        failed = reading('private-partial-result', stderr='private-log', timed_out=True, exit_code=124)
+        first = self.refresh(dashboard, 'compute', jobs=reading('{"jobs":[]}'), cluster_users=failed)
+        self.assertEqual(first['collection_state'], 'partial')
+        self.assertIsNone(first['data']['cluster'])
+        self.assertEqual(first['data']['own']['rows'], [])
+        self.assertIsNone(first['data']['checks']['cluster_users']['last_success_at'])
+        self.assertIn('timed out', first['data']['checks']['cluster_users']['error'])
+        self.assertNotIn('private-', self.cache.read_text())
+        self.clock += 60
+        updated = self.refresh(dashboard, 'compute', jobs=reading('', SECOND, exit_code=1),
+                               cluster_users=reading(EMPTY_CLUSTER, SECOND))
+        self.assertEqual(updated['data']['cluster'], dict(rows=[], other_records=0))
+        self.assertEqual(updated['data']['checks']['cluster_users']['last_success_at'], SECOND)
+        self.assertEqual(updated['data']['checks']['jobs']['last_success_at'], FIRST)
+        self.assertIsNone(dashboard.collect.readings['compute']['cluster_users']['stdout'])
 
     def test_private_roster_applies_only_to_matching_account_and_group(self):
         path = self.cache.with_name('config.json')

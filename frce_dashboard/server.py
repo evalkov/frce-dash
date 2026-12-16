@@ -15,6 +15,7 @@ from .service import Dashboard
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / 'web'
 ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'ui.js', 'compute.js', 'jobs.js', 'history.js', 'history.css',
+          'cluster.js', 'cluster.css',
           'storage.js', 'trends.js', 'trends.css', 'lab.js', 'lab.css', 'folders.js', 'sunburst.js', 'favicon.svg'}
 
 

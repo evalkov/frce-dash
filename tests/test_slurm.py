@@ -15,6 +15,15 @@ def node(**overrides):
 
 
 class SlurmTests(unittest.TestCase):
+    def test_reported_free_memory_is_separate_from_scheduler_reservations(self):
+        for raw, expected in [(dict(set=True, infinite=False, number=98100), '102865305600'),
+                              (dict(set=False, number=0), None), (0, '0'), (-1, None)]:
+            with self.subTest(raw=raw):
+                n = normalize_nodes({'nodes': [node(free_mem=raw)]})['nodes'][0]
+                self.assertEqual(n['memory_free_bytes'], expected)
+                self.assertEqual(n['memory_allocated_bytes'], str(1000*1024**2))
+                self.assertEqual(n['gpu']['candidate'], 2)
+
     def test_maintenance_preserves_running_allocations_but_excludes_unused(self):
         data = normalize_nodes({'nodes': [node(state=['MIXED', 'DRAIN'], reason='maint')]})
         n = data['nodes'][0]

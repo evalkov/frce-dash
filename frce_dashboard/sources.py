@@ -8,6 +8,7 @@ import threading
 import time
 
 from . import lab_slurm, usage_history
+from .cluster_users import cluster_users_argv, normalize_cluster_users
 from .collector import collect_ssh, merge_reading
 from .slurm import normalize_nodes, normalize_jobs, normalize_policy, payload_rows
 from .beegfs import (parse_pools, parse_targets, parse_nodes, parse_mirrors, parse_quota,
@@ -17,7 +18,7 @@ from .member_quota import member_probe_argv, parse_member_quota
 from .project_hints import project_hints_argv, parse_project_hints
 
 
-JOB_FIELDS = {'jobs': 'own', 'cryosparc_jobs': 'cryosparc', 'lab_jobs': 'lab'}
+QUEUE_FIELDS = {'jobs': 'own', 'cryosparc_jobs': 'cryosparc', 'lab_jobs': 'lab', 'cluster_users': 'cluster'}
 
 
 class Sources:
@@ -36,7 +37,7 @@ class Sources:
             checks = data['checks']
             candidates = {}
             if group == 'compute':
-                candidates = {key: data.get(field) for key, field in JOB_FIELDS.items()}
+                candidates = {key: data.get(field) for key, field in QUEUE_FIELDS.items()}
                 if isinstance(data.get('nodes'), list):
                     candidates['nodes'] = dict(nodes=data['nodes'], scheduler_update=data.get('scheduler_update'),
                         diagnostics=[f"{node['name']}: {message}" for node in data['nodes']
@@ -66,7 +67,8 @@ class Sources:
             return [('nodes', ['scontrol', '--json', 'show', 'nodes']),
                     ('jobs', ['squeue', '--json', f'--user={account}']),
                     ('cryosparc_jobs', ['squeue', '--json', f"--user={self.config['service_account']}"]),
-                    ('lab_jobs', lab_slurm.lab_queue_argv(self.config))]
+                    ('lab_jobs', lab_slurm.lab_queue_argv(self.config)),
+                    ('cluster_users', cluster_users_argv())]
         if group == 'history':
             return [('history', usage_history.history_argv(account))]
         if group == 'lab_history':
@@ -130,6 +132,8 @@ class Sources:
         if group == 'compute':
             if key == 'lab_jobs':
                 return lab_slurm.normalize_lab_queue(text, self.config)
+            if key == 'cluster_users':
+                return normalize_cluster_users(text)
             payload = json.loads(text)
             if key == 'nodes':
                 return normalize_nodes(payload)
@@ -192,7 +196,7 @@ class Sources:
         observations = self.observations.setdefault(group, {})
         for key, result in fresh.items():
             result = dict(result)
-            queue = group == 'compute' and key in JOB_FIELDS
+            queue = group == 'compute' and key in QUEUE_FIELDS
             if queue and result['stderr'].strip():
                 result['stderr'] = 'Job queue query timed out' if result['timed_out'] else 'Job queue query failed'
             if (group == 'beegfs' and key == 'mirrors' and result['exit_code'] == 0 and
@@ -205,7 +209,7 @@ class Sources:
                     message = f'Invalid {key} response'
                     result.update(exit_code=1, stderr=message if queue else f'{message}: {exc}')
             if queue:
-                # Only the normalized, account-filtered observation is reusable.
+                # Keep only filtered jobs or validated cluster aggregates.
                 # Raw command output or diagnostics may contain unrelated jobs.
                 result['stdout'] = None
                 result.pop('notes', None)
@@ -224,7 +228,7 @@ class Sources:
                     raise ValueError('No successful compute readings available')
                 data = deepcopy(observations.get('nodes', dict(nodes=None, scheduler_update=None)))
                 diagnostics.extend(data.pop('diagnostics', []))
-                for key, field in JOB_FIELDS.items():
+                for key, field in QUEUE_FIELDS.items():
                     data[field] = deepcopy(observations.get(key))
                     if data[field] is not None:
                         diagnostics.extend(f'{key}: {msg}' for msg in data[field].get('diagnostics', []))

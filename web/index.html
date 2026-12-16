@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/history.css">
   <link rel="stylesheet" href="/trends.css">
   <link rel="stylesheet" href="/lab.css">
+  <link rel="stylesheet" href="/cluster.css">
   <script type="module" src="/dashboard.js"></script>
 </head>
 <body>
@@ -19,7 +20,7 @@
     <div class="header-controls"><span id="connection" class="badge neutral" role="status" aria-live="polite">Connecting</span><label class="auto-label"><input id="auto-refresh" type="checkbox" checked> Auto-refresh</label><button id="refresh" type="button">↻ Refresh</button></div>
   </header>
   <main>
-    <div class="page-intro"><p class="eyebrow">RESOURCE OVERVIEW</p><p id="last-check">Read-only observations · America/New_York</p></div>
+    <div class="page-intro"><p class="eyebrow">RESOURCE OVERVIEW</p><a href="#cluster-panel">Cluster usage by user ↓</a><p id="last-check">Read-only observations · America/New_York</p></div>
     <div id="notice" role="status" aria-live="polite"></div>
     <section id="overview" class="overview" aria-label="At a glance"><p class="empty">Loading the latest readings…</p></section>
     <div id="attention" class="attention" aria-label="Items needing attention"></div>
@@ -28,6 +29,9 @@
     </section>
     <section class="panel" id="jobs-panel" aria-labelledby="jobs-title">
       <div id="jobs-content"><h2 id="jobs-title" class="empty">Checking Valkov lab jobs…</h2></div>
+    </section>
+    <section class="panel" id="cluster-panel" aria-labelledby="cluster-title">
+      <h2 class="empty" id="cluster-title">Checking cluster usage…</h2>
     </section>
     <section class="panel" id="compute-panel" aria-labelledby="compute-title">
       <div class="panel-heading">

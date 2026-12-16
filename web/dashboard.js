@@ -1,5 +1,6 @@
 import {el, count, bytes, age, fresh, stamp, metric, badge, dateTime} from './ui.js';
 import {computeSummary, renderCompute} from './compute.js';
+import {renderCluster} from './cluster.js';
 import {jobOverview, renderJobs, readingStatus} from './jobs.js';
 import {renderHistory, updateHistoryAge} from './history.js';
 import {renderTrends, updateTrendsAge} from './trends.js';
@@ -40,6 +41,7 @@ function render(resetAccount=false) {
     metric('Pool 1 · your usage', bytes(own?.used_bytes), quotaLabel(own), '#pool-panel'));
   byId('lab-panel').replaceChildren(renderLab(status,model,view,render,select));
   byId('jobs-content').replaceChildren(renderJobs(status,view,render,model,member,accountPicker('jobs-account',model,member,select)));
+  renderCluster(status,updateFreshness);
   byId('compute-content').replaceChildren(renderCompute(status, view, render));
   displayedHistory=chartHistory(status,model,member);
   const account=member?.name || (model.rows.length ? 'Whole lab' : status.account);
@@ -206,7 +208,7 @@ setInterval(() => {
 startUsageViews();
 const initialHash=location.hash;
 const firstRender=Promise.all([refresh(true,true),startFolders()]);
-if(['#account-sunburst','#folders-panel','#jobs-panel','#compute-panel','#history-panel','#trends-panel','#lab-panel'].includes(initialHash)) {
+if(['#account-sunburst','#folders-panel','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#trends-panel','#lab-panel'].includes(initialHash)) {
   // The initial readings expand the panels above the browser's fragment target.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {

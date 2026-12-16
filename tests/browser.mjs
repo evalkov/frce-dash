@@ -252,6 +252,8 @@ function freshFixture(snapshot) {
   const copy=structuredClone(snapshot), now=new Date().toISOString();
   copy.sections.compute.data.lab=null;
   if(copy.sections.compute.data.checks) delete copy.sections.compute.data.checks.lab_jobs;
+  copy.sections.compute.data.cluster=null;
+  if(copy.sections.compute.data.checks) delete copy.sections.compute.data.checks.cluster_users;
   if(copy.sections.lab_history) copy.sections.lab_history.data=null;
   copy.sections.quotas.data.members_1=null;
   copy.sections.quotas.data.members_2=null;
@@ -812,6 +814,106 @@ try {
     await viewport(320,900);
     assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'Lab dashboard overflows at 320px');
     await viewport(1440,900);
+    // The cluster queue is synthetic, aggregated, and independent of lab selection.
+    {
+      const cluster={other_records:0,rows:[
+        {user:'demo1',partition:'norm',running:2,pending:1,cpus:32,gpus:0,models:{},pending_cpus:4,pending_gpus:0},
+        {user:'demo1',partition:'gpu',running:1,pending:1,cpus:8,gpus:2,models:{l40s:2},pending_cpus:16,pending_gpus:4},
+        {user:'queue_b',partition:'gpu',running:3,pending:2,cpus:24,gpus:4,models:{a100:4},pending_cpus:8,pending_gpus:1},
+        {user:'queue_c',partition:'norm',running:1,pending:0,cpus:96,gpus:0,models:{},pending_cpus:0,pending_gpus:0}
+      ]};
+      const freshCluster=()=>({state:'ok',last_success_at:new Date().toISOString(),last_attempt_at:new Date().toISOString(),error:null});
+      fixture.sections.compute.data.cluster=cluster;
+      fixture.sections.compute.data.checks.cluster_users=freshCluster();
+      const clusterTotals=()=>evaluate("['cpus','gpus','running','pending','pending-gpus'].map(key=>{const text=document.getElementById('cluster-'+key)?.textContent || '';const value=text.replaceAll(',','').match(/[0-9]+/);return value ? Number(value[0]) : null;})");
+      const clusterUsers=()=>evaluate("Array.from(document.querySelectorAll('#cluster-users tbody tr')).map(row=>row.cells[0].textContent.trim().split(/\\s+/)[0])");
+      const searchCluster=async value=>{
+        await evaluate(`(()=>{const input=document.getElementById('cluster-search');input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+      };
+      const clusterPartition=async value=>{
+        await evaluate(`(()=>{const select=document.getElementById('cluster-partition');select.value=${JSON.stringify(value)};select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+        assert.equal(await evaluate("document.getElementById('cluster-partition').value"),value);
+      };
+      await click('#refresh');
+      await until("document.querySelectorAll('#cluster-users tbody tr').length===3");
+      assert.equal(await evaluate("Boolean(document.getElementById('jobs-panel').compareDocumentPosition(document.getElementById('cluster-panel')) & Node.DOCUMENT_POSITION_FOLLOWING) && Boolean(document.getElementById('cluster-panel').compareDocumentPosition(document.getElementById('compute-panel')) & Node.DOCUMENT_POSITION_FOLLOWING)"),true,
+        'Cluster queue appears between lab jobs and node availability');
+      assert.equal(await evaluate("document.getElementById('cluster-partition').value"),'all');
+      assert.deepEqual(await clusterTotals(),[160,6,7,4,5]);
+      assert.deepEqual((await clusterUsers()).sort(),['demo1','queue_b','queue_c'],'A user in two partitions appears once');
+      const mergedUser=await evaluate("Array.from(document.getElementById('cluster-user-demo1').closest('tr').cells,cell=>cell.textContent)");
+      assert.equal(mergedUser[2],'40','Per-user CPU allocation includes both selected partitions');
+      assert.equal(mergedUser[1],'2','Per-user GPU allocation remains visible');
+      await evaluate("document.getElementById('cluster-user-demo1').focus()");
+      await key('Enter');
+      await until("document.getElementById('cluster-user-demo1').getAttribute('aria-pressed')==='true'");
+      assert.match(await evaluate("document.getElementById('cluster-detail').innerText"),/demo1.*40 CPUs.*2 × L40S/);
+      assert.equal(await evaluate("document.querySelectorAll('#cluster-panel .cluster-piece.matched').length>=1"),true);
+      await key('Enter');
+      const filterUsers=async value=>{
+        await evaluate(`(()=>{const select=document.getElementById('cluster-filter');select.value=${JSON.stringify(value)};select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+      };
+      await filterUsers('l40s');
+      assert.deepEqual(await clusterUsers(),['demo1']);
+      assert.deepEqual(await clusterTotals(),[160,6,7,4,5]);
+      await filterUsers('all');
+      await clusterPartition('default');
+      assert.deepEqual(await clusterTotals(),[160,6,7,4,5],'Original script partitions count both queues');
+      await clusterPartition('all');
+      await click('#cluster-sort-cpus');
+      assert.deepEqual(await clusterUsers(),['queue_c','demo1','queue_b']);
+      assert.deepEqual(await clusterTotals(),[160,6,7,4,5],'Sorting does not change queue totals');
+      await searchCluster('queue_b');
+      assert.deepEqual(await clusterUsers(),['queue_b']);
+      assert.deepEqual(await clusterTotals(),[160,6,7,4,5],'Searching filters rows without changing partition totals');
+      await searchCluster('no_matching_queue_user');
+      assert.equal((await clusterUsers()).length,0);
+      assert.deepEqual(await clusterTotals(),[160,6,7,4,5]);
+      await searchCluster('');
+      await clusterPartition('norm');
+      assert.deepEqual(await clusterTotals(),[128,0,3,1,0]);
+      assert.deepEqual(await clusterUsers(),['queue_c','demo1']);
+      await clusterPartition('gpu');
+      assert.deepEqual(await clusterTotals(),[32,6,4,3,5]);
+      assert.deepEqual(await clusterUsers(),['queue_b','demo1']);
+      await searchCluster('queue_b');
+      await selectLab('member-demo1');
+      await selectLab('7d');
+      assert.equal(await evaluate("document.getElementById('cluster-partition').value"),'gpu');
+      assert.equal(await evaluate("document.getElementById('cluster-search').value"),'queue_b');
+      assert.deepEqual(await clusterUsers(),['queue_b'],'Lab member filtering must not filter the cluster queue');
+      assert.deepEqual(await clusterTotals(),[32,6,4,3,5],'Lab summary range and member selection do not change cluster totals');
+      await selectLab('all');
+      await selectLab('3m');
+      await searchCluster('');
+      await clusterPartition('all');
+      const clusterText=await evaluate("document.getElementById('cluster-panel').textContent");
+      for(const privateText of [unsafeJobName,'Demo1 running fixture','Demo1 pending fixture','CryoSPARC refinement',rootPath,'/home/fixture']) {
+        assert(!clusterText.includes(privateText),'Cluster aggregates must not expose lab job details: '+privateText);
+      }
+
+      const clusterOld=new Date(Date.now()-3600000).toISOString();
+      fixture.sections.compute.collection_state='partial';
+      fixture.sections.compute.data.checks.cluster_users={state:'error',last_success_at:clusterOld,last_attempt_at:new Date().toISOString(),error:'Fixture: cluster queue refresh failed'};
+      await click('#refresh');
+      await until("/cached/i.test(document.getElementById('cluster-stamp').textContent)");
+      assert.deepEqual(await clusterTotals(),[160,6,7,4,5],'Failed refresh retains prior cluster allocations');
+      assert.equal((await clusterUsers()).length,3);
+      fixture.sections.compute.data.cluster=null;
+      fixture.sections.compute.data.checks.cluster_users.last_success_at=null;
+      await click('#refresh');
+      await until("/unavailable|not checked|no.*reading/i.test(document.getElementById('cluster-panel').textContent) && document.querySelectorAll('#cluster-users tbody tr').length===0");
+      assert.deepEqual(await clusterTotals(),[null,null,null,null,null],'An unavailable queue is unknown, not an empty queue');
+      fixture.sections.compute.collection_state='ok';
+      fixture.sections.compute.data.cluster=cluster;
+      fixture.sections.compute.data.checks.cluster_users=freshCluster();
+      await click('#refresh');
+      await until("document.querySelectorAll('#cluster-users tbody tr').length===3 && !/cached/i.test(document.getElementById('cluster-stamp').textContent)");
+      assert.deepEqual(await clusterTotals(),[160,6,7,4,5]);
+      await viewport(320,900);
+      assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'Cluster queue overflows at 320px');
+      await viewport(1440,900);
+    }
     fixture=freshFixture(baseline);
     await send('Page.reload');
     await until(`document.getElementById('jobs-personal')?.innerText.includes(${JSON.stringify(unsafeJobName)})`);
@@ -1203,6 +1305,7 @@ try {
     historyFixtures:['92 consecutive personal days','three-month and shorter-range hour totals','weekly and daily buckets','one accessible shared date cursor','keyboard date and synchronized resource detail','cached history after failed refresh','unavailable history remains unknown','successful zero-hour reading','narrow weekly and daily graphics'],
     storageHistoryFixtures:['seven Eastern calendar dates and older reading','range-specific first-to-last growth','independent owner and pool scopes','decreasing service usage','network shares','calendar cursor through missing day','cached source retains measured values','missing series stays unknown','320px storage history'],
     labFixtures:['isolated membership','nonduplicated lab compute and quota totals','independent lab history ranges','keyboard member selection','member jobs and history and storage','zero history versus missing member quota','former storage included without stale compute history','former UID selects its reported pool','all-member reset','responsive recovery'],
+    clusterFixtures:['synthetic users only','aggregation across partitions','descending CPU sort','search independent totals','partition allocation and pending totals','lab filter independence','no job details in aggregate queue','cached failure and unknown first reading','recovery and 320px layout'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));

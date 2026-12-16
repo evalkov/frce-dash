@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from frce_dashboard.cluster_users import cluster_users_argv
 from frce_dashboard.collector import load_config
 from frce_dashboard.lab_slurm import lab_queue_argv
 from frce_dashboard.service import Dashboard
@@ -36,6 +37,7 @@ class SourceTests(unittest.TestCase):
                   for i, k in enumerate(('account','service_account'), 1)]
         good = dict(nodes=response(json.dumps({'nodes': [node]})), jobs=response('{"jobs":[]}'),
                     lab_jobs=response(json.dumps(dict(members=roster, stdout='{"jobs":[]}'))),
+                    cluster_users=response('{"rows":[],"other_records":0}'),
                     cryosparc_jobs=response('{"jobs":[]}'))
         ssh.return_value = good
         self.assertEqual(self.sources('compute')['collection_state'], 'ok')
@@ -80,12 +82,16 @@ class SourceTests(unittest.TestCase):
                                 cryosparc_jobs=response('{"jobs":[]}'))
         previous = self.sources('compute')
         previous['data']['own'].pop('rows', None)  # A cache written before job details were available.
+        previous['data'].pop('cluster', None)
         restarted = Sources(self.config)
         restarted.seed({'compute':previous})
-        ssh.return_value = dict(ssh.return_value, jobs=response('', at='2026-12-09T20:00:00+00:00', stderr='SSH unreachable'))
+        unreachable = response('', at='2026-12-09T20:00:00+00:00', stderr='SSH unreachable')
+        ssh.return_value = dict(ssh.return_value, jobs=unreachable, cluster_users=unreachable)
         result = restarted('compute')
         self.assertEqual(result['data']['own']['gpus'], 2)
         self.assertNotIn('rows', result['data']['own'])
+        self.assertIsNone(result['data']['cluster'])
+        self.assertIsNone(result['data']['checks']['cluster_users']['last_success_at'])
         self.assertEqual(result['data']['checks']['jobs']['last_success_at'], '2026-12-09T19:00:00+00:00')
         self.assertEqual(result['collection_state'], 'partial')
 
@@ -125,11 +131,13 @@ class SourceTests(unittest.TestCase):
         ssh.assert_called_once()
         host, tasks = ssh.call_args.args
         self.assertEqual(host, config['hosts']['compute'])
+        self.assertEqual(sum(task['key']=='cluster_users' for task in tasks), 1)
         self.assertEqual({task['key']:task['argv'] for task in tasks},
                          {'nodes':['scontrol','--json','show','nodes'],
                           'jobs':['squeue','--json','--user=alice'],
                           'cryosparc_jobs':['squeue','--json','--user=labsvc'],
-                          'lab_jobs':lab_queue_argv(config)})
+                          'lab_jobs':lab_queue_argv(config),
+                          'cluster_users':cluster_users_argv()})
 
     @patch('frce_dashboard.sources.collect_ssh')
     def test_each_queue_keeps_its_own_timestamp_and_snapshot_across_errors_and_restart(self, ssh):

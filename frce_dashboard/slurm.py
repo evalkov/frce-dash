@@ -101,6 +101,8 @@ def normalize_nodes(payload: dict) -> dict:
         cpus, allocated = number(raw.get('cpus')), number(raw.get('alloc_cpus'))
         effective = number(raw.get('effective_cpus'))
         memory, memory_allocated = number(raw.get('real_memory')), number(raw.get('alloc_memory'))
+        # The node's OS reading is separate from Slurm's scheduling budget.
+        reported_free = number(raw.get('free_mem'))
         memory_known = memory is not None and memory_allocated is not None and memory_allocated <= memory
         memory_free = memory - memory_allocated if memory_known else None
         issues = []
@@ -151,6 +153,7 @@ def normalize_nodes(payload: dict) -> dict:
                           category=state, gpu_capable=total > 0 if total is not None else None,
                           cpu=cpu, gpu=gpu, gpus=per_model,
                           memory_total_bytes=str(memory * 1024**2) if memory is not None else None,
+                          memory_free_bytes=str(reported_free * 1024**2) if reported_free is not None else None,
                           memory_allocated_bytes=str(memory_allocated * 1024**2) if memory_allocated is not None else None,
                           diagnostics=issues))
     if not nodes:
