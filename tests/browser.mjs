@@ -25,7 +25,7 @@ if (process.env.FRCE_CHROME_INFO) {
   browser=spawn(binary,['--headless=new',`--user-data-dir=${ownedDirectory}`,'--remote-debugging-port=0','--remote-debugging-address=127.0.0.1',
     '--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync','--disable-extensions','about:blank'],
     {stdio:['ignore',browserLog.fd,browserLog.fd]});
-  for(let attempt=0;attempt<100;attempt++) {try {await fs.access(path.join(ownedDirectory,'DevToolsActivePort'));break;} catch {await delay(100);}}
+  for(let attempt=0;attempt<300;attempt++) {try {await fs.access(path.join(ownedDirectory,'DevToolsActivePort'));break;} catch {await delay(100);}}
   info={directory:ownedDirectory};
 }
 const [port, endpoint] = (await fs.readFile(path.join(info.directory,'DevToolsActivePort'),'utf8')).trim().split('\n');
@@ -44,6 +44,7 @@ let fixture=null, offlineFixture=false;
 let settingsFixture=null;
 let folderHistoryFixture=true, folderEmptyFixture=false, folderMissingTreeFixture=false;
 let folderEstimatedFixture=false, folderRunningFixture=false;
+let previewStage=0;
 let folderResumeFixture=null;
 let holdNextFolderRead=false, heldFolderResponse=null;
 const folderFixtureTime=Date.now();
@@ -84,6 +85,25 @@ function folderFixture(requestUrl) {
     return {...n,previous_bytes:String(BigInt(n.bytes)-delta),delta:folderHistoryFixture ? String(delta) : null};
   });
   if(new URL(requestUrl).searchParams.get('order')==='growth') changes.sort((a,b)=>Number(BigInt(b.delta || 0)-BigInt(a.delta || 0)));
+  if(previewStage && new URL(requestUrl).searchParams.get('order')!=='usage') {
+    return {root,path:selected,tree:null,changes:[],level_check:{running:true,checked:300},scan:{running:false}};
+  }
+  if(previewStage && (selected===root || node===projects)) {
+    const pending=root+'/waiting';
+    changes[0].pending_folders=6;
+    if(previewStage>1 && selected===root) {
+      const newFolder=leaf(root,'incoming',91);
+      tree.children.unshift(newFolder);
+      tree.bytes=String(193n*unit);
+      changes.unshift(newFolder);
+    }
+    if(selected===root) changes.push({path:pending,name:'waiting',status:'pending',bytes:null,files:0,delta:null});
+    return {root,path:selected,tree:node,offset:0,child_count:changes.length,changes,gaps:[],gap_count:0,
+      observation:{finished_at:now,state:'partial'},
+      level_check:{running:true,checked:previewStage*100},scan:{running:false,background:true},
+      measurement:{mode:'preview',estimated:true,verified_bytes:tree.bytes,cached_bytes:'0',
+        checked_folders:previewStage*100,pending_folders:7,check_gaps:0,revision:previewStage,rings:previewStage}};
+  }
   return {root,path:node.path,tree:folderEmptyFixture || folderMissingTreeFixture ? null : node,
     selected_summary:!folderEmptyFixture && node.level===3 ? {
       path:node.path,name:node.name,bytes:node.bytes,previous_bytes:folderHistoryFixture ? String(BigInt(node.bytes)-unit) : null,
@@ -1371,6 +1391,7 @@ try {
   assert.equal(await evaluate("document.querySelector('#folders-content').textContent.includes('−1.0 TiB')"),true);
   // Fetch interception is enabled above: this button must never reach a real scan endpoint.
   assert.equal(mockedLevelRequests.length,0,'Three-level collection must not start automatically');
+  previewStage=1;
   await click('#folder-levels');
   for(let i=0;i<40 && !mockedLevelRequests.length;i++) await delay(50);
   assert.equal(mockedLevelRequests.length,1,'The manual button must issue one intercepted three-level request');
@@ -1379,6 +1400,56 @@ try {
   assert.equal(levelRequest.method,'POST');
   assert.equal(Object.entries(levelRequest.headers).find(([name])=>name.toLowerCase()==='x-dashboard-token')?.[1],
     'browser-fixture-token','The intercepted action must use the mocked local session');
+  {
+    const depth="Math.max(...[...document.querySelectorAll('.sunburst-sector')].map(p=>Number(p.dataset.level)))";
+    await until("document.querySelector('.sunburst-center-hint')?.textContent==='mapped so far'",5000);
+    assert.equal(await evaluate(depth),1);
+    assert.equal(await evaluate("document.querySelector('#folder-cancel').textContent"),'Stop 3-level scan');
+    assert.doesNotMatch(await evaluate("document.querySelector('#folder-progress').textContent"),/false|undefined/);
+    assert.match(await evaluate("document.querySelector('#folders-stamp').textContent"),/Saved map/);
+    assert.match(await evaluate("document.getElementById('table-pool-1-folders').textContent"),/Pending/);
+    assert.match(await evaluate("document.getElementById('table-pool-1-folders').textContent"),/6 folders pending/);
+    assert.equal(await evaluate("document.querySelector('[data-folder-path$=\"/waiting\"]')===null"),true);
+    assert.equal(await evaluate("document.querySelector('#table-pool-1-folders thead').innerText.includes('7-day')"),false);
+    const sector='path[data-folder-path="/mnt/beegfs/example/projects"]';
+    const color=await evaluate('document.querySelector('+JSON.stringify(sector)+').getAttribute("class")');
+    const {root:previewDoc}=await send('DOM.getDocument');
+    const {nodeId}=await send('DOM.querySelector',{nodeId:previewDoc.nodeId,selector:sector});
+    await send('DOM.focus',{nodeId});
+    previewStage=2;
+    await until(depth+'===2',6000);
+    assert.equal(await evaluate('document.activeElement.getAttribute("data-folder-path")'),rootPath+'/projects');
+    assert.equal(await evaluate('document.activeElement.getAttribute("class")'),color);
+    assert.equal(await evaluate("document.querySelector('.sunburst-center-value').textContent"),'193.0 TiB');
+    previewStage=3;
+    await until(depth+'===3',6000);
+    assert.equal(await evaluate("document.querySelector('#project-content .usage-totals strong').textContent"),'3.0 TiB');
+    for(const width of [320,768,1440]) {
+      await viewport(width,900);
+      assert(await evaluate('document.documentElement.scrollWidth<=innerWidth'),'Progressive map overflow at '+width);
+    }
+    await screenshot('folders-live-preview');
+    await click('#folder-rank');
+    await key('Escape');
+    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',text:'a',windowsVirtualKeyCode:65});
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65});
+    await until("document.querySelector('#folder-show-preview') && !document.querySelector('#folder-preview')");
+    await click('#folder-show-preview');
+    await until("document.querySelector('#folder-preview') && document.querySelector('#folder-rank')?.value==='usage'");
+    await click('button[title="/mnt/beegfs/example/projects"]');
+    await until("document.querySelector('.folder-full-path')?.textContent==='/mnt/beegfs/example/projects'");
+    previewStage=4;
+    await until("document.querySelector('#folder-progress').textContent.includes('400 folders')",6000);
+    assert.equal(await evaluate("document.querySelector('.folder-full-path').textContent"),rootPath+'/projects');
+    await click('#folder-up');
+    await until("document.querySelector('.folder-full-path')?.textContent==='/mnt/beegfs/example'");
+    previewStage=0;
+    await click('#folder-cancel');
+    await until("!document.querySelector('#folder-levels').disabled && !document.querySelector('#folder-preview')");
+    assert.equal(mockedLevelRequests.length,1);
+    assert.equal(mockedBackgroundRequests.length,0);
+    assert(requests.some(r=>r.url.endsWith('/api/folders/cancel') && r.method==='POST'));
+  }
   projectFixture.baseline_at=new Date(folderFixtureTime-7*86400000).toISOString();
   projectFixture.rows[0].delta='536870912';
   await click('#refresh');

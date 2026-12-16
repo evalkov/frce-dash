@@ -15,30 +15,91 @@ from .folder_scan import preflight
 from .index_scan import IndexSession, ScanCancelled
 
 
+def _readable_scopes(root, discovery):
+    """Isolate failed top-level listings only when the root has already routed them."""
+    blocked = {g['path'] for g in discovery['gaps']}
+    scopes = discovery['scopes']
+    if blocked:
+        routed = {s['path'] for s in scopes if s['shallow'] and os.path.dirname(s['path']) == root
+                  and os.path.normpath(s['path']) == s['path']}
+        if not blocked <= routed or not any(s['path'] == root and s['shallow'] for s in scopes):
+            raise ValueError('Lab folder discovery incomplete')
+        scopes = [s for s in scopes if s['path'] not in blocked and os.path.dirname(s['path']) not in blocked]
+    # A continuation must compare against the original account assignments.
+    return [dict(scope) for scope in scopes], blocked
+
+
+def _fits(command):
+    # IndexSession sends ASCII-escaped JSON with a trailing newline.
+    return len(json.dumps(command)) < 1_000_000
+
+
+def _level_command(scopes, service, discover, previous):
+    selected = [s for s in scopes if bool(s['service']) == service]
+    command = dict(op='levels', scopes=selected)
+    if discover:
+        command['discover'] = True
+        if previous and previous.get('remaining'):
+            queued = previous['remaining'][service]
+            # Only an interrupted, non-shallow parent can rediscover a completed child.
+            skip = [p for p in previous['covered'] if queued.get(os.path.dirname(p)) is False]
+            resumes = [dict(path=p, shallow=shallow) for p, shallow in queued.items()]
+            candidate = dict(command, scopes=resumes, skip=skip)
+            if _fits(candidate):
+                return candidate
+    if previous:
+        # If the outstanding queue is too big, rediscover it without repeating file checks.
+        command['covered'] = previous['covered']
+    return command
+
+
+def can_continue(result):
+    if not result.get('remaining'):
+        return len(json.dumps(result['covered'])) < 850000
+    return any(result['remaining'].values()) and all(
+        _fits(_level_command(result['scopes'], service, True, result)) for service in (False, True))
+
+
 def collect_levels(config, stopped, progress, budget=45, preflight_fn=preflight, session_factory=IndexSession,
-                   previous=None):
+                   previous=None, preview=None):
     """Use one read-only stream per access account under a common deadline."""
+    if stopped():
+        raise ScanCancelled()
     started = time.time()
     deadline = time.monotonic() + budget
     targets, discovery = preflight_fn(config)
+    if stopped():
+        raise ScanCancelled()
     root = config['beegfs_path'].rstrip('/')
-    if discovery['gaps']:
-        raise ValueError('Lab folder discovery incomplete')
+    scopes, blocked = _readable_scopes(root, discovery)
     if previous and set(previous['targets']) != set(targets):
         raise ValueError('Pool 1 membership changed between passes')
-    scopes = discovery['scopes']
+    def scope_keys(items):
+        return {(s['path'], s['shallow'], s['service']) for s in items}
+    if previous and previous.get('scopes') and (scope_keys(previous['scopes']) != scope_keys(scopes)
+                                               or previous.get('blocked', set()) != blocked):
+        raise ValueError('Folder access changed between passes. Please start a new scan.')
+    if preview is not None:
+        preview.begin(targets, scopes, started)
+        for gap in discovery['gaps']:
+            preview.gap(gap['path'], gap['message'][:500])
+    if stopped():
+        raise ScanCancelled()
+    remaining = {False:{}, True:{}}
 
     def worker(service):
-        selected = [scope for scope in scopes if bool(scope['service']) == service]
         covered, files, gaps = {}, [], []
+        command = _level_command(scopes, service, preview is not None, previous)
+        selected = command['scopes']
         if not selected:
             return covered, files, gaps
+        queue = remaining[service]
+        if preview is not None:
+            queue.update((s['path'], s['shallow']) for s in selected)
+        pending = {}
         last = 0
         try:
             with session_factory(config, discovery['host'], targets, service, stopped, deadline) as session:
-                command = dict(op='levels', scopes=selected)
-                if previous:
-                    command['covered'] = previous['covered']
                 for event in session.request(command):
                     kind = event['kind']
                     if kind in ('heartbeat', 'done'):
@@ -48,13 +109,26 @@ def collect_levels(config, stopped, progress, budget=45, preflight_fn=preflight,
                     if (os.path.normpath(path) != path or not (folder == root or folder.startswith(root+'/'))
                             or folder[len(root):].count('/') > MAX_FOLDER_LEVEL):
                         raise ValueError('Invalid path in three-level response')
-                    if kind == 'covered':
+                    if kind == 'discovered' and preview is not None:
+                        preview.discover(path)
+                        queue.setdefault(path, False)
+                    elif kind == 'covered':
                         covered[path] = time.time()
+                        if preview is not None:
+                            queue.pop(path, None)
+                            preview.replace(path, pending.pop(path, []))
                     elif kind == 'gap':
                         gaps.append(dict(path=path, message=event['message'][:500]))
+                        if preview is not None:
+                            preview.gap(path, gaps[-1]['message'])
                     elif kind == 'file' and event['placement'] == 'pool1':
-                        files.append((path, event['identity'], int(event['allocated']), float(event['modified']),
-                                      event.get('uid'), event.get('verified', time.time())))
+                        record = (path, str(event['identity']), int(event['allocated']), float(event['modified']),
+                                  event.get('uid'), float(event.get('verified', time.time())))
+                        if not 0 <= record[2] < 2**63:
+                            raise ValueError('Invalid file allocation')
+                        files.append(record)
+                        if preview is not None:
+                            pending.setdefault(folder, []).append(record)
                     else:
                         raise ValueError('Unexpected three-level response')
                     if time.monotonic()-last >= 1:
@@ -70,7 +144,7 @@ def collect_levels(config, stopped, progress, budget=45, preflight_fn=preflight,
         progress(service, len(covered), len(files))
         return covered, files, gaps
 
-    covered, files, gaps = {}, [], []
+    covered, files, gaps = {}, [], list(discovery['gaps'])
     with ThreadPoolExecutor(max_workers=2) as executor:
         for measured, records, errors in executor.map(worker, (False, True)):
             covered.update(measured)
@@ -89,14 +163,13 @@ def collect_levels(config, stopped, progress, budget=45, preflight_fn=preflight,
     after, final = preflight_fn(config)
     if set(after) != set(targets):
         raise ValueError('Pool 1 membership changed during the scan')
-    def scope_keys(items):
-        return {(r['path'], r['shallow'], r['service']) for r in items}
-
-    if final['gaps'] or scope_keys(final['scopes']) != scope_keys(scopes):
+    final_scopes, final_blocked = _readable_scopes(root, final)
+    if final_blocked != blocked or scope_keys(final_scopes) != scope_keys(scopes):
         gaps.append(dict(path=root, message='Directory list changed during this check'))
     timed_out = any(g['message'] == 'Three-level time limit reached' for g in gaps)
     return dict(started=started, finished=time.time(), targets=targets, covered=sorted(covered), timed_out=timed_out,
-                files=files, gaps=gaps, checked_at=covered)
+                files=files, gaps=gaps, checked_at=covered, scopes=scopes, blocked=blocked,
+                remaining=remaining if preview is not None else None)
 
 
 def _load_cache(history, targets):
@@ -169,9 +242,8 @@ def _alias(old, new):
     return min(old, new, key=lambda row: (-row[-1], row[0]))
 
 
-def _shallow_files(db, cache, include_index, completed):
+def _shallow_records(db, cache, include_index, completed):
     """Choose the newest listing for each directory, retaining hard-link aliases in storage."""
-    files = {}
     db.execute('CREATE TEMP TABLE refreshed(parent TEXT PRIMARY KEY) WITHOUT ROWID')
     if completed is not None and (cache['complete_at'] or 0) <= completed:
         cache['complete_at'] = None
@@ -183,9 +255,29 @@ def _shallow_files(db, cache, include_index, completed):
             continue
         db.execute('INSERT INTO refreshed VALUES (?)', (parent,))
         for name, identity, size, modified, uid, verified in records:
-            row = (parent+'/'+name, parent, size, modified, uid, verified)
-            files[identity] = _alias(files.get(identity), row)
-    return files
+            yield identity, (parent+'/'+name, parent, size, modified, uid, verified)
+
+
+def _visible(root, parent):
+    parts = parent[len(root)+1:].split('/', MAX_FOLDER_LEVEL)
+    if len(parts) <= MAX_FOLDER_LEVEL:
+        return parent
+    return root + '/' + '/'.join(parts[:MAX_FOLDER_LEVEL])
+
+
+def _indexed_records(db, root, cache, stopped):
+    """Stream eligible indexed aliases in identity order after the shallow listings."""
+    rows = db.execute("""SELECT identity,path,parent,allocated,modified,stamp,verified
+        FROM entries WHERE placement='pool1' AND verified>0
+        AND parent NOT IN (SELECT parent FROM refreshed)
+        ORDER BY identity""")
+    complete_at = cache['complete_at']
+    for i, (identity, path, parent, size, modified, stamp, verified) in enumerate(rows):
+        if i and i % 32768 == 0 and stopped():
+            raise ScanCancelled()
+        if complete_at and verified < complete_at and _visible(root, parent) not in cache['parents']:
+            continue
+        yield identity, (path, parent, size, modified, file_uid(stamp), verified)
 
 
 def _aggregate(db, root, cache, include_index, completed, started, finished, stopped):
@@ -195,16 +287,10 @@ def _aggregate(db, root, cache, include_index, completed, started, finished, sto
     oldest = newest = None
     recent_since = finished - 7*86400
 
-    def visible(parent):
-        parts = parent[len(root)+1:].split('/', MAX_FOLDER_LEVEL)
-        if len(parts) <= MAX_FOLDER_LEVEL:
-            return parent
-        return root + '/' + '/'.join(parts[:MAX_FOLDER_LEVEL])
-
     def add(record):
         nonlocal verified_bytes, verified_files, cached_files, oldest, newest
         _, parent, size, modified, uid, verified = record
-        path = visible(parent)
+        path = _visible(root, parent)
         row = totals.setdefault(path, [0, 0, 0, 0])
         row[0] += size
         if path == parent:
@@ -221,23 +307,14 @@ def _aggregate(db, root, cache, include_index, completed, started, finished, sto
             oldest = min(oldest, verified) if oldest is not None else verified
             newest = max(newest, verified) if newest is not None else verified
 
-    shallow = _shallow_files(db, cache, include_index, completed)
+    shallow = {}
+    for identity, record in _shallow_records(db, cache, include_index, completed):
+        shallow[identity] = _alias(shallow.get(identity), record)
     if include_index:
-        # Group identities in a single streaming read. A target change
-        # invalidates old placements (verified=0).
-        rows = db.execute("""SELECT identity,path,parent,allocated,modified,stamp,verified
-            FROM entries WHERE placement='pool1' AND verified>0
-            AND parent NOT IN (SELECT parent FROM refreshed)
-            ORDER BY identity""")
-        complete_at = cache['complete_at']
-        for i, (identity, aliases) in enumerate(groupby(rows, itemgetter(0))):
-            if i and i % 32768 == 0 and stopped():
-                raise ScanCancelled()
+        for identity, aliases in groupby(_indexed_records(db, root, cache, stopped), itemgetter(0)):
             chosen = shallow.pop(identity, None)
-            for _, path, parent, size, modified, stamp, verified in aliases:
-                if complete_at and verified < complete_at and visible(parent) not in cache['parents']:
-                    continue
-                chosen = _alias(chosen, (path, parent, size, modified, file_uid(stamp), verified))
+            for _, record in aliases:
+                chosen = _alias(chosen, record)
             if chosen is not None:
                 add(chosen)
     for record in shallow.values():

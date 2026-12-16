@@ -515,6 +515,28 @@ By default, the dashboard reads saved folder data. **Refresh** and
 **Background updates** checkbox under **By folder** to keep building the
 folder map. This choice persists across tabs and local service restarts.
 
+### Seeing the largest folders first
+
+Choose **By folder → Scan 3 levels** with background updates off. In
+**Current usage**, the live preview refreshes about every three seconds.
+On a first scan the inner ring shows top-level folders. The next two rings
+add detail as the scan runs. Select a folder to see its available detail
+right away. If you have a saved map, you can use all its rings from the
+start.
+
+The scan takes turns across branches. Each checked file counts toward its
+parent folders, so even a folder with no direct files can show up early.
+Percentages refer to the space mapped so far. Rankings can change when a
+large file turns up. **Pending** means a size is still unknown. A **scan
+gap** means a check failed. The preview shows how much space comes from
+older readings and when they were taken.
+
+Only saved checkpoints feed history, reports and the account comparison.
+If you switch to a history view, choose **Show live preview** to return.
+**Stop 3-level scan** discards the live preview and keeps the last checkpoint.
+
+### Background and manual scans
+
 - Each background batch uses up to **10 minutes** for collection. Local
   publication and connection cleanup can take additional time. A visible
   dashboard can request the next batch after a one-minute break. The wait is
@@ -536,15 +558,12 @@ folder map. This choice persists across tabs and local service restarts.
 
 Turn off background updates to use the manual controls.
 
-- **Scan 3 levels** checks direct files from the root through level 3 using
-  both lab and CryoSPARC access. It never opens a fourth-level directory.
-  The first pass has a 45-second budget. Pool checks and local aggregation
-  take additional time. If the deadline interrupts collection and the saved
-  folder list fits in a request, the dashboard publishes a first estimate
-  and continues once for up to 215 seconds. **Stop 3-level scan** retains
-  the last published map. The recursive work queue stays untouched. A later
-  partial check retains the latest successful reading of each unchecked
-  folder until a newer listing supersedes it.
+- **Scan 3 levels** checks direct files through level 3 using your account
+  and the shared account if configured. The first pass has a 45-second
+  budget. If it runs out of time, the dashboard saves a checkpoint and can
+  continue once for up to 215 seconds if the remaining work fits in a
+  request. Pool checks and local processing can take extra time. The scan
+  leaves the deep scan queue alone and never enters level 4.
 - The map separates verified bytes from older local measurements. Files
   below level 3 and files in unchecked folders can contribute their last
   indexed sizes. These estimates can miss additions or retain deleted files.
@@ -564,8 +583,8 @@ Only one scan runs at a time across tabs and service versions. Partial maps
 appear at checkpoints. Unchecked or unreadable areas are listed in Coverage
 gaps. Completed directory work persists across local service restarts.
 
-Progress refreshes every 15 seconds while the page is visible. The three-level
-scan reports verified folders as it discovers them. During a background
+Outside the live preview, progress refreshes every 15 seconds while the
+page is visible. During a background
 update the file counter includes checks in the current folder, even while
 the folder count is unchanged. The deep scan shows
 processed folders out of the discovered total, the current path, file
@@ -655,6 +674,7 @@ sources](research.md#storage-and-quotas) for how those readings are interpreted.
 | Filesystem locations | 120 seconds |
 | BeeGFS ownership quotas and directory changes | 300 seconds |
 | Saved folder sizes from local history | 15 seconds |
+| Current usage during a manual three-level scan | 3 seconds |
 | Partition/access/QoS metadata | 600 seconds |
 
 Opening the page or pressing Refresh requests the status sources, with a 15-second minimum between repeat queries. Tabs share collection work. Unchecking Auto-refresh pauses remote requests while retaining a local status heartbeat. Hidden tabs stop polling and refresh requests; returning to an active tab checks due sources if Auto-refresh is enabled.

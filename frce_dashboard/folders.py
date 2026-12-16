@@ -12,8 +12,9 @@ import uuid
 from .collector import atomic_json
 from .folder_history import FolderHistory, iso
 from .folder_index import FolderIndex
+from .folder_preview import FolderPreview
 from .index_scan import ScanCancelled, collect_indexed
-from .level_scan import collect_levels, publish_background, publish_levels
+from .level_scan import can_continue, collect_levels, publish_background, publish_levels
 
 
 BACKGROUND_SECONDS = 600
@@ -38,6 +39,7 @@ class FolderMonitor:
         self.mutex = threading.Lock()
         self.level_stop = threading.Event()
         self.level_check = dict(running=False)
+        self.preview = None
 
     def _saved_progress(self):
         try:
@@ -72,6 +74,11 @@ class FolderMonitor:
 
     def view(self, path=None, offset=0, order='usage'):
         result = self.history.view(path, offset, order)
+        preview = self.preview
+        if preview and order == 'usage':
+            live = preview.view(result['path'], offset)
+            if live and preview is self.preview and not self.level_stop.is_set():
+                result.update(live)
         result['scan'] = {k:v for k,v in self.status().items() if k not in ('token','pid')}
         result['level_check'] = self.level_check.copy()
         result['background'] = self._schedule(result['scan'])
@@ -244,25 +251,30 @@ class FolderMonitor:
             counts[int(service)] = folders
             self.level_check['checked'] = prior_count + sum(counts)
 
+        preview = FolderPreview(self.history, self.index, stopped)
+        self.preview = preview
         try:
-            result = collect_levels(self.config, stopped, progress)
+            result = collect_levels(self.config, stopped, progress, preview=preview)
             publish_levels(self.history, self.index, result, stopped)
             # Show the first map promptly, then finish remaining shallow folders
             # within this same manual request. Never schedule a later restart.
-            if (result['timed_out'] and not stopped() and
-                    len(json.dumps(result['covered'])) < 850000):
+            if result['timed_out'] and not stopped() and can_continue(result):
                 prior_count = len(result['covered'])
                 counts[:] = [0, 0]
-                result = collect_levels(self.config, stopped, progress, budget=215, previous=result)
+                result = collect_levels(self.config, stopped, progress, budget=215, previous=result, preview=preview)
                 publish_levels(self.history, self.index, result, stopped)
         except ScanCancelled:
             self.level_check['stopped'] = True
         except Exception as exc:
             self.level_check['error'] = str(exc)[:500]
         finally:
-            with self.mutex:
-                os.close(descriptor)
-                self.level_check['running'] = False
+            self.preview = None
+            try:
+                preview.close()
+            finally:
+                with self.mutex:
+                    os.close(descriptor)
+                    self.level_check['running'] = False
 
     def start(self, force=False, full=False):
         if not isinstance(force, bool) or not isinstance(full,bool):

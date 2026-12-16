@@ -66,6 +66,32 @@ CPU, memory and GPU combination on a single node and verify policy limits.
 - Pause and resume a scan. Check that completed work survives a restart,
   tabs cannot duplicate a scan, and background updates require opt-in.
 
+### Progressive folder map
+
+Run `PYTHONPATH=. python3 tests/test_level_rotation.py` to compare traversal
+orders. The fixture has eight branches, 24 projects per branch and three
+runs per project. All files live at level three. One run holds an extra
+GiB. Both orders use the same placement checks and batch limits, with the
+clock fixed to isolate the effect of ordering.
+
+| Observation | Level order | Rotation, median of 100 seeds |
+| --- | ---: | ---: |
+| Folders opened by the first batch with bytes | 256 | 64 |
+| Folders opened when the final leader stays first | 768 | 64 |
+| Final top three branches seen by folder 128 | 0 | 3 |
+| Placement batches | 10 | 10 |
+| Final bytes | 4,471,128,064 | 4,471,128,064 |
+
+Every run checks each folder once and compares every file against the
+fixture. The counts describe this tree. Elapsed time also depends on file
+placement, directory size and host load. A single late file can change
+the ranking.
+
+The preview tests hold the final listing open and check cancellation,
+inaccessible folders, hard links, saved dates and both access accounts.
+The Chrome suite checks the three rings, focus and color after reordering,
+pending rows, narrow screens and the separation from saved totals.
+
 ## Alerts and reports
 
 Check quiet hours across midnight, alert deduplication across tabs, stale

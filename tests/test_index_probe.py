@@ -212,8 +212,54 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(set(self.queries),{path+'/data' for path in expected})
         covered=[e['path'] for e in events if e['kind']=='covered']
         self.assertCountEqual(covered,expected)
-        self.assertEqual(covered,sorted(covered,key=lambda p:p.count('/')))
+        self.assertLess(covered.index(str(self.root/'user')), covered.index(str(self.root/'user/a')))
         self.assertEqual({e['kind'] for e in events},{'covered','file'})
+
+    def test_level_rotation_finds_deep_allocations_before_all_projects_have_been_opened(self):
+        scopes = []
+        for branch in ('wide','small','third'):
+            for i in range(120 if branch=='wide' else 2):
+                project=self.root/branch/str(i)
+                (project/'run').mkdir(parents=True)
+                (project/'run'/'data').write_bytes(b'x')
+                scopes.append(dict(path=str(project),shallow=False,service=False))
+        opened=[]
+        scan=os.scandir
+        def record(path):
+            opened.append(Path(path).relative_to(self.root).parts)
+            return scan(path)
+        with patch('frce_dashboard.index_probe.os.scandir',side_effect=record):
+            events,done=self.run_command(op='levels',scopes=scopes,discover=True)
+        self.assertTrue(done['complete'])
+        self.assertEqual({p[0] for p in opened[:6] if len(p)==3}, {'wide','small','third'})
+        self.assertEqual(len(opened),len(set(opened)))
+        self.assertEqual(len(opened),248)
+        self.assertEqual(sum(e['kind']=='discovered' for e in events),124)
+        self.assertEqual(sum(e['kind']=='file' for e in events),124)
+        self.assertLessEqual(len(self.batches),5)
+
+    def test_a_large_open_listing_yields_to_siblings_without_early_coverage(self):
+        scopes=[]
+        # Regardless of order, two large directories must overlap in progress.
+        for name in ('one','two'):
+            branch=self.root/name
+            branch.mkdir()
+            for i in range(550):
+                (branch/str(i)).touch()
+            scopes.append(dict(path=str(branch),shallow=True,service=False))
+        events,done=self.run_command(op='levels',scopes=scopes)
+        self.assertTrue(done['complete'])
+        first_closed=next(i for i,e in enumerate(events) if e['kind']=='covered')
+        touched={os.path.dirname(e['path']) for e in events[:first_closed] if e['kind']=='file'}
+        self.assertEqual(len(touched),2)
+        self.assertEqual(len({os.path.dirname(p) for p in self.queries[:512]}), 2)
+        self.assertEqual(len(set(self.queries)),1100)
+        self.assertEqual(len(self.queries),1100)
+        self.assertTrue(all(len(batch)<=256 for batch in self.batches))
+        for scope in scopes:
+            here=[e for e in events if e['path']==scope['path'] or os.path.dirname(e['path'])==scope['path']]
+            self.assertEqual(here[-1]['kind'],'covered')
+            self.assertEqual(sum(e['kind']=='file' for e in here),550)
 
     def test_levels_continuation_reopens_only_parents_needed_to_find_uncovered_folders(self):
         project=self.root/'user'/'project'
@@ -254,6 +300,22 @@ class ProbeTests(unittest.TestCase):
         self.assertLess(scans_at_coverage[0],140)
         self.assertEqual(len(scans_at_coverage),140)
         self.assertEqual(sum(e['kind']=='file' for e in events),140)
+
+    def test_continuation_skips_finished_children_of_an_interrupted_parent(self):
+        parent=self.root/'branch'/'project'
+        finished=parent/'done'
+        waiting=parent/'next'
+        finished.mkdir(parents=True)
+        waiting.mkdir()
+        for path in (parent,finished,waiting):
+            (path/'file').write_bytes(b'data')
+        with patch('frce_dashboard.index_probe.os.scandir',wraps=os.scandir) as scan:
+            events,done=self.run_command(op='levels',scopes=[dict(path=str(parent),shallow=False)],
+                                         skip=[str(finished)],discover=True)
+        self.assertTrue(done['complete'])
+        self.assertEqual([call.args[0] for call in scan.call_args_list], [str(parent),str(waiting)])
+        self.assertCountEqual(self.queries,[str(parent/'file'),str(waiting/'file')])
+        self.assertEqual([e['path'] for e in events if e['kind']=='discovered'], [str(waiting)])
 
     def test_levels_skip_symlinks_and_other_placements_and_keep_sibling_coverage(self):
         for name in ('denied','ok','mixed','other'):

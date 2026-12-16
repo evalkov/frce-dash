@@ -1,8 +1,10 @@
 """Read-only directory operations. Kept compatible with remote Python 3.6."""
 
+from collections import deque
 import json
 import os
 import queue
+import random
 import resource
 import signal
 import stat
@@ -21,6 +23,62 @@ def signature(info):
     if stat.S_ISREG(info.st_mode):
         stamp+=':uid='+str(info.st_uid)
     return stamp
+
+
+class LevelQueue:
+    """Rotate between top-level folders and sample their known children without replacement."""
+
+    def __init__(self, root, rng=None):
+        self.root = root
+        self.rng = rng or random.Random()
+        self.known = set()
+        self.upper = deque()
+        self.projects = {}
+        self.runs = []
+
+    def add(self, path, shallow=False):
+        depth = path[len(self.root):].count('/')
+        if depth > 3 or path in self.known:
+            return False
+        self.known.add(path)
+        task = path, shallow, depth
+        if depth == 0:
+            self.upper.appendleft(task)
+        elif depth == 1:
+            self.upper.append(task)
+        elif depth == 2:
+            self.projects.setdefault(os.path.dirname(path), []).append(task)
+        else:
+            self.runs.append(task)
+        return True
+
+    def draw(self, tasks, first=0):
+        i = self.rng.randrange(first, len(tasks))
+        tasks[i], tasks[-1] = tasks[-1], tasks[i]
+        return tasks.pop()
+
+    def __iter__(self):
+        while self.upper or self.projects or self.runs:
+            if self.upper:
+                yield self.upper.popleft()
+            elif self.projects:
+                branches = list(self.projects)
+                self.rng.shuffle(branches)
+                for branch in branches:
+                    tasks = self.projects[branch]
+                    project = self.draw(tasks)
+                    if not tasks:
+                        del self.projects[branch]
+                    first = len(self.runs)
+                    yield project
+                    # Give this project an early reading, then share a turn
+                    # with all available runs, including very wide projects.
+                    if len(self.runs) > first:
+                        yield self.draw(self.runs, first)
+                    if self.runs:
+                        yield self.draw(self.runs)
+            else:
+                yield self.draw(self.runs)
 
 
 class Inspector:
@@ -72,15 +130,11 @@ class Inspector:
             except (OSError,ValueError) as exc:
                 emit(dict(kind='gap',path=os.path.dirname(path),message=str(exc)))
 
-    def levels(self,scopes,emit,covered=()):
-        # The caller partitions scopes by account. Seed each at its actual
-        # depth so a CryoSPARC project starts at level two, not level zero.
-        levels=[{} for _ in range(4)]
+    def levels(self,scopes,emit,covered=(),discover=False,skip=()):
+        work=LevelQueue(self.root)
+        work.known.update(skip)
         for scope in scopes:
-            path=self.checked(scope['path'])
-            depth=path[len(self.root):].count('/')
-            if depth<len(levels):
-                levels[depth][path]=scope['shallow']
+            work.add(self.checked(scope['path']),scope['shallow'])
 
         covered=set(covered)
         batch=[]
@@ -113,7 +167,9 @@ class Inspector:
                 for parent in parents:
                     gap(parent,exc)
 
+        last_flush=time.monotonic()
         def flush():
+            nonlocal last_flush
             # Placement queries span many small folders. Only already-ended
             # listings can be marked covered when a large folder fills a batch.
             if batch:
@@ -130,36 +186,61 @@ class Inspector:
                 else:
                     emit(dict(kind='covered',path=path))
             listed.clear()
+            last_flush=time.monotonic()
 
-        for depth,folders in enumerate(levels):
-            for path,shallow in folders.items():
-                # Continue an interrupted pass without rechecking its direct files.
-                # Re-list parents only to discover the remaining child directories.
-                if path in covered and (shallow or depth==3):
-                    continue
-                try:
-                    before=self.directory(path)
-                    with os.scandir(path) as entries:
-                        for entry in entries:
-                            try:
-                                if path not in covered and entry.is_file(follow_symlinks=False):
-                                    batch.append(self.file(entry.path))
-                                    if len(batch)>=256:
-                                        flush()
-                                elif (not shallow and depth<3 and
-                                      entry.is_dir(follow_symlinks=False)):
-                                    levels[depth+1].setdefault(entry.path,False)
-                            except (OSError,ValueError) as exc:
-                                gap(path,exc)
-                    if path not in covered:
-                        listed[path]=before['stamp']
-                except (OSError,ValueError) as exc:
-                    gap(path,exc)
-                if len(listed)>=64:
-                    flush()
+        def listing(path,shallow,depth):
+            if path in covered and (shallow or depth==3):
+                return
+            try:
+                before=self.directory(path)
+                with os.scandir(path) as entries:
+                    for number,entry in enumerate(entries,1):
+                        try:
+                            if path not in covered and entry.is_file(follow_symlinks=False):
+                                batch.append(self.file(entry.path))
+                                if len(batch)>=256:
+                                    flush()
+                            elif not shallow and depth<3 and entry.is_dir(follow_symlinks=False):
+                                if work.add(entry.path) and discover:
+                                    emit(dict(kind='discovered',path=entry.path))
+                        except (OSError,ValueError) as exc:
+                            gap(path,exc)
+                        if number%256==0:
+                            yield
+                if path not in covered:
+                    listed[path]=before['stamp']
+            except (OSError,ValueError) as exc:
+                gap(path,exc)
+
+        # A busy directory keeps its iterator across turns. Only completed
+        # listings become eligible for verification and publication.
+        paused=deque()
+        def advance(iterator):
+            try:
+                next(iterator)
+                paused.append(iterator)
+            except StopIteration:
+                pass
+            # Get the first result out quickly. Later rounds often mix empty
+            # parents with runs, so allow sparse batches to fill a little more.
+            ready = len(listed)>=64 and (not self.metrics['placement_files'] or len(batch)>=64)
+            if ready or len(listed)>=128 or (listed and time.monotonic()-last_flush>=1.5):
+                flush()
+        try:
+            while True:
+                for number,task in enumerate(work):
+                    while len(paused)>=8:
+                        advance(paused.popleft())
+                    advance(listing(*task))
+                    if paused and number%4==3:
+                        advance(paused.popleft())
+                if not paused:
+                    break
+                advance(paused.popleft())
             flush()
-            folders.clear()
-            failed.clear()
+        finally:
+            for iterator in paused:
+                iterator.close()
 
     def execute(self,command,output):
         self.metrics=dict(directories_checked=0,files_checked=0,placement_files=0,reused_files=0)
@@ -174,7 +255,8 @@ class Inspector:
                 raise ValueError('Lab mount changed during collection')
             op=command['op']
             if op=='levels':
-                self.levels(command['scopes'],emit,command.get('covered',()))
+                self.levels(command['scopes'],emit,command.get('covered',()),command.get('discover',False),
+                            command.get('skip',()))
             elif op=='inspect':
                 if len(command['paths'])>64:
                     raise ValueError('Directory batch exceeds limit')

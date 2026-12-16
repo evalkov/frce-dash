@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sunburstLayout, arcPath, signedBytes, renderSunburst, accountSunburstLayout, renderAccountSunburst} from '../web/sunburst.js';
+import {measurementSummary} from '../web/folders.js';
 
 test('sunburst includes direct files and preserves parent proportions', () => {
   const tree={path:'/lab',bytes:'100',direct_bytes:'20',children:[
@@ -34,6 +35,40 @@ function deepTree(level=0) {
   }
   return tree;
 }
+
+test('cold previews open successive rings, preserving child totals and absolute depth limits',()=>{
+  for(const rings of [1,2,3]) {
+    const arcs=sunburstLayout({...deepTree(),rings});
+    assert.deepEqual(arcs.map(a=>a.level),Array.from({length:rings},(_,i)=>i+1));
+    assert(arcs.every(a=>a.rings===rings));
+    assert.equal(arcs.at(-1).end,2*Math.PI);
+  }
+  assert.equal(sunburstLayout({...deepTree(2),rings:3}).length,1);
+});
+
+test('a new leading branch does not change existing sector colors',()=>{
+  const colors=new Map();
+  const folder=(name,n)=>({path:'/lab/'+name,name,bytes:String(n),children:[]});
+  const tree={path:'/lab',bytes:'100',children:[folder('a',55),folder('b',45)]};
+  const before=sunburstLayout(tree,colors);
+  const after=sunburstLayout({...tree,bytes:'200',children:[folder('z',100),...tree.children]},colors);
+  assert.deepEqual(after.slice(1).map(a=>a.color),before.map(a=>a.color));
+  assert.equal(new Set(after.map(a=>a.color)).size,3);
+});
+
+test('a partial ring describes the share of mapped bytes and separates checked and cached data',()=>{
+  const reading={mode:'preview',checked_folders:12,verified_bytes:'1024',cached_bytes:'2048',
+    pending_folders:7,check_gaps:2};
+  assert.match(measurementSummary(reading),/1.0 KiB verified.*2.0 KiB.*saved.*7 pending.*2 .*gaps/);
+  assert.match(measurementSummary({...reading,cached_from:'2026-01-10T12:00:00Z'}),/saved readings \([^)]+\)/);
+  withDocument(()=>{
+    const figure=renderSunburst({...deepTree(),preview:true,estimated:true},()=>{},()=>{});
+    const svg=figure.children.find(n=>n.tag==='svg');
+    assert.equal(svg.children.find(n=>n.attributes.class==='sunburst-center-hint').textContent,'mapped so far');
+    const path=svg.children.find(n=>n.tag==='path');
+    assert.match(path.attributes['aria-label'],/100.0% of mapped bytes/);
+  });
+});
 
 test('zooming preserves the absolute third-level limit despite deeper supplied children', () => {
   for(const level of [0,1,2]) {

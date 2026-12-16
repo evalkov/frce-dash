@@ -85,6 +85,9 @@
 .folder-ranking-heading {justify-content: space-between; margin-bottom: 8px;}
 .folder-ranking-heading select {max-width: 100%; font-size: 13px;}
 .folder-history {margin: 12px 0; font-size: 12px; color: var(--muted); padding-left: 10px; border-left: 3px solid var(--line);}
+.folder-preview {display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 12px 0; font-size: 13px; font-variant-numeric: tabular-nums;}
+.folder-preview .badge {background: var(--soft-blue); color: var(--blue);}
+.folder-preview .help {margin-left: auto;}
 .folder-ranking .table-scroll {max-height: 440px; margin: 12px 0;}
 .folder-link {border: 0; padding: 3px 0; text-align: left; color: var(--blue); background: transparent; font-size: 13px; max-width: 250px; overflow-wrap: anywhere;}
 .folder-link small {font-size: 11px; font-weight: 400;}

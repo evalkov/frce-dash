@@ -187,6 +187,9 @@ class HistoryTests(unittest.TestCase):
         self.scan(2_000_000, files)
         tree = self.history.view()['tree']
         self.assertEqual((tree['bytes'], tree['files']), ('1088', 576))
+        self.assertEqual(len(tree['children']), 8)
+        self.assertTrue(all(len(p['children']) == 8 and all(c['path'] for c in p['children'])
+                            for p in tree['children']), 'Use the second ring before spending slots on level three')
         pending = [tree]
         seen = 0
         while pending:

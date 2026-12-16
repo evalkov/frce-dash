@@ -263,7 +263,7 @@ class LevelScanTests(unittest.TestCase):
         final = dict(first, finished=NOW+60, timed_out=True,
                      files=first['files']+[(self.job+'/other','id2',50,NOW)])
         published = []
-        def collect(config, stopped, progress, **options):
+        def collect(config, stopped, progress, preview=None, **options):
             if not options:
                 return first
             published.append((monitor.view()['tree']['bytes'],options['previous']))
@@ -278,11 +278,25 @@ class LevelScanTests(unittest.TestCase):
             self.assertFalse(monitor.start())
             self.assertFalse(monitor.progress_path.exists())
 
+    def test_large_completed_list_can_resume_from_a_small_frontier(self):
+        monitor = self.monitor()
+        scopes = [dict(path=ROOT, shallow=True, service=False)]
+        done = [ROOT+'/a/'+str(n)+'x'*180 for n in range(6000)]
+        first = dict(self.result, timed_out=True, scopes=scopes, covered=done,
+                     remaining={False:{ROOT+'/b':False}, True:{}})
+        final = dict(first, timed_out=False)
+        with patch('frce_dashboard.folders.publish_levels'), \
+                patch('frce_dashboard.folders.collect_levels', side_effect=[first,final]) as collect:
+            self.assertTrue(monitor.start_levels())
+            monitor.thread.join(4)
+            self.assertEqual(collect.call_count,2)
+            self.assertIs(collect.call_args.kwargs['previous'], first)
+
     def test_shallow_scan_holds_the_same_lock_and_can_be_stopped(self):
         monitor = self.monitor()
         other = self.monitor()
         started = threading.Event()
-        def collect(config, stopped, progress):
+        def collect(config, stopped, progress, preview=None):
             progress(False,4,9)
             started.set()
             if monitor.level_stop.wait(3) and stopped():

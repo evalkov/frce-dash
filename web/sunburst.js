@@ -9,27 +9,40 @@ export function signedBytes(value) {
   return `${n>0n ? '+' : n<0n ? '−' : ''}${bytes(n<0n ? -n : n)}`;
 }
 
-export function sunburstLayout(tree) {
+export function sunburstLayout(tree,colors=new Map()) {
   const arcs=[];
   const selectedLevel=tree?.level===undefined ? 0 : tree.level;
   if(!tree || !Number.isInteger(selectedLevel) || selectedLevel<0 || selectedLevel>=LEVEL_LIMIT) return arcs;
-  const rings=LEVEL_LIMIT-selectedLevel;
+  const available=LEVEL_LIMIT-selectedLevel;
+  const rings=Number.isInteger(tree.rings) && tree.rings>0 ? Math.min(available,tree.rings) : available;
   function visit(parent,start,end,depth,color) {
     const level=selectedLevel+depth;
-    if(level>LEVEL_LIMIT) return;
+    if(depth>rings) return;
     const total=BigInt(parent.bytes || 0);
     if(total<=0n) return;
     const children=[...(parent.children || [])];
     const direct=BigInt(parent.direct_bytes || 0);
     if(direct>0n) children.push({name:'Files in this folder',path:null,bytes:String(direct),direct:true,parent:parent.path,children:[]});
+    const taken=new Set(children.filter(n=>n.path && colors.has(n.path)).map(n=>colors.get(n.path)));
     let cursor=start;
     children.filter(n=>BigInt(n.bytes)>0n).forEach((node,index)=>{
       const fraction=Number(BigInt(node.bytes)*1_000_000_000n/total)/1_000_000_000;
       const next=Math.min(end,cursor+(end-start)*fraction);
       // Distinguish projects when one lab folder occupies most of the disk.
-      const hue=depth===1 || level===2 ? index%8 : color;
+      let hue=color;
+      if(depth===1 || level===2) {
+        hue=index%8;
+        if(node.path) {
+          if(colors.has(node.path)) hue=colors.get(node.path);
+          else {
+            while(taken.size<8 && taken.has(hue)) hue=(hue+1)%8;
+            colors.set(node.path,hue);
+            taken.add(hue);
+          }
+        }
+      }
       if(next>cursor) arcs.push({node,start:cursor,end:next,depth,level,rings,color:hue});
-      if(level<LEVEL_LIMIT && node.children?.length) visit(node,cursor,next,depth+1,hue);
+      if(depth<rings && node.children?.length) visit(node,cursor,next,depth+1,hue);
       cursor=next;
     });
   }
@@ -60,20 +73,22 @@ function svgNode(tag, attributes={}, text) {
   return node;
 }
 
-export function renderSunburst(tree,onSelect,onOther) {
+export function renderSunburst(tree,onSelect,onOther,colors) {
   const figure=el('figure',{class:'folder-chart'});
   const svg=svgNode('svg',{viewBox:'0 0 560 560',class:'sunburst','aria-label':`Pool 1 allocated file space by folder. ${LEVEL_HINT}`});
   const caption=el('figcaption',{class:'folder-tooltip','aria-live':'polite'},`Select a segment to view its folder. ${LEVEL_HINT}`);
-  svg.append(svgNode('title',{},`${tree.estimated ? 'Estimated' : 'Measured'} Pool 1 file usage: ${bytes(tree.bytes)}`));
+  const mapped=tree.preview || tree.complete===false;
+  svg.append(svgNode('title',{},`${mapped ? 'Mapped' : tree.estimated ? 'Estimated' : 'Measured'} Pool 1 file usage: ${bytes(tree.bytes)}`));
   const name=tree.name || 'Lab';
   svg.append(svgNode('circle',{cx:280,cy:280,r:78,class:'sunburst-center'}),
     svgNode('text',{x:280,y:265,'text-anchor':'middle',class:'sunburst-center-name'},name.length>19 ? name.slice(0,17)+'…' : name),
     svgNode('text',{x:280,y:295,'text-anchor':'middle',class:'sunburst-center-value'},bytes(tree.bytes)),
-    svgNode('text',{x:280,y:318,'text-anchor':'middle',class:'sunburst-center-hint'},tree.estimated ? (tree.complete ? 'estimated · Pool 1' : 'estimate · partial') : tree.complete ? 'allocated · Pool 1' : 'measured · partial'));
-  for(const arc of sunburstLayout(tree)) {
+    svgNode('text',{x:280,y:318,'text-anchor':'middle',class:'sunburst-center-hint'},tree.preview ? 'mapped so far' :
+      tree.estimated ? (tree.complete ? 'estimated · Pool 1' : 'estimate · partial') : tree.complete ? 'allocated · Pool 1' : 'measured · partial'));
+  for(const arc of sunburstLayout(tree,colors)) {
     const {node,depth,level,rings,color,start,end}=arc;
     const share=Number(BigInt(node.bytes)*1000n/BigInt(tree.bytes))/10;
-    const label=`${node.path || node.name} · ${bytes(node.bytes)} · ${share.toFixed(1)}% of selected folder. ${LEVEL_HINT}`;
+    const label=`${node.path || node.name} · ${bytes(node.bytes)} · ${share.toFixed(1)}% of ${mapped ? 'mapped bytes' : 'selected folder'}. ${LEVEL_HINT}`;
     const interactive=!!(node.path || node.other);
     const path=svgNode('path',{d:arcPath(arc),class:`sunburst-sector folder-color-${color}`,
       id:`folder-sector-${encodeURIComponent(node.path || node.parent+'/'+node.name)}`,

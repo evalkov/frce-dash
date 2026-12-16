@@ -135,7 +135,7 @@ The CSV and print summary flag missing observations. See the
 
 ## Progressive Pool 1 sunburst
 
-**Proposal for review** · [Implementation checklist](todo.md#progressive-pool-1-sunburst) · [Folder accounting rules](../SPEC-pool1-folder-growth.md)
+**Implemented on dev** · [Implementation checklist](todo.md#progressive-pool-1-sunburst) · [Replay results](../docs/verification.md#progressive-folder-map) · [Folder accounting rules](../SPEC-pool1-folder-growth.md)
 
 The first question is “Which folder should I open?” Show the first ring as
 soon as there is evidence for it. Refine the project and run rings while
@@ -144,8 +144,8 @@ focus stable across updates.
 
 ### What changes
 
-The current three-level scan already visits folders in depth order within
-each account. It checks files stored directly at each level. A folder
+The original three-level scan visited folders in depth order within each
+account. It checked files stored directly at each level. A folder
 with no direct files can still contain the largest project on the system.
 The first pass has a 45-second budget, followed by up to 215 seconds on
 timeout. The browser normally reads the map every 15 seconds.
@@ -163,7 +163,7 @@ follow users and groups. Neither supplies a recursive Pool 1 size for a path.
 2. **On the first scan, list the top-level folders.** Unchecked branches
    show “Pending” in the table. Draw a first-ring sector as soon as a branch
    contributes verified bytes, including bytes found below it. Label the
-   center “Pool 1 mapped so far” and percentages “of mapped bytes”.
+   center “mapped so far” and percentages “of mapped bytes”.
 3. **Split each branch as evidence arrives.** Give the first ring priority
    in the chart's limited space. Reveal level two across branches before
    spending the remaining sector budget on level three. Selecting a folder
@@ -215,10 +215,8 @@ or selecting a sector never initiates storage work.
 
 ### How to judge success
 
-First ship the preview with the existing traversal order, then compare the
-rotating order under the same budget. Replay identical observations with
-many deterministic seeds. Measure the first useful ring, when the leading
-branch stays in first place, and how many of the final top projects appear
-early. Report folder counts and elapsed time separately. Check placement
-requests, error rates, memory and total runtime before adopting a new order.
-Both orders must converge to the same totals on a fixed, fully readable tree.
+The [synthetic replay](../docs/verification.md#progressive-folder-map)
+compares level order with shuffled rounds on a fixed tree. It checks
+early coverage, the first stable leader, placement batches and exact file
+totals. Use an authorized live scan separately to measure elapsed time,
+coverage gaps and local memory. Keep those observations private.
