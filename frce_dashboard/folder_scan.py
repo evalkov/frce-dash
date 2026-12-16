@@ -22,7 +22,8 @@ SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', '
 def discovery_program(root, service_account):
     return f'''import os,json,pwd,socket
 root={root!r}
-uid=pwd.getpwnam({service_account!r}).pw_uid
+service_account={service_account!r}
+uid=pwd.getpwnam(service_account).pw_uid if service_account else None
 scopes=[]
 gaps=[]
 def partition(path):
@@ -67,6 +68,8 @@ def stream_probe(config, settings, host, stopped, emit, deadline):
     command = shlex.join(['timeout', '--signal=TERM', '--kill-after=5s', str(remaining),
                           'python3', '-I', '-u', '-c', source])
     if settings.get('service'):
+        if not config['service_account']:
+            raise ValueError('No service account configured for this folder')
         command = shlex.join(['ssh', *SSH_OPTIONS, config['service_account']+'@'+host, command])
     process = subprocess.Popen(['ssh', *SSH_OPTIONS, config['hosts']['storage'], command],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

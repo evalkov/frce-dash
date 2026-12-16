@@ -133,13 +133,20 @@ def with_former_members(config, path):
 
 
 def load_config(path: Path) -> dict:
-    config = json.loads(path.read_text())
+    return validate_config(json.loads(path.read_text()))
+
+
+def validate_config(config: dict) -> dict:
     hosts = [*config['hosts'].values(), *(row['host'] for row in config['locations'])]
     if any(not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.@-]{0,199}', host) for host in hosts):
         raise ValueError('SSH hosts must be plain configured aliases, not options or commands')
     for key in ('account', 'service_account', 'lab_group'):
+        if key == 'service_account' and config[key] == '':
+            continue
         if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]*', config[key]):
             raise ValueError(f'Invalid {key}')
+    if config['service_account'] == config['account']:
+        raise ValueError('Use a distinct service account or leave it empty')
     paths = [config['beegfs_config'], config['beegfs_path'], *(r['path'] for r in config['locations'])]
     if any(not path.startswith('/') or any(c in path for c in '\n\r\0') for path in paths):
         raise ValueError('Locations must be absolute paths without control characters')

@@ -43,15 +43,16 @@ def account_usage(data, cache_path, config_id):
     checks = data.get('checks', {})
     members = data.get('members_1')
     pool = data.get('pools', {}).get('1', {})
-    pair = [pool[k] for k in ('you', 'service') if pool.get(k)]
-    live_pair = len(pair) == 2 and checks.get('users_1', {}).get('state') == 'ok'
+    # A successful users query covers every configured account. The service is optional.
+    direct = [pool[k] for k in ('you', 'service') if pool.get(k)]
+    live_direct = pool.get('you') is not None and checks.get('users_1', {}).get('state') == 'ok'
     live_members = members and members['rows'] and checks.get('members_1', {}).get('state') == 'ok'
     # Never combine ownership snapshots from different checks. If the broad
-    # check failed, report the independently measured pair with its own date.
-    if members is not None and (live_members or not live_pair):
+    # check failed, report the independently measured accounts with their own date.
+    if members is not None and (live_members or not live_direct):
         source, accounts, requested = 'members_1', members['rows'], members['requested']
     else:
-        source, accounts, requested = 'users_1', pair, 2
+        source, accounts, requested = 'users_1', direct, len(direct)
     check = checks.get(source, {})
     observed_at = check.get('last_success_at')
     if not observed_at:

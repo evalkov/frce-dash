@@ -1,3 +1,4 @@
+import {hasService} from './scope.js';
 import {age, bytes, count, el} from './ui.js';
 import {historySeries, hours} from './history.js';
 import {signedBytes} from './sunburst.js';
@@ -23,7 +24,7 @@ function roster(status) {
     const ids=new Set(reports.filter(r=>r.name===entry.name && r.id!=null).map(r=>r.id));
     const m=entry.id==null && ids.size===1 ? {...entry,id:[...ids][0]} : entry;
     if(members.has(m.name) || (m.id!=null && seen.has(m.id))) continue;
-    const service=m.name===status.service_account;
+    const service=hasService(status) && m.name===status.service_account && m.name!==status.account;
     const owner=m.name===status.account;
     const label=service ? 'CryoSPARC' : m.label || m.name;
     members.set(m.name,{...m,owner,service,label});
@@ -109,12 +110,13 @@ export function chartHistory(status,model,member) {
   const sorted=[...days.values()].sort((a,b)=>a.date.localeCompare(b.date));
   const first=storageDates('3m',sorted.at(-1).date+'T12:00:00Z')[0];
   const ordered=sorted.filter(day=>day.date>=first);
-  const states=[history,lab].map(s=>s?.collection_state);
+  const sources=[...(model.rows.some(r=>r.owner) ? [history] : []),...(model.rows.some(r=>!r.owner) ? [lab] : [])];
+  const states=sources.map(s=>s?.collection_state);
   const cached=states.some(k=>!['ok','partial'].includes(k));
   const incomplete=inputs.length<model.rows.length;
   const partial=states.includes('partial') || incomplete;
-  return {...lab,collection_state:cached ? 'error' : partial ? 'partial' : 'ok',
-    refreshing:history.refreshing || lab?.refreshing,data:{account:'Whole lab',days:ordered,skipped,estimated,
+  return {...sources[0],collection_state:cached ? 'error' : partial ? 'partial' : 'ok',
+    refreshing:sources.some(s=>s?.refreshing),data:{account:'Whole lab',days:ordered,skipped,estimated,
       observed_at:inputs.map(d=>d.observed_at).sort()[0],
       coverage:incomplete ? `History available for ${inputs.length} of ${model.rows.length} accounts.` : '',
       first_record_date:ordered.find(d=>d.cpu_seconds)?.date}};
@@ -133,7 +135,8 @@ function hourCell(row,key,max,all) {
   const value=row[key];
   const text=value==null ? '—' : row.reading?.records===0 ? 'No records' : hours(value);
   return el('td',{class:'lab-hours '+key},
-    !all && value>0 ? el('i',{'aria-hidden':'true',style:{width:(value/max*100)+'%'}}) : null,
+    !all && value>0 ? el('span',{class:'lab-track','aria-hidden':'true'},
+      el('i',{style:{width:(value/max*100)+'%'}})) : null,
     el('span',{id:all ? 'lab-total-'+key+'-hours' : undefined,class:text==='No records' ? 'lab-missing' : ''},text));
 }
 
@@ -168,8 +171,8 @@ function memberTable(model,view,select) {
   const headings=['Account','Active','Pending','GPUs','CPUs','GPU-hours','CPU-hours','Pool 1 · SSD','Pool 2 · Capacity'];
   return el('div',{id:'lab-table',class:'table-scroll',tabindex:0,role:'region','aria-label':'Lab usage by account'},
     el('table',{},el('thead',{},
-      el('tr',{},el('th',{},'Valkov lab'),el('th',{colSpan:4,scope:'colgroup'},'Live jobs & allocations'),
-        el('th',{colSpan:2,scope:'colgroup'},'Slurm history'),el('th',{colSpan:2,scope:'colgroup'},'BeeGFS used · change')),
+      el('tr',{},el('th',{}),el('th',{colSpan:4,scope:'colgroup'},'Live jobs'),
+        el('th',{colSpan:2,scope:'colgroup'},'Compute hours'),el('th',{colSpan:2,scope:'colgroup'},'BeeGFS usage & change')),
       el('tr',{},headings.map(title=>el('th',{scope:'col'},title)))),
       el('tbody',{},row(totals,true),rows.map(item=>row(item)))));
 }
@@ -177,44 +180,53 @@ function memberTable(model,view,select) {
 export function renderLab(status,model,view,rerender,select) {
   const n=model.rows.length;
   const storageCount=model.storageRows.length;
+  const focused=model.rows.find(r=>r.name===view.focus);
+  const columns=view.labColumns || 'jobs';
+  const switcher=el('div',{class:'job-options lab-columns',role:'group','aria-label':'Account table columns'},
+    [['jobs','Live jobs'],['hours','Hours'],['storage','Storage']].map(([key,title])=>
+      el('button',{type:'button',id:'lab-columns-'+key,'aria-controls':'lab-table','aria-pressed':String(columns===key),
+        onclick:()=>{view.labColumns=key;rerender();}},title)));
   const controls=el('div',{class:'job-options',role:'group','aria-label':'Lab summary period'},
     [['7d','7 days'],['30d','30 days'],['3m','3 months']].map(([key,title])=>
       el('button',{type:'button',id:'lab-'+key,'aria-pressed':String(view.period===key),
         onclick:()=>{view.period=key;rerender();}},title)));
   const heading=el('div',{class:'panel-heading'},
-    el('div',{},el('p',{class:'eyebrow'},'VALKOV LAB · ALL PARTITIONS'),el('h2',{id:'lab-title'},'Compute & storage by account'),
-      el('p',{class:'help'},n ? `${n-1} current members · 1 service account` : 'Waiting for the FRCE group roster.')),
-    controls);
-  if(!n) return el('div',{},heading,el('p',{class:'help panel-content'},'Personal and CryoSPARC readings are shown below when available.'));
+    el('div',{},el('h2',{id:'lab-title'},'Usage by account'),
+      !n ? el('p',{class:'help'},'Waiting for the FRCE group roster.') :
+        focused ? el('nav',{class:'lab-selection','aria-label':'Selected account details'},el('strong',{},focused.label),
+          el('a',{href:'#jobs-panel'},'Jobs'),el('a',{href:'#history-panel'},'Compute history'),el('a',{href:'#trends-panel'},'Storage history')) :
+          el('p',{class:'help'},'Select an account to filter jobs and history.')),
+    n ? switcher : null, n ? controls : null);
+  if(!n) return el('div',{},heading,el('p',{class:'help panel-content'},hasService(status) ? 'Personal and CryoSPARC readings are shown below when available.' : 'Personal readings are shown below when available.'));
   const coverage=model.totals.pools.map((p,i)=>`Pool ${i+1} · ${p.reported} of ${storageCount} reported`+
     (p.change!=null ? ' · change since '+startDate(p.from) : ''));
-  const focused=model.rows.find(r=>r.name===view.focus);
-  const excluded=status.sections.lab_history?.data?.excluded_records;
+  const excluded=hasService(status) && status.sections.lab_history?.data?.excluded_records;
   const reported=model.rows.filter(r=>r.reading?.allocations>0).length;
   const historyCoverage=model.measured<n ? `Partial history · ${model.measured} of ${n} accounts checked for this period. ` :
     `Slurm returned allocations for ${reported} of ${n} accounts over three months. `;
-  return el('div',{},heading,
-    el('div',{class:'lab-summary'},
-      el('p',{class:'help'},'Select an account to filter jobs and both history charts.'),
-      el('nav',{'aria-label':'Jump to selected account details'},el('strong',{},focused?.label || 'Whole lab'),
-        el('a',{href:'#jobs-panel'},'Jobs'),el('a',{href:'#history-panel'},'Compute history'),el('a',{href:'#trends-panel'},'Storage history'))),
+  return el('div',{'data-columns':columns},heading,
     memberTable(model,view,select),
     el('div',{class:'lab-foot help'},
-      el('div',{class:'lab-coverage'},el('strong',{},coverage[0]),el('strong',{},coverage[1]),
-        storageCount>n ? el('a',{href:'#trends-panel'},'Pool totals include former members’ storage') : null),
-      el('div',{},'Lab changes compare the same accounts. Individual histories may start earlier. — means unavailable.'),
-      el('div',{},historyCoverage,
-        excluded ? `Excluded ${count(excluded)} CryoSPARC records without a verified lab folder. ` : '',
-        'Quota totals include all files owned by the reported accounts in each pool.'),
-      el('div',{id:'lab-stamp'})));
+      el('div',{class:'lab-coverage'},coverage.map(text=>el('span',{},text)),
+        storageCount>n ? el('a',{href:'#trends-panel'},'Includes former members’ storage') : null),
+      model.measured<n ? el('span',{class:'warning-text'},historyCoverage) : null,
+      el('details',{id:'lab-notes'},el('summary',{id:'lab-notes-summary'},'Coverage & check times'),
+        el('div',{id:'lab-stamp'}),
+        el('p',{},`${n-model.rows.filter(r=>r.service).length} current members${model.rows.some(r=>r.service) ? ' and 1 service account' : ''} across all partitions. `,
+          'Bars compare accounts with the highest hours in each column. A dash means data is unavailable.'),
+        el('p',{},model.measured<n ? '' : historyCoverage,
+          excluded ? `Excluded ${count(excluded)} CryoSPARC records without a verified lab folder. ` : '',
+          'Pool totals count all files owned by reporting accounts. Changes compare the same accounts. Individual histories may start earlier.'))));
 }
 
 export function updateLabAge(status,online) {
   const target=document.getElementById('lab-stamp');
   if(!target) return;
   const {compute,quotas,lab_history,history}=status.sections;
-  const reads=[['Jobs',compute,['jobs','cryosparc_jobs','lab_jobs']],
-    ['Storage',quotas,['members_1','members_2']],['Personal history',history],['Lab history',lab_history]];
+  const members=roster(status).filter(m=>!m.former);
+  const reads=[['Jobs',compute,['jobs',...(hasService(status) ? ['cryosparc_jobs'] : []),...(members.some(m=>!m.owner && !m.service) ? ['lab_jobs'] : [])]],
+    ['Storage',quotas,['members_1','members_2']],['Personal history',history],
+    ...(members.some(m=>!m.owner) ? [['Lab history',lab_history]] : [])];
   const tags=reads.map(([title,section,keys])=>{
     const checks=keys?.map(k=>section?.data?.checks?.[k]);
     const times=checks ? checks.map(c=>c?.last_success_at) : [section?.data?.observed_at];

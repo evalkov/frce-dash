@@ -1,3 +1,4 @@
+import {hasService} from './scope.js';
 import {badge, count, el, empty, observedTime} from './ui.js';
 import {queueTiming, queueReason, readingStatus} from './jobs.js';
 import {filteredBuckets, planningData, planningFilters, requestLabel} from './insights.js';
@@ -185,6 +186,6 @@ export function renderQueue(status,online) {
   draw();
   return el('section',{id:'queue-panel','aria-labelledby':'queue-title'},
     el('h3',{id:'queue-title'},'Lab queue and wait times'),
-    el('p',{class:'help'},'Current lab members and verified CryoSPARC jobs · Compare past waits for similar requests.'),
+    el('p',{class:'help'},'Current lab members'+(hasService(status) ? ' and verified CryoSPARC jobs' : '')+' · Compare past waits for similar requests.'),
     filters,results);
 }

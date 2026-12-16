@@ -1,6 +1,19 @@
+import {hasService,labName,labRoot,profileKey} from './scope.js';
 import {el,bytes,count,dateTime,age,badge,muted,table,disclosure,observedTime,shortDate} from './ui.js';
 import {renderSunburst,signedBytes} from './sunburst.js';
 import {setFolderTotal,showUsageView} from './storage.js';
+
+let folderScope={}, scopeVersion=0, scopeChanged;
+export function setFolderScope(status) {
+  const next={lab_name:labName(status),beegfs_path:labRoot(status),profile_id:profileKey(status),
+    account:status?.account,service_account:status?.service_account};
+  if(JSON.stringify(next)===JSON.stringify(folderScope)) return;
+  const changed=profileKey(next)!==profileKey(folderScope) || labRoot(next)!==labRoot(folderScope);
+  folderScope=next;
+  if(changed) scopeVersion++;
+  scopeChanged?.(changed);
+}
+const serviceText=()=>hasService(folderScope) ? ', including CryoSPARC' : '';
 
 export function measurementSummary(reading) {
   const first=reading.cached_from && shortDate(reading.cached_from);
@@ -94,9 +107,12 @@ export function startFolders() {
 
   async function sessionToken() {
     if(!token) {
+      const version=scopeVersion;
       const session=await fetch('/api/session',{cache:'no-store',signal:AbortSignal.timeout(15000)});
       if(!session.ok) throw new Error('Could not connect to the local service.');
-      token=(await session.json()).token;
+      const result=await session.json();
+      if(version!==scopeVersion) throw new Error('Profile changed. Refreshing folder readings.');
+      token=result.token;
     }
     return token;
   }
@@ -109,10 +125,12 @@ export function startFolders() {
 
   async function setBackground(enabled) {
     if(backgroundChanging) return;
+    const version=scopeVersion;
     backgroundVersion++;
     backgroundWanted=enabled;backgroundChanging=true;error='';showProgress();
     try {
       await sessionToken();
+      if(version!==scopeVersion) return;
       await postBackground({enabled});
       await reload();
     } catch(e) {error=e.message;}
@@ -136,10 +154,11 @@ export function startFolders() {
 
   async function action(name,verify=false) {
     if(actionBusy || (name!=='cancel' && backgroundEnabled())) return;
+    const version=scopeVersion;
     actionBusy=true;showProgress();
     try {
       await sessionToken();
-      if(name!=='cancel' && backgroundEnabled()) return;
+      if(version!==scopeVersion || (name!=='cancel' && backgroundEnabled())) return;
       const payload=name==='scan' ? {force:true,full:verify} : name==='levels' ? {force:true} : {};
       const response=await fetch(`/api/folders/${name}`,{method:'POST',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json','X-Dashboard-Token':token},body:JSON.stringify(payload)});
       if(!response.ok) {token=null;throw new Error('Folder scan request failed.');}
@@ -168,7 +187,7 @@ export function startFolders() {
     if(quick.error) parts.push(el('p',{class:'warning-text'},'Three-level scan failed. '+quick.error));
     if(quick.stopped) parts.push(el('span',{},'Three-level scan stopped. Last saved map retained.'));
     if(quick.running) {
-      parts.push(badge('Scanning through level 3','neutral'),el('span',{},`${count(quick.checked)} folders checked · includes CryoSPARC`),
+      parts.push(badge('Scanning through level 3','neutral'),el('span',{},`${count(quick.checked)} folders checked${serviceText()}`),
         el('progress',{class:'folder-progress-bar','aria-label':'Three-level scan in progress'}));
     } else if(state.running && backgroundScan) {
       parts.push(badge('Background update','neutral'),
@@ -206,9 +225,9 @@ export function startFolders() {
         el('progress',{id:'folder-progress-bar',class:'folder-progress-bar',max:total || 1,value:completed,
           'aria-labelledby':'folder-progress-label','aria-describedby':'folder-progress-help'},label),
         el('p',{id:'folder-progress-help',class:'help'},
-          backgroundScan ? 'Progress counts discovered folders across the lab and CryoSPARC. Folders vary in size and may have coverage gaps.' :
-          state.unit==='directories' ? 'Valkov lab and CryoSPARC. The total grows as new folders are discovered. Progress may include coverage gaps; folders differ in size.' :
-          'Valkov lab on BeeGFS, including CryoSPARC. Nested folders are not counted separately. Groups vary in size and may contain coverage gaps.')));
+          backgroundScan ? `Progress counts discovered folders across ${labName(folderScope)}${serviceText()}. Folders vary in size and may have coverage gaps.` :
+          state.unit==='directories' ? `${labName(folderScope)}${serviceText()}. The total grows as new folders are discovered. Progress may include coverage gaps. Folders differ in size.` :
+          `${labName(folderScope)} on BeeGFS${serviceText()}. Nested folders are not counted separately. Groups vary in size and may contain coverage gaps.`)));
     }
     if(state.running) parts.push(el('span',{class:'mono folder-scan-path'},`Current folder: ${state.path || 'discovering…'}`));
     progress.replaceChildren(...parts);
@@ -219,20 +238,21 @@ export function startFolders() {
   async function read() {
     if(reading) return;
     reading=true;
-    const requested={path,offset,mode};
+    const requested={path,offset,mode,scopeVersion};
     try {
       const query=new URLSearchParams({offset:String(offset),order:mode==='recent' ? 'recent' : ['growth','changes'].includes(mode) ? 'growth' : 'usage'});
       if(path) query.set('path',path);
       const response=await fetch(`/api/folders?${query}`,{cache:'no-store',signal:AbortSignal.timeout(15000)});
       if(!response.ok) throw new Error('Folder inventory is unavailable.');
       const next=await response.json();
-      if(requested.path!==path || requested.offset!==offset || requested.mode!==mode) return;
+      if(requested.scopeVersion!==scopeVersion || requested.path!==path || requested.offset!==offset || requested.mode!==mode) return;
+      if(folderScope.beegfs_path && next.root && next.root!==labRoot(folderScope)) throw new Error('Saved folder readings belong to another lab. Retrying…');
       error='';data=next;
       showProgress();
       const nextSignature=JSON.stringify([next.observation,next.path,next.offset,next.baseline,next.tree,next.selected_summary,next.changes,next.gaps,next.measurement,next.index,next.comparison_estimated,requested.mode]);
       if(nextSignature!==signature) {signature=nextSignature;render();}
       return true;
-    } catch(e) {error=e.message;showProgress();}
+    } catch(e) {if(requested.scopeVersion===scopeVersion) {error=e.message;showProgress();}}
     finally {reading=false;}
   }
 
@@ -242,7 +262,7 @@ export function startFolders() {
   }
 
   async function select(next,focusTable=false) {
-    const root=data?.root || '/mnt/beegfs/valkov';
+    const root=data?.root || labRoot(folderScope);
     if(next!==root && (!next?.startsWith(root+'/') || next.slice(root.length+1).split('/').length>3)) return;
     path=next;offset=0;
     await reload();
@@ -252,10 +272,10 @@ export function startFolders() {
   function render() {
     const focused=document.activeElement?.id;
     const opened=[...content.querySelectorAll('details[open]')].map(node=>node.id);
-    const root=data.root || '/mnt/beegfs/valkov', selected=data.path || root;
+    const root=data.root || labRoot(folderScope), selected=data.path || root;
     const crumbs=el('nav',{'aria-label':'Folder breadcrumbs',class:'folder-breadcrumbs'});
     crumbs.append(el('button',{id:'folder-up',type:'button',disabled:selected===root,onclick:()=>select(selected.slice(0,selected.lastIndexOf('/')))},'↑ Up'),
-      el('button',{type:'button',onclick:()=>select(root)},'Valkov lab'));
+      el('button',{type:'button',onclick:()=>select(root)},labName(folderScope)));
     let ancestor=root;
     for(const part of selected.slice(root.length).split('/').filter(Boolean)) {
       ancestor+='/'+part;
@@ -330,7 +350,7 @@ export function startFolders() {
     }
     panel.append(disclosure('folder-method','How folder measurements work',
       muted('Scan 3 levels checks files stored directly in the lab root and the first three levels. It saves an initial estimate after about a minute and can keep checking for another few minutes. Older records for deeper or unchecked folders may remain in the map.'),
-      muted('All owners under the lab root, including CryoSPARC. Full passes verify regular-file placement against Pool 1 targets. Incremental updates reuse unchanged placement records and are labeled estimates. Shared hard links count once. Directory symlinks are skipped.'),
+      muted(`All owners under the lab root${serviceText()}. Full passes verify regular-file placement against Pool 1 targets. Incremental updates reuse unchanged placement records and are labeled estimates. Shared hard links count once. Directory symlinks are skipped.`),
       muted('Scans observe a changing filesystem over time. Folder moves, deletions and pool migrations affect net change. Quota and target occupancy include other accounting and can differ.'),
       muted('Background updates are opt-in priority checks in batches of up to 10 minutes. Further batches start only while this dashboard is visible. Stop background updates saves the current map and turns off continuation.'),
       muted('Manual deep scans run only on request. Pausing saves the work queue. Resuming continues from saved progress. A new cycle verifies all files when the last full pass is over a week old. History is kept for 30 days.')));
@@ -343,13 +363,14 @@ export function startFolders() {
   const options={level:3,order:'growth',offset:0};
   async function readProjects(change={}) {
     Object.assign(options,change);
-    const request=++projectRequest;
+    const request=++projectRequest, version=scopeVersion;
     const warning=document.getElementById('project-warning');
     try {
       const response=await fetch(`/api/project-activity?${new URLSearchParams(options)}`,{cache:'no-store',signal:AbortSignal.timeout(3000)});
       if(!response.ok) throw new Error();
       const report=await response.json();
-      if(request!==projectRequest) return;
+      if(request!==projectRequest || version!==scopeVersion) return;
+      if(folderScope.beegfs_path && report?.root && report.root!==labRoot(folderScope)) throw new Error();
       if(report?.unavailable) throw new Error();
       if(report && options.offset && options.offset>=report.total) return readProjects({offset:0});
       setFolderTotal(report?.root_bytes,report?.ownership);
@@ -367,7 +388,7 @@ export function startFolders() {
       if(focus) document.getElementById(focus)?.focus({preventScroll:true});
       projectSignature=signature;
     } catch {
-      if(request!==projectRequest) return;
+      if(request!==projectRequest || version!==scopeVersion) return;
       warning.textContent=projectSignature ? 'Showing the last saved project snapshot. Retrying…' : 'Project snapshot unavailable. Retrying…';
     }
   }
@@ -377,6 +398,19 @@ export function startFolders() {
     const [,fresh]=await Promise.all([readProjects(),read()]);
     if(fresh && !document.hidden) await continueBackground();
   }
+  scopeChanged=changed=>{
+    signature='';
+    if(!changed) {if(data) render();showProgress();return;}
+    backgroundVersion++;projectRequest++;projectSignature='';
+    data=null;path=null;offset=0;token=null;error='';backgroundWanted=null;
+    Object.assign(options,{level:3,order:'growth',offset:0});
+    setFolderTotal(null,null);
+    content.replaceChildren(muted('Reading this lab’s saved folders…'));
+    document.getElementById('project-content').replaceChildren(muted('Reading this lab’s saved folder sizes…'));
+    document.getElementById('project-warning').textContent='';
+    showProgress();
+    if(!document.hidden) {readProjects();reload();}
+  };
   document.getElementById('refresh').addEventListener('click',()=>readProjects());
   document.addEventListener('visibilitychange',()=>{if(!document.hidden) tick();});
   setInterval(tick,15000);

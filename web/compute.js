@@ -1,4 +1,6 @@
-import {el, count, bytes, sumResource, badge, empty, muted, resourceBar, table, disclosure, fresh, observedTime} from './ui.js';
+import {el, count, bytes, sumResource, badge, empty, muted, resourceBar, table, disclosure, observedTime} from './ui.js';
+import {frceHardware, hardwareDetails} from './availability.js';
+import {partitionLimits} from './fit.js';
 
 export function computeSummary(snapshot, view) {
   const data = snapshot.sections.compute.data;
@@ -49,10 +51,41 @@ function nodeInventory(nodes,model) {
     table(['Node','Partitions','State','Model','Free GPUs','Free CPUs','Free memory','CPUs alloc/total','GPUs alloc/total','Reason'],rows,'Detailed node inventory'));
 }
 
-export function renderCompute(snapshot, view, onChange) {
+function policyViews(snapshot,limits) {
+  const {qos,combined,models,fresh,observed}=limits;
+  const partitions=snapshot.sections.policy?.data?.partitions || [];
+  const caps=models.map(({model,ceiling})=>el('span',{},model.toUpperCase(),' ',el('strong',{},count(ceiling))));
+  const stamp=observed ? el('span',{class:fresh ? 'help' : 'help warning-text'},
+    fresh ? 'Checked ' : 'Cached ',observedTime(observed)) : null;
+  const note=el('div',{class:'compute-policy-note'},
+    el('div',{class:'policy-heading'},el('h3',{},'GPU partition · Slurm QoS'),stamp),
+    fresh && qos ? [
+      el('p',{id:'gpu-combined'},combined==null ? 'Combined GPU cap unreported' :
+        [el('strong',{},count(combined),' GPUs per user'),' across all models']),
+      caps.length ? el('div',{class:'gpu-ceilings'},el('span',{class:'help'},'Per-model ceilings'),caps) : null
+    ] : el('p',{class:'help warning-text',id:'policy-freshness'},
+      'Personal partition eligibility is unverified. Current GPU limits are unavailable.'),
+    el('p',{class:'help'},'Per-user limits come from Slurm. Running jobs count toward the same limits.'));
+  const detail=disclosure('compute-policy','Slurm limits & partition access',
+    el('p',{class:fresh ? 'help' : 'help warning-text'},!fresh ? 'Policy unavailable or cached. ' : '',
+      'The lower of the model and combined caps applies to a model-specific request. These ceilings assume no other GPUs in use. Other account and job rules can reduce them.'),
+    qos ? table(['GPU partition QoS','Combined cap / user','Model cap / user','Ceiling / user'],
+      [['All models',count(combined),'—',count(combined)],...models.map(({model,limit,ceiling})=>
+        [model.toUpperCase(),count(combined),count(limit),el('strong',{},count(ceiling))])],
+      'Reported GPU partition QoS limits') : muted('No verified GPU partition QoS limits.'),
+    table(['Partition','State','Visible account ACL','Partition QoS'],partitions.map(p=>[p.name,p.state?.join(' + ') || 'unknown',
+      fresh ? p.access : 'unverified',p.qos || 'not reported']),'Reported partition access policy'));
+  return {note,detail};
+}
+
+export function renderCompute(snapshot,view,onChange,online=true) {
   const section = snapshot.sections.compute;
   const summary = computeSummary(snapshot, view);
-  if (!summary) return empty(section.refreshing ? 'Checking Slurm…' : 'No Slurm reading available. See collection details for the connection status.');
+  const limits=partitionLimits(snapshot,'gpu',online);
+  const {note,detail}=policyViews(snapshot,limits);
+  const hardware=hardwareDetails(section,online);
+  if (!summary) return el('div',{},empty(section.refreshing ? 'Checking Slurm…' :
+    'No Slurm reading available. See collection details for the connection status.'),note,hardware,detail);
   const allNodes = section.data.nodes;
   const states = summary.nodes.reduce((counts,node) => ({...counts,[node.category]:(counts[node.category] || 0)+1}), {});
   const stateCounts = el('div', {class:'state-counts', 'aria-label':'Selected unique node states'},
@@ -62,7 +95,7 @@ export function renderCompute(snapshot, view, onChange) {
   const partitionNames = [...new Set(allNodes.flatMap(n => n.partitions))].sort();
   const filter = disclosure('partition-picker', `Partitions · ${[...view.partitions].join(' + ') || 'none selected'}`,
     el('div', {class: 'partition-options'}, partitionNames.map(name => {
-      const access = fresh(policy) ? policy.data?.partitions.find(p => p.name === name)?.access : 'unverified';
+      const access = limits.fresh ? policy.data?.partitions?.find(p => p.name === name)?.access : 'unverified';
       return el('label', {class: 'partition-option'}, el('input', {id: `partition-${name}`, type: 'checkbox', checked: view.partitions.has(name),
         onchange: event => { event.target.checked ? view.partitions.add(name) : view.partitions.delete(name); onChange(); }}),
         name, access === 'restricted' || access === 'unverified' ? badge(access, 'warning') : null);
@@ -70,8 +103,8 @@ export function renderCompute(snapshot, view, onChange) {
   const partitionRows = [...view.partitions].map(name => {
     const nodes = summary.nodes.filter(n => n.partitions.includes(name));
     const cpu = sumResource(nodes.map(n => n.cpu));
-    const partitionPolicy = policy.data?.partitions.find(p => p.name === name);
-    const access = fresh(policy) ? partitionPolicy?.access || 'unverified' : 'unverified';
+    const partitionPolicy = policy.data?.partitions?.find(p => p.name === name);
+    const access = limits.fresh ? partitionPolicy?.access || 'unverified' : 'unverified';
     const maint = nodes.filter(n => n.category === 'maintenance').length;
     return [el('strong', {class: 'mono'}, name), count(nodes.length), available(cpu.candidate),
       breakdown(cpu, `${name} CPUs`),count(cpu.unavailable),
@@ -81,24 +114,20 @@ export function renderCompute(snapshot, view, onChange) {
   });
   const models = [...new Set(summary.nodes.flatMap(n => n.gpus.map(g => g.model)))];
   if (view.model !== 'all' && !models.includes(view.model)) view.model='all';
-  const order = ['h200', 'a100', 'l40s', 'v100', 'p100'];
+  const order = [...frceHardware.keys()];
   models.sort((a,b) => (order.includes(a) ? order.indexOf(a) : 100) - (order.includes(b) ? order.indexOf(b) : 100) || a.localeCompare(b));
   const gpuRows = models.filter(model => view.model === 'all' || model === view.model).map(model => {
     const affected = summary.nodes.filter(n => n.gpus.some(g => g.model === model));
     const maintained = affected.filter(n => n.category === 'maintenance').length;
     const data = modelAvailability(affected,model);
     return [el('div', {}, el('strong', {class: 'model-name'}, model.toUpperCase()),
+      frceHardware.has(model) ? el('small',{class:'block gpu-vram',title:'VRAM per GPU from the FRCE hardware guide'},
+        frceHardware.get(model).vram+' GB VRAM') : null,
       maintained ? el('small',{class:'block'},`${maintained} maint.`) : null),
       available(data.candidate),el('span',{},count(data.peak),
         data.peakNode ? el('small',{class:'peak-node mono'},data.peakNode) : null),`${data.availableNodes} / ${affected.length}`,
       breakdown(data,model),count(data.unavailable)];
   });
-  const gpuPartition = policy.data?.partitions.find(p => p.name === 'gpu');
-  const qos = gpuPartition && policy.data.qos[gpuPartition.qos];
-  const policyDetail = disclosure('compute-policy', 'Reported policy limits & access scope',
-    qos ? table(['GPU partition QoS','Reported cap / user'], [['All GPU models combined', count(qos.gpu_limit)], ...Object.entries(qos.gpu_types).map(([model,limit]) => [model.toUpperCase(),count(limit)])], 'Reported GPU partition QoS limits') : muted('No verified GPU partition QoS limits.'),
-    muted('The overall GPU cap applies across every model at once. Model caps are not separate entitlements. Association, account, job QoS, reservations and scheduling constraints may further restrict a job.'),
-    table(['Partition','State','Visible account ACL','Partition QoS'], (policy.data?.partitions || []).map(p => [p.name,p.state.join(' + ') || 'unknown',fresh(policy) ? p.access : `${p.access} (cached)`,p.qos || 'not reported']), 'Reported partition access policy'));
   const selector=el('label',{class:'select-label'},'Model ',
     el('select',{id:'gpu-model','aria-label':'GPU model table filter',onchange:event=>{view.model=event.target.value;onChange();}},
       el('option',{value:'all',selected:view.model==='all'},'All models'),models.map(m=>el('option',{value:m,selected:view.model===m},m.toUpperCase()))));
@@ -107,11 +136,7 @@ export function renderCompute(snapshot, view, onChange) {
     partitionRows.length ? table(['Partition','Nodes','Free','Allocated / total','Blocked','Status'],partitionRows,'CPU allocation by partition') :
       muted('Select a partition to check capacity.'),
     muted('Totals count each node once. Partition rows can overlap.'),
-    el('div',{class:'compute-policy-note'},
-      el('h3',{},'GPU partition limits'),
-      qos ? el('p',{class:'help'},el('strong',{},count(qos.gpu_limit),' GPUs per user'),
-        ' across all models · observed ',observedTime(policy.last_success_at)) : muted('Personal policy limits have not been verified.'),
-      el('p',{id:'policy-freshness',class:'warning-text help'},!fresh(policy) ? 'Personal partition eligibility is unverified because policy data is incomplete or stale.' : '')));
+    note);
   const gpus=el('div',{class:'resource-column'},
     el('div',{class:'subheading'},el('h3',{},'GPUs by model'),selector),
     gpuRows.length ? table(['Model','Free','Max on one node','Nodes with free GPUs','Allocated / total','Blocked'],gpuRows,'GPU allocations by model') :
@@ -119,10 +144,8 @@ export function renderCompute(snapshot, view, onChange) {
   return el('div',{},
     el('div',{class:'availability-filters'},filter,stateCounts),
     el('div',{class:'availability-grid'},gpus,cpus),
-    el('div',{class:'legend'},Object.entries({allocated:'Allocated',candidate:'Free',unavailable:'Blocked',unknown:'Unknown'}).map(([key,label])=>
-      el('span',{},el('i',{class:`legend-dot ${key}`,'aria-hidden':'true'}),label))),
-    muted('Free counts exclude known node, CPU and memory blockers. Access rules, reservations and job requirements can still delay a start.'),
-    nodeInventory(summary.nodes,view.model),policyDetail);
+    muted('Bars show allocated capacity. Free counts exclude blocked and unknown resources. Access rules and reservations can still delay a start.'),
+    hardware,nodeInventory(summary.nodes,view.model),detail);
 }
 
 function stateRank(state) { return ['maintenance','down','drained','unavailable','reserved','unknown','mixed','allocated','idle'].indexOf(state); }

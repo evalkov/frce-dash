@@ -1,6 +1,7 @@
 """Loopback-only HTTP API and static assets. No arbitrary command endpoint."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from contextlib import nullcontext
 import json
 import mimetypes
 from pathlib import Path
@@ -14,7 +15,8 @@ from .service import Dashboard
 
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / 'web'
-ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'ui.js', 'compute.js', 'jobs.js', 'history.js', 'history.css',
+ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'settings.js', 'settings.css', 'scope.js',
+          'ui.js', 'compute.js', 'jobs.js', 'history.js', 'history.css',
           'cluster.js', 'cluster.css',
           'planner.js', 'planner.css', 'availability.js', 'fit.js', 'fit.css',
           'queue.js', 'queue.css', 'queued.css', 'insights.js', 'efficiency.js', 'efficiency.css',
@@ -26,6 +28,9 @@ ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'ui.js', 'compute.js', 
 
 def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer:
     token = secrets.token_urlsafe(32)
+    profiles = getattr(dashboard, 'profiles', None)
+    discover_lock = threading.Lock()
+    changes = dashboard.changes if profiles else nullcontext()
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -65,7 +70,13 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                 return self.send_json(200, dashboard.identity)
             dashboard.touch()
             if path == '/api/session':
-                return self.send_json(200, dict(token=token, app_id='frce-dashboard-v1', config_id=dashboard.config_id))
+                return self.send_json(200, dict(token=token, app_id='frce-dashboard-v1', config_id=dashboard.config_id,
+                                                setup=bool(profiles and profiles.setup)))
+            if path == '/api/settings' and profiles:
+                with changes:
+                    return self.send_json(200, dashboard.settings_info())
+            if profiles and profiles.setup and path.startswith('/api/'):
+                return self.send_json(409, dict(error='Complete FRCE setup first'))
             if path == '/api/status':
                 return self.send_json(200, dashboard.snapshot())
             if path == '/api/project-activity':
@@ -101,22 +112,57 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
             if asset not in ASSETS or not (WEB_ROOT / asset).is_file():
                 return self.send_json(404, {'error': 'Not found'})
             content_type = mimetypes.guess_type(asset)[0] or 'application/octet-stream'
-            self.send_body(200, (WEB_ROOT / asset).read_bytes(), content_type + '; charset=utf-8')
+            body = (WEB_ROOT / asset).read_bytes()
+            if asset=='index.html' and profiles and profiles.setup:
+                body = body.replace(b'<html lang="en">', b'<html lang="en" data-setup>', 1)
+            self.send_body(200, body, content_type + '; charset=utf-8')
 
         def do_POST(self):
+            nonlocal token
             origin = self.headers.get('Origin')
             valid_origins = {f'http://127.0.0.1:{self.server.server_port}', f'http://localhost:{self.server.server_port}'}
             supplied = self.headers.get('X-Dashboard-Token', '')
             if not self.allowed_host() or origin not in valid_origins or not secrets.compare_digest(supplied, token):
                 return self.send_json(403, {'error': 'Refresh requires the local dashboard session'})
-            if self.path not in ('/api/refresh', '/api/sampling', '/api/folders/scan', '/api/folders/cancel', '/api/folders/levels',
-                                 '/api/folders/background'):
+            settings = profiles and self.path in ('/api/settings','/api/settings/detect','/api/settings/schedule')
+            if not settings and self.path not in ('/api/refresh', '/api/sampling', '/api/folders/scan',
+                                                 '/api/folders/cancel', '/api/folders/levels','/api/folders/background'):
                 return self.send_json(404, {'error': 'Not found'})
             try:
                 size = int(self.headers.get('Content-Length', '0'))
-                if size < 0 or size > 4096 or self.headers.get('Transfer-Encoding'):
+                if size < 0 or size > (32768 if settings else 4096) or self.headers.get('Transfer-Encoding'):
                     return self.send_json(413, {'error': 'Request too large'})
                 data = json.loads(self.rfile.read(size) or b'{}')
+                if settings and self.path == '/api/settings/detect':
+                    if data != {}:
+                        raise ValueError('Discovery uses configured SSH aliases only')
+                    if not discover_lock.acquire(blocking=False):
+                        return self.send_json(409, dict(error='Already checking your FRCE login'))
+                    try:
+                        dashboard.touch()
+                        return self.send_json(200, profiles.detect())
+                    finally:
+                        discover_lock.release()
+                with changes:
+                    if not secrets.compare_digest(supplied, token):
+                        return self.send_json(403, dict(error='Profile changed. Reload this page.'))
+                    if settings and self.path == '/api/settings':
+                        result = dashboard.save(data)
+                        if result['changed']:
+                            token = secrets.token_urlsafe(32)
+                        return self.send_json(200, result)
+                    if profiles and profiles.setup:
+                        return self.send_json(409, dict(error='Complete FRCE setup first'))
+                    if settings:
+                        return self.send_json(200, dashboard.schedule(data))
+                    return self.action(data)
+            except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+                self.send_json(400, {'error': str(exc)})
+            except (OSError, sqlite3.Error) as exc:
+                self.send_json(503, dict(error='Could not apply the local settings. Check disk space and permissions.'))
+
+        def action(self, data):
+            try:
                 if self.path == '/api/sampling':
                     if not isinstance(data, dict) or set(data) != {'enabled'} or type(data['enabled']) is not bool:
                         raise ValueError('Specify whether to enable background sampling')

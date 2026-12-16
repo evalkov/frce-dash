@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {clusterModel, allocationParts, selectUsers} from '../web/cluster.js';
+import {clusterModel, allocationParts, selectUsers, renderCluster} from '../web/cluster.js';
 
 const row=(user,partition,cpus,gpus,pending=0)=>({user,partition,cpus,gpus,
   running:cpus ? 1 : 0, pending,pending_cpus:pending*8,pending_gpus:pending*2,
@@ -93,4 +93,80 @@ test('case-insensitive user search and sorting retain the full queue and split m
   assert.equal(filtered[0].models.l40s,4);
   assert.equal(queue.users.length,3);
   assert.equal(queue.gpus,8);
+});
+
+function documentFixture(t) {
+  class Element {
+    constructor(tag,text='') {
+      this.tagName=tag.toUpperCase();this.text=text;this.children=[];this.id='';this.style={};this.dataset={};
+      this.className='';this.attributes={};this.handlers={};
+      this.classList={toggle:(name,enabled)=>{
+        const parts=new Set(this.className.split(' ').filter(Boolean));
+        if(enabled) parts.add(name);else parts.delete(name);
+        this.className=[...parts].join(' ');
+      },contains:name=>this.className.split(' ').includes(name)};
+    }
+    setAttribute(key,value) {
+      this.attributes[key]=String(value);
+      if(key.startsWith('data-')) this.dataset[key.slice(5).replace(/-([a-z])/g,(_,c)=>c.toUpperCase())]=String(value);
+    }
+    getAttribute(key) {return this.attributes[key] ?? null;}
+    addEventListener(event,fn) {this.handlers[event]=fn;}
+    replaceChildren(...children) {this.text='';this.children=children;}
+    append(...children) {this.children.push(...children);}
+    get all() {return [this,...this.children.flatMap(child=>child.all)];}
+    get textContent() {return this.text+this.children.map(child=>child.textContent).join('');}
+    set textContent(value) {this.text=String(value);this.children=[];}
+    querySelectorAll(selector) {
+      return this.all.filter(node=>selector.startsWith('#') ? node.id===selector.slice(1) :
+        selector==='[data-cluster-user]' ? node.dataset.clusterUser!=null : node.tagName===selector.toUpperCase());
+    }
+    querySelector(selector) {return this.querySelectorAll(selector)[0] || null;}
+    focus() {
+      const previous=document.activeElement;document.activeElement=this;
+      previous?.handlers.blur?.();this.handlers.focus?.();
+    }
+  }
+  const panel=new Element('section');panel.id='cluster-panel';
+  globalThis.Node=Element;
+  globalThis.document={activeElement:null,createElement:tag=>new Element(tag),
+    createTextNode:text=>new Element('#text',String(text)),getElementById:id=>panel.querySelector('#'+id)};
+  t.after(()=>{delete globalThis.document;delete globalThis.Node;});
+  return {panel,Element};
+}
+
+test('keyboard focus, hover and pinned users link the table to every allocation bar',t=>{
+  const {panel,Element}=documentFixture(t), data=fixture();
+  const status={account:'alex',service_account:'service',default_partitions:['norm','gpu'],sections:{compute:{data}}};
+  renderCluster(status,()=>{});
+  const button=user=>document.getElementById('cluster-user-'+user);
+  const pieces=user=>panel.all.filter(n=>n.className.includes('cluster-piece') && n.dataset.clusterUser===user);
+  const detail=document.getElementById('cluster-detail');
+  button('alex').focus();
+  assert.match(detail.textContent,/alex.*12 CPUs.*4 × L40S/);
+  assert.equal(button('alex').getAttribute('aria-describedby'),'cluster-detail');
+  assert(pieces('alex').length>=3);assert(pieces('alex').every(n=>n.classList.contains('matched')));
+  assert(pieces('bea').every(n=>!n.classList.contains('matched')));
+  button('bea').focus();button('bea').handlers.click();
+  assert.equal(button('bea').getAttribute('aria-pressed'),'true');
+  const other=new Element('button');other.focus();
+  pieces('alex')[0].handlers.pointerenter();assert.match(detail.textContent,/alex/);
+  const chartBody=panel.querySelector('tbody');chartBody.handlers.pointerleave();
+  assert.match(detail.textContent,/bea.*36 CPUs/);
+  assert(pieces('bea').every(n=>n.classList.contains('matched')));
+  button('bea').focus();button('bea').handlers.click();
+  assert.equal(button('bea').getAttribute('aria-pressed'),'false');
+  assert(pieces('bea').every(n=>n.classList.contains('matched')),'Focused user remains inspectable after unpinning');
+  other.focus();assert(!panel.classList.contains('inspecting'));
+  assert.equal(document.getElementById('cluster-cpus').textContent,'48');
+  assert.equal(document.getElementById('cluster-gpus').textContent,'6');
+});
+
+test('user keyboard inspection remains available when node capacity is unavailable',t=>{
+  const {panel}=documentFixture(t), data=fixture();delete data.nodes;
+  renderCluster({account:'alex',service_account:'service',default_partitions:['gpu'],sections:{compute:{data}}},()=>{});
+  document.getElementById('cluster-user-alex').focus();
+  assert.match(document.getElementById('cluster-detail').textContent,/alex.*12 CPUs/);
+  assert.match(panel.textContent,/Node inventory unavailable/);
+  assert.equal(document.getElementById('cluster-gpus').textContent,'6');
 });

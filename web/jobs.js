@@ -1,9 +1,16 @@
+import {hasService,labName} from './scope.js';
 import {el, count, age, badge, dateTime, bytes} from './ui.js';
 
-export function jobOverview(data) {
-  const groups=[data?.own,data?.cryosparc,...(data?.lab?.accounts || [])];
-  if(groups.some(group=>!group)) return null;
-  const total=key=>groups.every(group=>group[key]!=null) ? groups.reduce((n,group)=>n+group[key],0) : null;
+export function jobOverview(data,status={}) {
+  const groups=[data?.own,...(hasService(status) ? [data?.cryosparc] : []),...(data?.lab?.accounts || [])];
+  const seen=new Set();
+  const unique=groups.filter(group=>{
+    if(!group?.account) return true;
+    if(seen.has(group.account)) return false;
+    seen.add(group.account);return true;
+  });
+  if(unique.some(group=>!group)) return null;
+  const total=key=>unique.every(group=>group[key]!=null) ? unique.reduce((n,group)=>n+group[key],0) : null;
   return {active:total('running_records'),pending:total('pending_records'),cpus:total('cpus'),gpus:total('gpus')};
 }
 
@@ -193,24 +200,24 @@ function jobGroup(snapshot, filter, service, member) {
     rows?.length ? el('ul',{class:'job-list','aria-label':title},rows.map((job,index)=>
       jobEntry(job,group,section.data.checks?.[key]?.last_success_at,index))) :
       el('p',{class:'job-empty help'},missing),
-    data?.excluded_records ? el('p',{class:'job-excluded help'},
-      `Slurm reported no Valkov lab folder for ${quantity(data.excluded_records,'service account job')}. These jobs are excluded.`) : null);
+    service && data?.excluded_records ? el('p',{class:'job-excluded help'},
+      `Slurm reported no verified lab folder for ${quantity(data.excluded_records,'service account job')}. These jobs are excluded.`) : null);
 }
 
 export function renderJobs(snapshot,view,onChange,model,selected,picker) {
   const people=model.rows.filter(r=>!r.service && !r.owner &&
     (selected ? selected.name===r.name : r.jobs?.rows?.length));
   return el('div',{},el('div',{class:'job-controls'},
-    el('div',{},el('p',{class:'eyebrow'},'SLURM · ALL PARTITIONS'),el('h2',{id:'jobs-title'},'Valkov lab jobs')),
+    el('h2',{id:'jobs-title'},labName(snapshot)+' jobs'),
     picker,
     el('div',{role:'group',class:'job-options','aria-label':'Filter jobs by state'},
       ['all','active','pending'].map(key=>el('button',{id:'jobs-'+key,type:'button',
         'aria-pressed':String(view.jobs===key),onclick:()=>{view.jobs=key;onChange();}},
         key==='all' ? 'All jobs' : key==='active' ? 'Active' : 'Pending')))),
     !selected || selected.owner ? jobGroup(snapshot,view.jobs,false) : null,
-    !selected || selected.service ? jobGroup(snapshot,view.jobs,true) : null,
+    hasService(snapshot) && (!selected || selected.service) ? jobGroup(snapshot,view.jobs,true) : null,
     people.map(row=>jobGroup(snapshot,view.jobs,false,row)),
-    !snapshot.sections.compute.data?.lab && model.rows.length && !selected ?
+    !snapshot.sections.compute.data?.lab && model.rows.some(r=>!r.owner && !r.service) && !selected ?
       el('p',{class:'help job-empty warning-text'},'Other member queues are unavailable.') : null,
     el('p',{class:'help job-note'},'GPU IDs are local to each node. Pending requests are excluded from allocation totals.'));
 }

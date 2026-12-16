@@ -327,6 +327,44 @@ class SlurmTests(unittest.TestCase):
         policy = normalize_policy(partitions, 'gpu|gres/gpu=22||\n', 'cluster|alice||normal|||\n', 'alice')
         self.assertEqual(policy['partitions'][0]['access'], 'visible ACL permits')
 
+    def test_policy_rejects_malformed_cpu_and_gpu_limits(self):
+        values = ['cpu=garbage', 'cpu=-1', 'cpu=1.5', 'cpu=1e3', 'cpu=8=9', 'cpu',
+                  'cpu=9007199254740992', 'cpu=' + '1'*5000, 'cpu=\u0661',
+                  'gres/gpu=bad', 'gres/gpu=-1', 'gres/gpu=1.5', 'gres/gpu',
+                  'gres/gpu:a100=bad', 'gres/gpu:a100=-1', 'gres/gpu:a100',
+                  'gres/gpu:=4', 'gres/gpu:a100:extra=4', 'cpu =8']
+        for limits in values:
+            with self.subTest(limits=limits[:100]):
+                with self.assertRaises(ValueError):
+                    normalize_policy({'partitions': []}, f'gpu|{limits}||\n', '', 'alice')
+
+    def test_policy_rejects_repeated_relevant_tres_and_conflicting_qos_rows(self):
+        for limits in ['cpu=8,cpu=16', 'cpu=8,cpu=8', 'gres/gpu=2,gres/gpu=4',
+                       'gres/gpu=2,gres/gpu=', 'gres/gpu:a100=2,gres/gpu:a100=3']:
+            with self.subTest(limits=limits):
+                with self.assertRaises(ValueError):
+                    normalize_policy({'partitions': []}, f'gpu|{limits}||\n', '', 'alice')
+        for second in ['cpu=16,gres/gpu=2', 'cpu=8,gres/gpu=3', 'cpu=8,gres/gpu=2,gres/gpu:a100=1']:
+            with self.subTest(second=second):
+                with self.assertRaises(ValueError):
+                    normalize_policy({'partitions': []}, f'gpu|cpu=8,gres/gpu=2||\ngpu|{second}||\n', '', 'alice')
+
+    def test_policy_preserves_zero_unset_and_independent_typed_caps(self):
+        cases = [('', None, None, {}), ('mem=bad,license/foo=anything', None, None, {}),
+                 ('cpu=,gres/gpu=,gres/gpu:a100=', None, None, {}),
+                 ('cpu=0,gres/gpu=0,gres/gpu:a100=0', 0, 0, {'a100': 0}),
+                 ('cpu=16,gres/gpu=2', 16, 2, {'gpu': 2}),
+                 ('cpu=16,gres/gpu:a100=4', 16, None, {'a100': 4}),
+                 ('gres/gpu=2,gres/gpu:a100=4,gres/gpu:l40s=8', None, 2, {'a100': 4, 'l40s': 8}),
+                 ('cpu=16,mem=bad,mem=other,gres/gpu=2,gres/gpu:a100=', 16, 2, {'gpu': 2})]
+        for limits, cpu, gpu, types in cases:
+            with self.subTest(limits=limits):
+                record = normalize_policy({'partitions': []}, f'gpu|{limits}|12|Flags\n', '', 'alice')['qos']['gpu']
+                self.assertEqual(record, dict(cpu_limit=cpu, gpu_limit=gpu, gpu_types=types,
+                                              flags='Flags', raw_limits=limits))
+        text = 'gpu|cpu=8,gres/gpu=2||\ngpu|cpu=8,gres/gpu=2||\n'
+        self.assertEqual(normalize_policy({'partitions': []}, text, '', 'alice')['qos']['gpu']['gpu_limit'], 2)
+
 
 if __name__ == '__main__':
     unittest.main()

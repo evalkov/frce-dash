@@ -116,3 +116,18 @@ test('quota-only fallback keeps former storage separate when Slurm is offline',(
   assert.equal(model.totals.pools[1].reported,2);
   assert.match(chartHistory(status,model).data.coverage,/1 of 3/);
 });
+
+
+test('owner-only profiles do not need service or lab-history readings for complete history',()=>{
+  const status=fixture();
+  status.service_account='';
+  status.sections.compute.data={own:status.sections.compute.data.own,cryosparc:null,lab:{members:[members[0]],accounts:[]}};
+  status.sections.lab_history={collection_state:'error',data:null};
+  for(const id of ['1','2']) status.sections.quotas.data['members_'+id]={members:[members[0]],rows:[{...members[0],used_bytes:'10'}]};
+  const model=labModel(status,'7d');
+  assert.equal(model.rows.length,1);
+  assert.equal(model.rows[0].service,false);
+  assert.equal(model.totals.jobs.gpus,1);
+  assert.equal(chartHistory(status,model).collection_state,'ok');
+  assert.equal(chartHistory(status,model).data.coverage,'');
+});

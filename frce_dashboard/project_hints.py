@@ -23,7 +23,7 @@ def shallow_projects(root):
         if os.fstat(descriptor).st_dev != device:
             partial = True
             return
-        # Always check the lab root and cryoem. Sample only recently changed
+        # Check the lab root and the optional cryoem directory. Sample recently changed
         # branches below them. Never open the directories at level three.
         primary = parent in (root, root+'/cryoem')
         limit = 512 if primary else 64
@@ -61,6 +61,9 @@ def shallow_projects(root):
                     inspect_scope(child, parent + '/' + name, device, depth+1)
                 finally:
                     os.close(child)
+            except FileNotFoundError:
+                if depth or name != 'cryoem':
+                    partial = True
             except OSError:
                 partial = True
 

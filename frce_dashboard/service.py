@@ -72,14 +72,15 @@ def _restore_lab_roster(section, group):
 
 
 class Dashboard:
-    def __init__(self, config: dict, cache_path: Path, collect=None, clock=time.monotonic):
+    def __init__(self, config: dict, cache_path: Path, collect=None, clock=time.monotonic, *, storage_id=None):
         self.config, self.cache_path, self.clock = config, cache_path, clock
+        self.retired = False
         self.config_id = configuration_id(config)
         self._efficiency_path = cache_path.with_name(f'{cache_path.stem}-efficiency-{self.config_id}.json')
         self._efficiency_saved = False
         # A changed private roster must invalidate the service and its snapshot.
         # Retain storage history, keyed separately by each account and UID.
-        self.storage_id = configuration_id({k: v for k, v in config.items() if k != 'former_members'})
+        self.storage_id = storage_id or configuration_id({k: v for k, v in config.items() if k != 'former_members'})
         self.collect = collect or (lambda group: dict(data=None, collection_state='unavailable',
                                                        diagnostics=['Collector is not connected yet.']))
         self.lock = threading.RLock()
@@ -347,6 +348,8 @@ class Dashboard:
         except Exception as exc:
             result = dict(collection_state='error', data=None, diagnostics=[str(exc) or type(exc).__name__])
         with self.lock:
+            if self.retired:
+                return
             section = self._snapshot['sections'][group]
             section.update(collection_state=result['collection_state'], last_attempt_at=attempted,
                            duration_ms=round((time.monotonic() - start) * 1000),

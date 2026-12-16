@@ -157,3 +157,17 @@ test('cluster summary counts shared nodes once, per-model peak measures one node
   snapshot.sections.compute.data.nodes=null;
   assert.equal(computeSummary(snapshot,view),null);
 });
+
+
+test('no-service profiles have complete owner-only totals and no service section',()=>withDocument(()=>{
+  const own={...group,account:'me'};
+  const status={account:'me',service_account:'',lab_name:'Example lab',sections:{compute:{data:{own,cryosparc:null,checks:{}}}}};
+  assert.deepEqual(jobOverview(status.sections.compute.data,status),{active:1,pending:1,cpus:6,gpus:2});
+  const root=renderJobs(status,{jobs:'all'},()=>{},{rows:[{name:'me',owner:true,jobs:own}]},null,null);
+  assert(root.textContent.includes('Example lab jobs'));
+  assert(!root.textContent.includes('CryoSPARC'));
+  assert(!root.textContent.includes('Other member queues'));
+  assert(!descendants(root).some(n=>n.id==='jobs-cryosparc'));
+  const duplicate={...status,service_account:'me'};
+  assert.deepEqual(jobOverview({own,cryosparc:own,lab:{accounts:[own]}},duplicate),{active:1,pending:1,cpus:6,gpus:2});
+}));

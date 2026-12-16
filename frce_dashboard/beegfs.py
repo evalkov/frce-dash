@@ -279,11 +279,17 @@ def summarize_beegfs(observations: dict, checks: dict, thresholds: dict, diagnos
                 missing_metadata_nodes=missing_meta)
 
 
+def configured_users(config: dict) -> list[str]:
+    """Directly queried accounts, with the owner first and an optional service."""
+    owner, service = config['account'], config['service_account']
+    return [owner] if service == '' else [owner, service]
+
+
 def normalize_quotas(texts: dict, config: dict) -> dict:
     observations, diagnostics = {}, []
     for key, value in texts.items():
         try:
-            names = [config['lab_group']] if key.startswith('group_') else [config['account'], config['service_account']]
+            names = [config['lab_group']] if key.startswith('group_') else configured_users(config)
             observations[key] = parse_quota(value, names) if value is not None else None
         except (ValueError, TypeError) as exc:
             diagnostics.append(f'{key}: {exc}')
@@ -294,14 +300,16 @@ def summarize_quotas(observations: dict, config: dict, diagnostics=None) -> dict
     pools, diagnostics = {}, list(diagnostics or [])
     for identifier in (1, 2):
         pool = dict(you=None, service=None, lab=None)
-        for kind, names in (('users', [config['account'], config['service_account']]), ('group', [config['lab_group']])):
+        for kind, names in (('users', configured_users(config)), ('group', [config['lab_group']])):
             key = f'{kind}_{identifier}'
             try:
                 if observations.get(key) is None:
                     raise ValueError('No successful quota observation')
                 quotas = {q['name']: deepcopy(q) for q in observations[key]}
+                if set(quotas) != set(names):
+                    raise ValueError('Quota observations do not match the configured accounts')
                 if kind == 'users':
-                    pool.update(you=quotas[config['account']], service=quotas[config['service_account']])
+                    pool.update(you=quotas[config['account']], service=quotas.get(config['service_account']))
                 else:
                     pool['lab'] = quotas[config['lab_group']]
                 if any(q['limit_kind'] == 'unknown' or q['chunk_limit_kind'] == 'unknown' for q in quotas.values()):

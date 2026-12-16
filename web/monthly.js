@@ -1,3 +1,4 @@
+import {hasService,labName} from './scope.js';
 import {failureLabels} from './failures.js';
 import {labModel} from './lab.js';
 import {poolSamples,storageDates,storageSeries} from './trends.js';
@@ -134,7 +135,7 @@ export function monthlyReport(status,month,online=true,now=Date.now()) {
   const totals=accountTotals(accounts,days);
   const storage=storageRows(snapshot,model.storageRows,dates,now,online);
   const sources=[...accounts,...storage];
-  return {month,start:dates[0],end:dates.at(-1),days,current,accounts,totals,storage,
+  return {lab_name:labName(status),service_enabled:hasService(status),month,start:dates[0],end:dates.at(-1),days,current,accounts,totals,storage,
     partial:!accounts.length || sources.some(r=>r.partial),cached:!online || sources.some(r=>r.cached)};
 }
 
@@ -150,14 +151,14 @@ function cell(value) {
 
 export function reportCsv(report) {
   const causes=Object.keys(failureLabels);
-  const headers=['month','start_et','end_et','month_to_date','scope','label','pool','former',
+  const headers=['lab','month','start_et','end_et','month_to_date','scope','label','pool','former',
     'expected_days','measured_days','failure_days','cpu_seconds','gpu_seconds','cpu_hours','gpu_hours',
     'failures',...causes.map(c=>'failures_'+c.toLowerCase()),'first_bytes','last_bytes','change_bytes',
     'first_at','observed_at','source_has_estimates','cached','partial','reported_accounts','requested_accounts'];
   const lines=[headers.join(',')];
   const hours=seconds=>seconds==null ? null : Number((seconds/3600).toFixed(6));
   function add(scope,row) {
-    const fields=[report.month,report.start,report.end,report.current,scope,row.label,row.pool,row.former,
+    const fields=[report.lab_name || labName(),report.month,report.start,report.end,report.current,scope,row.label,row.pool,row.former,
       row.expectedDays ?? report.days,row.days,row.failureDays,row.cpu,row.gpu,hours(row.cpu),hours(row.gpu),
       row.failures,...causes.map(c=>row.failureDays ? row.causes[c] || 0 : null),
       row.first,row.last,row.change,row.from,row.at,row.estimated,row.cached,row.partial,row.reported,row.requested];

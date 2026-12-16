@@ -74,11 +74,13 @@ export const empty = text => el('p', {class: 'empty'}, text);
 export const muted = text => el('p', {class: 'help'}, text);
 
 export function resourceBar(resource, label = 'Resources') {
-  if (!resource?.total) return el('div', {class: 'meter empty-meter', 'aria-label': 'No measured capacity'});
-  const values = {allocated: resource.knownAllocated ?? resource.allocated ?? 0, candidate: resource.candidate ?? 0,
-    unavailable: resource.unavailable ?? 0, unknown: resource.unknown ?? 0};
-  return el('div', {class: 'meter', role: 'img', 'aria-label': `${label}: ` + Object.entries(values).map(([k, v]) => `${count(v)} ${k}`).join(', ')},
-    Object.entries(values).filter(([,v]) => v > 0).map(([key, value]) => el('span', {class: `segment ${key}`, style: {width: `${percent(value, resource.total)}%`}})));
+  const allocated = resource?.knownAllocated ?? resource?.allocated;
+  const share = percent(allocated, resource?.total);
+  if (share == null) return null;
+  const description = `${label} · ${count(allocated)} of ${count(resource.total)} allocated (${share.toFixed(1)}%) · ` +
+    `${count(resource.candidate)} free · ${count(resource.unavailable)} blocked · ${count(resource.unknown)} unknown`;
+  return el('div', {class: 'meter', role: 'img', 'aria-label': description, title: description},
+    el('span', {class: 'segment allocated', style: {width: share+'%'}}));
 }
 
 export function table(headers, rows, label) {
@@ -88,5 +90,22 @@ export function table(headers, rows, label) {
 }
 
 export const disclosure = (id, title, ...content) => el('details', {id, class: 'detail-block'}, el('summary', {id:`${id}-summary`}, title), el('div', {class: 'detail-content'}, ...content));
-export const metric = (label, value, detail, anchor, tone = '') => el('a', {id:`metric-${safeId(label)}`, class: `metric ${tone}`, href: anchor},
-  el('span', {class: 'metric-label'}, label), el('strong', {class: 'metric-value'}, value), el('span', {class: 'metric-detail'}, detail));
+const metricPaths = {
+  jobs: 'M2 12h4l4-9 4 18 4-9h4',
+  cpu: 'M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',
+  gpu: 'M2 4v16M2 6h19v10H2m5 0v3h7v-3M12 11a3 3 0 1 1-6 0 3 3 0 0 1 6 0M16 10h2m-2 3h2',
+  pool: 'M3 6a9 3 0 0 0 18 0 9 3 0 0 0-18 0v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0',
+  folder: 'M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2z',
+};
+
+export function metric(label, value, detail, anchor, kind) {
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  icon.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(icon.namespaceURI, 'path');
+  path.setAttribute('d', metricPaths[kind]);
+  icon.append(path);
+  return el('a', {id:'metric-'+safeId(label), class:'metric', href:anchor},
+    el('span', {class:'metric-label'}, icon, label), el('strong', {class:'metric-value'}, value),
+    el('span', {class:'metric-detail'}, detail));
+}

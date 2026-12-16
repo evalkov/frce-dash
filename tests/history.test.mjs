@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {historySeries, hours, chartCeiling, historyStamp} from '../web/history.js';
+import {historySeries, hours, chartCeiling, historyStamp, renderHistory} from '../web/history.js';
 
 function period(size) {
   return Array.from({length:size},(_,index)=>({
@@ -64,4 +64,86 @@ test('per-account history distinguishes failed or stale cached data from success
   assert.match(historyStamp({...section,collection_state:'error'},true),/Cached/);
   assert.match(historyStamp({...section,data:null,collection_state:'error'},true),/unavailable/i);
   assert.match(historyStamp({...section,data:{...data,observed_at:'2025-03-01T05:00:00Z'}},true),/Cached/);
+});
+
+test('history defaults to totals and preserves model detail, selection and focus across refreshes',async t=>{
+  class Element {
+    constructor(tag,text='') {
+      this.tag=tag; this.text=text; this.children=[]; this.id=''; this.className=''; this.dataset={};
+      this.style={setProperty(){}}; this.classList={toggle(){}};
+    }
+    setAttribute(key,value){this[key]=String(value);}
+    addEventListener(key,listener){this[key]=listener;}
+    append(...nodes){this.children.push(...nodes);}
+    insertBefore(node,before){this.children.splice(this.children.indexOf(before),0,node);}
+    replaceChildren(...nodes){this.children=nodes.filter(n=>n instanceof Element);}
+    get all(){return [this,...this.children.flatMap(child=>child.all)];}
+    querySelectorAll(selector){return this.all.filter(n=>n.className.split(' ').includes(selector.slice(1)));}
+    contains(node){return this.all.includes(node);}
+    focus(){document.activeElement=this;}
+    get textContent(){return this.text+this.children.map(child=>child.textContent).join('');}
+    set textContent(value){this.text=value;}
+  }
+  const saved=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+  const prefs=new Map();
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,
+    value:{getItem:key=>prefs.get(key),setItem:(key,value)=>prefs.set(key,value)}});
+  const root=new Element('section');
+  const id=key=>root.all.find(n=>n.id==='history-'+key);
+  const add=(parent,key)=>parent.append(Object.assign(new Element('div'),{id:'history-'+key}));
+  for(const name of ['scope','controls','content']) add(root,name);
+  for(const name of ['7d','30d','3m','stamp']) add(id('controls'),name);
+  globalThis.Node=Element;
+  globalThis.document={activeElement:null,createElement:tag=>new Element(tag),
+    createTextNode:text=>new Element('#text',text),getElementById:key=>root.all.find(n=>n.id===key)};
+  t.after(()=>{
+    delete globalThis.Node; delete globalThis.document;
+    if(saved) Object.defineProperty(globalThis,'sessionStorage',saved); else delete globalThis.sessionStorage;
+  });
+  const data={account:'lab',days:period(7)};
+  renderHistory({data},'lab');
+  id('7d').onclick();
+  const bars=()=>root.querySelectorAll('.hist-bar');
+  const totals=()=>[id('gpu-total').textContent,id('cpu-total').textContent];
+  assert.deepEqual(totals(),['28','56']);
+  assert.equal(id('by-model')['aria-pressed'],'false');
+  assert.equal(bars().length,14);
+  assert.ok(bars().every(bar=>bar.children.length===1 && bar.children[0].className==='hist-usage'));
+  assert.equal(root.querySelectorAll('.hist-legend').length,0);
+  id('cursor').value=1;
+  id('cursor').input();
+  assert.match(id('detail').textContent,/V100.*L40S/);
+  assert.match(id('cursor')['aria-valuetext'],/V100/);
+  id('days').open=true;
+  id('by-model').focus();
+  id('by-model').onclick();
+  assert.equal(document.activeElement,id('by-model'));
+  assert.equal(id('by-model')['aria-pressed'],'true');
+  assert.equal(root.querySelectorAll('.hist-legend').length,1);
+  assert.deepEqual(bars()[0].children.map(n=>n.className),['hist-color-2','hist-color-0']);
+  assert.equal(bars().at(-1).children[0].className,'hist-usage');
+  id('cursor').focus();
+  renderHistory({data:{...data,observed_at:'2026-09-22T23:00:00Z'}},'lab');
+  assert.equal(document.activeElement,id('cursor'));
+  assert.equal(id('days').open,true);
+  assert.equal(id('detail').dataset.date,data.days[1].date);
+  assert.equal(id('by-model')['aria-pressed'],'true');
+  assert.deepEqual(totals(),['28','56']);
+  const reloaded=await import('../web/history.js?after-reload');
+  reloaded.renderHistory({data},'lab');
+  assert.equal(id('by-model')['aria-pressed'],'true');
+  id('by-model').onclick();
+  assert.equal(id('by-model')['aria-pressed'],'false');
+  assert.equal(root.querySelectorAll('.hist-legend').length,0);
+  renderHistory({data},'lab',{profile_id:'history-a',preferences:{range:'30d'}});
+  assert.equal(id('30d')['aria-pressed'],'true');
+  assert.equal(id('by-model')['aria-pressed'],'false');
+  id('7d').onclick();id('by-model').onclick();
+  renderHistory({data},'lab',{profile_id:'history-b',preferences:{range:'3m'}});
+  assert.equal(id('3m')['aria-pressed'],'true');
+  assert.equal(id('by-model')['aria-pressed'],'false');
+  renderHistory({data},'lab',{profile_id:'history-a',preferences:{range:'3m'}});
+  assert.equal(id('7d')['aria-pressed'],'true');
+  assert.equal(id('by-model')['aria-pressed'],'true');
+  assert.equal(prefs.get('frce.history.byModel-history-a'),'true');
 });

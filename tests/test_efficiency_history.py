@@ -94,6 +94,9 @@ class DailyEfficiencyTests(unittest.TestCase):
         self.assertEqual((service['failed'], service['timeouts'], service['efficiency']['completed']), (1,1,1))
         self.assertNotIn('/lab', json.dumps(result))
         self.assertNotIn('former', json.dumps(result))
+        ordinary = daily_results(payload(line(), members=MEMBERS[:1]), dict(CONFIG, service_account=''),
+                                 AT, MIDNIGHT-1, NEXT)
+        self.assertEqual(ordinary['buckets'][0]['account'], 'alice')
 
     def test_unusable_completion_evidence_is_partial_and_bad_joins_fail_closed(self):
         result = daily(line(), line(2, Start='Unknown'), line(3, End='Unknown'), line(4, Start=MIDNIGHT+1),

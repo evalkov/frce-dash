@@ -402,6 +402,31 @@ def normalize_jobs(payload: dict, account=None, lab_root=None) -> dict:
                 diagnostics=['Some allocated job resources are unknown'] if unknown else [])
 
 
+def _qos_resource_limits(text):
+    limits = {}
+    for item in text.split(','):
+        key, separator, value = item.partition('=')
+        resource = key.strip()
+        if resource not in ('cpu', 'gres/gpu') and not resource.startswith('gres/gpu:'):
+            continue
+        if (not separator or resource != key or key in limits or
+                (key.startswith('gres/gpu:') and not re.fullmatch(r'[A-Za-z0-9_.+-]{1,64}', key[9:]))):
+            raise ValueError('Malformed or repeated CPU/GPU QoS limit')
+        if value == '':
+            limits[key] = None
+        elif re.fullmatch(r'[0-9]{1,16}', value) and int(value) <= 2**53-1:
+            limits[key] = int(value)
+        else:
+            raise ValueError('Invalid CPU/GPU QoS limit')
+    types = {key[9:]: value for key, value in limits.items()
+             if key.startswith('gres/gpu:') and value is not None}
+    gpu = limits.get('gres/gpu')
+    if not types and gpu:
+        types = {'gpu': gpu}
+    # Model caps need not sum to the overall cap. They are independent limits.
+    return dict(cpu_limit=limits.get('cpu'), gpu_limit=gpu, gpu_types=types)
+
+
 def normalize_policy(partitions: dict, qos_text: str, associations_text: str, account: str) -> dict:
     associations, qos, result = [], {}, []
     for line in associations_text.splitlines():
@@ -415,11 +440,11 @@ def normalize_policy(partitions: dict, qos_text: str, associations_text: str, ac
         fields = line.split('|')
         if len(fields) < 4:
             raise ValueError('Unexpected QoS output')
-        tres = tres_fields(fields[1])
-        gpu_total, types = gpu_resources(fields[1], '')
-        qos[fields[0]] = dict(cpu_limit=int(tres['cpu']) if tres.get('cpu', '').isdigit() else None,
-                             gpu_limit=gpu_total if 'gres/gpu' in tres else None,
-                             gpu_types=types, flags=fields[3], raw_limits=fields[1])
+        limits = _qos_resource_limits(fields[1])
+        previous = qos.get(fields[0])
+        if previous and any(previous[key] != value for key, value in limits.items()):
+            raise ValueError('Conflicting CPU/GPU limits for the same QoS')
+        qos[fields[0]] = dict(**limits, flags=fields[3], raw_limits=fields[1])
     for row in payload_rows(partitions, 'partitions'):
         acl = row.get('accounts') or {}
         allowed = set(filter(None, (acl.get('allowed') or '').split(',')))

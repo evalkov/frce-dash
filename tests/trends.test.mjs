@@ -67,3 +67,41 @@ test('per-source staleness, failed and offline reads are visible',()=>{
   assert.match(trendStamp(section,'scratch',observed_at,true),/Cached/);
   assert.match(trendStamp(section,'scratch',null,true),/No readings/);
 });
+
+
+test('storage preferences and optional ownership controls stay scoped to each profile',async t=>{
+  class Element {
+    constructor(tag,text=''){this.tag=tag;this.text=text;this.children=[];this.id='';this.className='';this.style={};this.classList={toggle(){}};}
+    setAttribute(key,value){this[key]=String(value);}
+    append(...nodes){this.children.push(...nodes);}
+    replaceChildren(...nodes){this.children=nodes;}
+    addEventListener(key,listener){this[key]=listener;}
+    get all(){return [this,...this.children.flatMap(n=>n.all)];}
+    get textContent(){return this.text+this.children.map(n=>n.textContent).join('');}
+    set textContent(value){this.text=value;this.children=[];}
+  }
+  const oldNode=globalThis.Node,oldDocument=globalThis.document;
+  t.after(()=>{
+    if(oldNode===undefined) delete globalThis.Node;else globalThis.Node=oldNode;
+    if(oldDocument===undefined) delete globalThis.document;else globalThis.document=oldDocument;
+  });
+  const root=new Element('section');
+  for(const key of ['scope','content','stamp','warning','24h','7d','30d','3m']) root.append(Object.assign(new Element('div'),{id:'trends-'+key}));
+  const id=key=>root.all.find(n=>n.id==='trends-'+key);
+  globalThis.Node=Element;
+  globalThis.document={activeElement:null,getElementById:key=>root.all.find(n=>n.id===key),
+    createElement:tag=>new Element(tag),createTextNode:text=>new Element('#text',text)};
+  const {renderTrends}=await import('../web/trends.js');
+  const a={profile_id:'trends-a',service_account:'',preferences:{storage_range:'30d'},sections:{filesystems:{data:{}},quotas:{data:{}}}};
+  const model={storageRows:[]};
+  renderTrends(a,model,null);
+  assert.equal(id('30d')['aria-pressed'],'true');
+  assert.equal(id('service'),undefined);
+  id('7d').onclick();
+  renderTrends({...a,profile_id:'trends-b',service_account:'svc',preferences:{storage_range:'24h'}},model,null);
+  assert.equal(id('24h')['aria-pressed'],'true');
+  assert(id('service'));
+  renderTrends(a,model,null);
+  assert.equal(id('7d')['aria-pressed'],'true');
+  assert.equal(id('service'),undefined);
+});

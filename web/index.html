@@ -21,32 +21,60 @@
   <link rel="stylesheet" href="/failures.css">
   <link rel="stylesheet" href="/alerts.css">
   <link rel="stylesheet" href="/reports.css">
+  <link rel="stylesheet" href="/settings.css">
   <script type="module" src="/dashboard.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#overview">Skip to overview</a>
   <header class="masthead">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">F</span><div><h1>FRCE <span>Compute & storage</span></h1><p id="account-label">Personal cluster overview</p></div></div>
-    <div class="header-controls"><span id="connection" class="badge neutral" role="status" aria-live="polite">Connecting</span><label class="auto-label"><input id="auto-refresh" type="checkbox" checked> Auto-refresh</label><button id="refresh" type="button">↻ Refresh</button></div>
+    <div class="brand">
+      <h1>FRCE <span id="lab-name">Dashboard</span></h1>
+    </div>
+    <nav aria-label="Jump to">
+      <a href="#jobs-panel">Jobs</a>
+      <a href="#cluster-panel">Cluster</a>
+      <a href="#compute-panel">Availability</a>
+      <a href="#history-panel">History</a>
+      <a href="#planner-panel">Planner</a>
+      <a href="#storage-panel">Storage</a>
+    </nav>
+    <div class="header-controls">
+      <label class="auto-label"><input id="auto-refresh" type="checkbox" checked> Auto-refresh</label>
+      <button id="refresh" type="button">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M20 4v6h-6M20 10A8 8 0 1 0 19 16"/></svg>
+        <span id="refresh-label">Refresh</span>
+      </button>
+      <button type="button" id="open-settings" aria-haspopup="dialog" aria-label="Settings" title="Settings">
+        <svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 2h4l.75 2.6 1.9.8L19 4.2 21.8 7l-1.2 2.35.8 1.9L24 12v2l-2.6.75-.8 1.9 1.2 2.35-2.8 2.8-2.35-1.2-1.9.8L14 24h-4l-.75-2.6-1.9-.8L5 21.8 2.2 19l1.2-2.35-.8-1.9L0 14v-2l2.6-.75.8-1.9L2.2 7 5 4.2l2.35 1.2 1.9-.8Z" transform="translate(1 0) scale(.91)"/>
+          <circle cx="12" cy="12" r="3.8"/>
+        </svg>
+      </button>
+    </div>
   </header>
   <main>
-    <div class="page-intro"><p class="eyebrow">RESOURCE OVERVIEW</p><nav aria-label="Jump to"><a href="#cluster-panel">Cluster usage by user ↓</a><a href="#planner-panel">Resource planner ↓</a></nav><p id="last-check">Read-only observations · America/New_York</p></div>
+    <div class="page-intro">
+      <div class="source-status">
+        <span id="connection" class="badge neutral" role="status" aria-live="polite">Connecting</span>
+        <span id="last-check">Waiting for readings</span>
+      </div>
+      <div id="attention" class="attention" aria-label="Items needing attention"></div>
+    </div>
     <div id="notice" role="status" aria-live="polite"></div>
     <section id="overview" class="overview" aria-label="At a glance"><p class="empty">Loading the latest readings…</p></section>
-    <div id="attention" class="attention" aria-label="Items needing attention"></div>
     <div id="alerts-banner" role="status" aria-live="polite"></div>
     <section class="panel" id="lab-panel" aria-labelledby="lab-title">
       <h2 class="empty" id="lab-title">Checking lab accounts…</h2>
     </section>
     <section class="panel" id="jobs-panel" aria-labelledby="jobs-title">
-      <div id="jobs-content"><h2 id="jobs-title" class="empty">Checking Valkov lab jobs…</h2></div>
+      <div id="jobs-content"><h2 id="jobs-title" class="empty">Checking lab jobs…</h2></div>
     </section>
     <section class="panel" id="cluster-panel" aria-labelledby="cluster-title">
       <h2 class="empty" id="cluster-title">Checking cluster usage…</h2>
     </section>
     <section class="panel" id="compute-panel" aria-labelledby="compute-title">
       <div class="panel-heading">
-        <div><p class="eyebrow">CLUSTER · SELECTED PARTITIONS</p><h2 id="compute-title">CPU &amp; GPU availability</h2></div>
+        <h2 id="compute-title">CPU &amp; GPU availability</h2>
         <span id="compute-stamp" class="source-stamp">Not checked</span>
       </div>
       <div id="compute-content" class="panel-content"><p class="empty">Waiting for Slurm readings.</p></div>
@@ -54,7 +82,6 @@
     <section class="panel" id="history-panel" aria-labelledby="history-title">
       <div class="panel-heading">
         <div>
-          <p class="eyebrow">ALLOCATED TIME · SLURM</p>
           <h2 id="history-title">My compute history</h2>
           <p id="history-scope" class="help"></p>
         </div>
@@ -72,7 +99,7 @@
     </section>
     <section class="panel" id="planner-panel" aria-labelledby="planner-title">
       <div class="panel-heading">
-        <div><p class="eyebrow">VALKOV LAB · PLANNING</p><h2 id="planner-title">Resource planner</h2></div>
+        <h2 id="planner-title">Resource planner</h2>
         <div class="job-options" id="planner-options" role="group" aria-label="Planning view">
           <button type="button" id="plan-fit" aria-controls="planner-content" aria-pressed="true">Job fit</button>
           <button type="button" id="plan-queue" aria-controls="planner-content" aria-pressed="false">Queue waits</button>
@@ -94,7 +121,6 @@
     <section class="panel" id="trends-panel" aria-labelledby="trends-title">
       <div class="panel-heading">
         <div>
-          <p class="eyebrow">BEEGFS &amp; NETWORK SHARES</p>
           <h2 id="trends-title">Storage history</h2>
           <p id="trends-scope" class="help"></p>
         </div>
@@ -124,10 +150,10 @@
         <div id="project-hints" class="help"></div>
       </div>
     </section>
-    <section class="panel" id="pool-panel" aria-labelledby="pool-title"><div class="panel-heading"><div><p class="eyebrow">FAST STORAGE</p><h2 id="pool-title">Pool 1 <span class="subtle">/ SSD</span></h2></div><span id="pool-stamp" class="source-stamp">Not checked</span></div><div id="pool-content" class="panel-content"><p class="empty">Waiting for BeeGFS readings.</p></div></section>
+    <section class="panel" id="pool-panel" aria-labelledby="pool-title"><div class="panel-heading"><div><h2 id="pool-title">Pool 1 <span class="subtle">/ SSD</span></h2></div><span id="pool-stamp" class="source-stamp">Not checked</span></div><div id="pool-content" class="panel-content"><p class="empty">Waiting for BeeGFS readings.</p></div></section>
     <section class="panel" id="folders-panel" aria-labelledby="folders-title">
       <div class="panel-heading" id="account-sunburst">
-        <div><p class="eyebrow">LAB STORAGE EXPLORER</p><h2 id="folders-title">Valkov lab <span class="subtle">/ Pool 1 usage</span></h2></div>
+        <div><h2 id="folders-title">Pool 1 explorer</h2></div>
       </div>
       <div class="panel-content usage-views">
         <div class="level-picker" role="group" aria-label="Show Pool 1 usage">
@@ -140,15 +166,27 @@
             <span id="folders-stamp" class="source-stamp">Awaiting first inventory</span>
           </button>
         </div>
-        <p class="help"><strong id="usage-comparison"></strong> Account readings cover each reported owner across Pool 1. The folder map covers all owners under <code>/mnt/beegfs/valkov</code>, including CryoSPARC. These totals overlap.</p>
+        <p class="help"><strong id="usage-comparison"></strong> Account readings cover each reported owner across Pool 1. The folder map covers all owners under <code id="usage-root"></code><span id="usage-service"></span>. These totals overlap.</p>
       </div>
       <div id="account-content" class="panel-content" aria-labelledby="view-accounts" hidden></div>
       <div id="folders-content" class="panel-content" aria-labelledby="view-folders"></div>
     </section>
-    <section class="panel" id="storage-panel" aria-labelledby="storage-title"><div class="panel-heading"><div><p class="eyebrow">YOUR LOCATIONS</p><h2 id="storage-title">Storage across FRCE</h2></div><span id="storage-stamp" class="source-stamp">Not checked</span></div><div id="storage-content" class="panel-content"><p class="empty">Waiting for filesystem readings.</p></div></section>
-    <section class="panel" id="health-panel" aria-labelledby="health-title"><div class="panel-heading"><div><p class="eyebrow">FILESYSTEM STATUS</p><h2 id="health-title">BeeGFS health</h2></div><span id="health-stamp" class="source-stamp">Not checked</span></div><div id="health-content" class="panel-content"><p class="empty">Waiting for health checks.</p></div></section>
+    <section class="panel" id="storage-panel" aria-labelledby="storage-title"><div class="panel-heading"><div><h2 id="storage-title">Storage across FRCE</h2></div><span id="storage-stamp" class="source-stamp">Not checked</span></div><div id="storage-content" class="panel-content"><p class="empty">Waiting for filesystem readings.</p></div></section>
+    <section class="panel" id="health-panel" aria-labelledby="health-title"><div class="panel-heading"><div><h2 id="health-title">BeeGFS health</h2></div><span id="health-stamp" class="source-stamp">Not checked</span></div><div id="health-content" class="panel-content"><p class="empty">Waiting for health checks.</p></div></section>
     <details class="sources" id="source-details"><summary id="source-details-summary">Collection details & freshness</summary><div id="sources-content"></div></details>
   </main>
   <footer><span>FRCE dashboard</span><span>Read-only · Source timestamps preserved · Folder inventories run separately</span></footer>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <header><h2 id="settings-title">Settings</h2><button type="button" id="settings-close" aria-label="Close settings">×</button></header>
+    <div class="settings-body">
+      <nav id="settings-nav" aria-label="Settings pages"></nav>
+      <div id="settings-content"></div>
+    </div>
+    <div id="settings-message" role="alert"></div>
+    <div class="settings-actions">
+      <button type="button" id="settings-cancel">Cancel</button>
+      <button type="button" id="settings-save">Save changes</button>
+    </div>
+  </dialog>
 </body>
 </html>

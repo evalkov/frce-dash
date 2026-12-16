@@ -5,6 +5,7 @@ import inspect
 import json
 import re
 
+from .beegfs import configured_users
 from .member_quota import validate_names
 from .slurm import _absolute_path, _count, _job_folder, normalize_jobs, number, payload_rows
 from .usage_history import _midnight, _window, history_argv, normalize_history
@@ -40,7 +41,7 @@ def _remote(include_owner=False):
     import sys
     import time
 
-    group, owner, service, *accounting = sys.argv[1:]
+    group, accounts, *accounting = sys.argv[1:]
     deadline = time.monotonic() + 7
 
     def run(argv):
@@ -54,10 +55,13 @@ def _remote(include_owner=False):
         return result.stdout
 
     try:
-        names = sorted(set(grp.getgrnam(group).gr_mem) | {owner, service})
+        direct = accounts.split(',')
+        names = sorted(set(grp.getgrnam(group).gr_mem) | set(direct))
         validate_names(names)
         members = [_member(name) for name in names]
-        selected = [name for name in names if (include_owner or name != owner) and (accounting or name != service)]
+        # Queues already cover direct accounts. Accounting only has a separate owner query.
+        excluded = direct[:1] if accounting else direct
+        selected = [name for name in names if include_owner or name not in excluded]
         # An empty --user argument could accidentally select unrelated jobs.
         stdout = '' if accounting else '{"jobs":[]}'
         if selected:
@@ -74,12 +78,12 @@ def _remote(include_owner=False):
 
 
 def _argv(config, accounting=(), *, include_owner=False):
-    validate_names([config['account'], config['service_account']])
+    accounts = configured_users(config)
+    validate_names(accounts)
     validate_names([config['lab_group']])
     code = 'import json, re\n' + '\n'.join(inspect.getsource(fn) for fn in
                                             (validate_names, _safe_label, _member, _remote)) + f'\n_remote({include_owner!r})'
-    return ['python3', '-I', '-c', code, config['lab_group'], config['account'],
-            config['service_account'], *accounting]
+    return ['python3', '-I', '-c', code, config['lab_group'], ','.join(accounts), *accounting]
 
 
 def lab_queue_argv(config):
@@ -102,10 +106,11 @@ def _response(text, config, history):
         raise ValueError('Invalid roster entry')
     names = [m['name'] for m in members]
     validate_names(names)
-    owner, service = config['account'], config['service_account']
-    validate_names([owner, service])
-    if owner not in names or service not in names:
+    direct = configured_users(config)
+    validate_names(direct)
+    if not set(direct).issubset(names):
         raise ValueError('Missing configured accounts')
+    excluded = direct[:1] if history else direct
     seen, selected = set(), {}
     for member in members:
         name, uid, label = member['name'], member['id'], member['label']
@@ -115,7 +120,7 @@ def _response(text, config, history):
             seen.add(uid)
         if label != name and not _safe_label(label):
             raise ValueError('Invalid roster display name')
-        if name != owner and (history or name != service):
+        if name not in excluded:
             selected[name] = uid
     return members, selected, payload['stdout']
 

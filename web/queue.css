@@ -19,8 +19,8 @@
 #queue-distribution {display: grid; gap: 3px; font-size: 12px; color: var(--muted);}
 #queue-distribution > div {display: grid; grid-template-columns: 84px minmax(0,1fr) 50px; align-items: center; gap: 8px;}
 #queue-distribution strong {text-align: right; color: var(--ink);}
-.queue-track {height: 8px; background: var(--bg); border-radius: 3px; overflow: hidden;}
-.queue-track i {display: block; height: 100%; background: var(--teal);}
+.queue-track {height: 8px; background: var(--usage-track); border-radius: 3px; overflow: hidden;}
+.queue-track i {display: block; height: 100%; background: var(--usage-fill);}
 #queue-comparison {border-top: 1px solid var(--line); padding-top: 12px;}
 #queue-scroll {max-height: 300px; overflow: auto; margin: 4px 0 8px;}
 #queue-table {font-size: 13px; white-space: nowrap;}

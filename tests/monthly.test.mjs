@@ -172,3 +172,15 @@ test('CSV is rectangular and formula-safe, preserves exact bytes and excludes jo
   assert.ok(rows.length>6);
   assert.equal(new Set(widths).size,1);
 });
+
+
+test('reports and CSV carry the configured lab label safely and record optional service scope',()=>{
+  const status=fixture();status.lab_name='=Example lab';status.service_account='';
+  const result=report(status);
+  assert.equal(result.lab_name,'=Example lab');
+  assert.equal(result.service_enabled,false);
+  const csv=reportCsv(result);
+  assert(csv.startsWith('lab,month,'));
+  assert(csv.includes('"\'=Example lab"'));
+  assert(!csv.includes('Valkov'));
+});

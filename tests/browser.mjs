@@ -38,6 +38,7 @@ let backgroundErrorFixture=null;
 let holdSessionReads=false;
 const heldSessionResponses=[];
 let fixture=null, offlineFixture=false;
+let settingsFixture=null;
 let folderHistoryFixture=true, folderEmptyFixture=false, folderMissingTreeFixture=false;
 let folderEstimatedFixture=false, folderRunningFixture=false;
 let folderResumeFixture=null;
@@ -134,7 +135,13 @@ socket.addEventListener('message', event => {
           folderResumeFixture=null;folderRunningFixture=true;
         }
         if(route==='/api/folders/cancel' && folderResumeFixture) folderResumeFixture='cancelled';
-        const body=route==='/api/status' ? fixture : route==='/api/folders' ? folderFixture(message.params.request.url)
+        if(route==='/api/settings' && message.params.request.method==='POST') {
+          Object.assign(settingsFixture,JSON.parse(message.params.request.postData));
+          fixture.preferences=settingsFixture.preferences;
+          fixture.settings_revision='saved-in-browser-fixture';
+        }
+        const body=route==='/api/settings' ? settingsFixture
+          : route==='/api/status' ? fixture : route==='/api/folders' ? folderFixture(message.params.request.url)
           : route==='/api/project-activity' ? projectResponse(message.params.request.url)
           : route==='/api/session' ? {token:'browser-fixture-token',app_id:'frce-dashboard-v1'}
           : route==='/api/folders/levels' ? {started:true} : {started:[]};
@@ -214,6 +221,20 @@ async function checkContrast() {
   const colors=await evaluate("Object.fromEntries(['ink','muted','surface','bg','blue','teal','amber','red','soft-blue','soft-green','soft-amber','soft-red'].map(key=>[key,getComputedStyle(document.documentElement).getPropertyValue('--'+key)]))");
   for(const [foreground,background] of [['ink','surface'],['muted','surface'],['muted','bg'],['blue','soft-blue'],['teal','soft-green'],['amber','soft-amber'],['red','soft-red']])
     assert(contrast(colors[foreground],colors[background])>=4.5,`Low text contrast: ${foreground}/${background}`);
+  const {fills,tracks,valid}=await evaluate(`(()=>{
+    const meters=Array.from(document.querySelectorAll('.meter'));
+    const backgrounds=selector=>[...new Set(Array.from(document.querySelectorAll(selector),e=>getComputedStyle(e).backgroundColor))];
+    return {
+      fills:backgrounds('.meter .segment, .cluster-piece.assigned, .cluster-user-track i, .lab-track i, .hist-usage, .usage-bar span'),
+      tracks:backgrounds('.meter, .cluster-track, .cluster-user-track, .lab-track, .usage-bar'),
+      valid:meters.length>0 && meters.every(m=>m.childElementCount===1 && m.firstElementChild.matches('.segment.allocated')
+        && m.title && m.title===m.getAttribute('aria-label'))
+    };
+  })()`);
+  assert(valid,'Compute and storage meters have one accessible usage fill');
+  assert.equal(fills.length,1,'Use a common color for usage across panels');
+  assert.equal(tracks.length,1,'Unused capacity has a single neutral background');
+  assert.notEqual(fills[0],tracks[0]);
 }
 async function screenshot(name,full=false) {
   const options={format:'png'};
@@ -381,9 +402,47 @@ try {
   // API fixtures exercise failures without changing a cluster service or the user's browser.
   const baseline=await (await fetch(`${url}/api/status`)).json();
   fixture=freshFixture(baseline);
+  fixture.sections.policy.data={account:fixture.account,partitions:[{name:'gpu',state:['UP'],
+    access:'visible ACL permits',qos:'gpu-current'}],
+    qos:{'gpu-current':{gpu_limit:22,gpu_types:{l40s:26,h200:4}}}};
+  const scratchPath='/scratch/cluster_scratch/'+fixture.account;
+  const scratchRow=fixture.sections.filesystems.data.locations.find(row=>row.id==='scratch');
+  Object.assign(scratchRow,{account:fixture.account,path:scratchPath,resolved_path:scratchPath,
+    owner_uid:123,quota:{state:'unavailable'}});
+  fixture.scratch={running:false,error:null,last_attempt_at:new Date().toISOString(),
+    reading:{account:fixture.account,path:scratchPath,owner_uid:123,bytes:'50000000000',owned_bytes:'40000000000',
+      gaps:3,entries:50,job_id:'7788',node:'cn127',observed_at:new Date().toISOString()}};
   await send('Fetch.enable',{patterns:[{urlPattern:`${url}/api/*`,requestStage:'Request'}]});
   await send('Page.reload');
   await until("document.querySelector('#account-label')?.textContent.includes('Browser test fixture')");
+  await until("document.querySelector('#gpu-combined')?.textContent.includes('22 GPUs per user')");
+  assert.equal(await evaluate("document.querySelector('.gpu-ceilings').textContent.includes('L40S 22')"),true);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#compute-policy tbody tr')[1].cells].map(cell=>cell.textContent)"),
+    ['L40S','22','26','22']);
+  assert.match(await evaluate("document.querySelector('#storage-policy-scratch').textContent"),/5 TB per user/);
+  assert.match(await evaluate("document.querySelector('#scratch-owned').textContent"),/40\.00 GB/);
+  assert.match(await evaluate("document.querySelector('#scratch-remaining').textContent"),/4\.96 TB/);
+  assert.match(await evaluate("document.querySelector('#scratch-estimate').textContent"),/3 coverage gaps/);
+  assert.match(await evaluate("document.querySelector('#scratch-measurement').textContent"),/7788/);
+  assert.match(await evaluate("document.querySelector('#scratch-measurement').textContent"),/50\.00 GB/);
+  assert.match(await evaluate("document.querySelector('#storage-policy-home').textContent"),/256 GB/);
+  await click('#location-scratch-link');
+  await until("document.querySelector('#location-details[open] #location-scratch[open]')");
+  assert.match(await evaluate("document.querySelector('#location-scratch').innerText"),/Backend.*Mount|Mount.*Backend/s);
+  assert.match(await evaluate("document.querySelector('#hardware-inventory-summary').textContent"),/277 published/);
+  fixture.sections.policy.data.qos['gpu-current'].gpu_limit=12;
+  fixture.scratch.error='Scheduled measurement failed';
+  await click('#refresh');
+  await until("document.querySelector('.gpu-ceilings')?.textContent.includes('L40S 12')");
+  assert.match(await evaluate("document.querySelector('#scratch-estimate-stamp').textContent"),/failed/i);
+  assert.match(await evaluate("document.querySelector('#scratch-owned').textContent"),/40\.00 GB/);
+  fixture.sections.policy.collection_state='partial';
+  scratchRow.quota={state:'finite',hard_bytes:'123456789',headroom_bytes:'20000000'};
+  await click('#refresh');
+  await until("document.querySelector('#policy-freshness') && !document.querySelector('#gpu-combined')");
+  assert.equal(await evaluate("document.querySelector('#scratch-estimate')"),null);
+  fixture=freshFixture(baseline);
+  await click('#refresh');
   await until("document.querySelectorAll('.sunburst-sector').length>3");
   await until("document.querySelector('#project-content .folder-link')");
   assert.equal(await evaluate("document.querySelector('#folder-background').checked"),false);
@@ -522,6 +581,12 @@ try {
       'Personal history belongs immediately after availability');
     assert.equal(fixture.sections.history.data.days.length,92);
     await totals(4278,8556);
+    assert.equal(await evaluate("document.querySelectorAll('.hist-track:has(.hist-usage)').length"),2);
+    await click('#history-by-model');
+    await until("document.querySelector('.hist-legend') && !document.querySelector('.hist-gpu .hist-usage')");
+    await totals(4278,8556);
+    await click('#history-by-model');
+    await until("!document.querySelector('.hist-legend') && document.querySelector('.hist-gpu .hist-usage')");
     const weeklyMax=await evaluate("Number(document.getElementById('history-cursor').max)");
     assert(weeklyMax>0 && weeklyMax<91,'The three-month view groups daily readings into weekly buckets');
     assert.equal(await evaluate("document.querySelectorAll('#history-panel input[type=range]').length"),1,
@@ -826,6 +891,12 @@ try {
     assert.equal(await evaluate("document.getElementById('jobs-content').innerText.includes('Demo1 running fixture') && document.getElementById('jobs-content').innerText.includes('CryoSPARC refinement')"),true);
     await viewport(320,900);
     assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'Lab dashboard overflows at 320px');
+    for(const [mode,columns] of [['hours',3],['storage',3],['jobs',5]]) {
+      await selectLab('columns-'+mode);
+      assert.equal(await evaluate("Array.from(document.querySelector('#lab-table tbody tr').cells).filter(cell=>cell.clientWidth).length"),columns);
+      assert.equal(await evaluate("document.getElementById('lab-table').scrollWidth<=document.getElementById('lab-table').clientWidth"),true,
+        'Mobile lab columns should fit in '+mode);
+    }
     await viewport(1440,900);
     // The planner uses separate filters, never real failure or capacity history.
     {
@@ -1457,6 +1528,9 @@ try {
   for(const section of Object.values(fixture.sections)) Object.assign(section,{collection_state:'error',data:null,last_success_at:null,diagnostics:['Fixture: host unreachable']});
   await click('#refresh');
   await until("document.querySelector('#compute-content').textContent.includes('No Slurm reading')");
+  assert.equal(await evaluate("document.querySelector('#gpu-combined')===null"),true);
+  assert.match(await evaluate("document.querySelector('#hardware-inventory-summary').textContent"),/incomplete/);
+  assert.match(await evaluate("document.querySelector('#storage-content').textContent"),/5 TB per user/);
   assert.match(await evaluate("document.querySelector('#metric-cpus-available .metric-value').textContent"),/—/);
   assert.equal(await evaluate("['jobs-personal','jobs-cryosparc'].every(id=>/unavailable/i.test(document.getElementById(id).textContent))"),true,
     'No compute reading must remain unknown for both accounts');
@@ -1538,6 +1612,42 @@ try {
     assert.equal(folderPosts().length,foldersBeforeReturn,'Returning to a visible dashboard must not start a scan');
   } finally {await send('Target.closeTarget',{targetId:backgroundTarget},null);}
 
+  // All writes below are intercepted. Never change the user's actual preferences.
+  fixture=freshFixture(baseline);
+  settingsFixture={setup:false,revision:'browser-fixture',schedule:{supported:false},former_members:[],
+    hosts:{compute:'frce',storage:'frce-xfer'},preferences:structuredClone(fixture.preferences),
+    profile:{account:fixture.account,lab_group:'demo',lab_name:'Demo lab',service_account:fixture.service_account,
+      beegfs_path:rootPath,home:'/home/demo',scratch:'/scratch/cluster_scratch/demo',
+      default_partitions:['norm','gpu'],shares:[],cadence:{compute:60,policy:600,beegfs:120,quotas:300,filesystems:120},
+      capacity_thresholds:{warning_free_percent:15,critical_free_percent:5}}};
+  await send('Page.navigate',{url:url+'/?settings-check'});
+  await until("document.querySelector('#gpu-model')");
+  await click('#open-settings');
+  await until("document.querySelector('#show-cluster')");
+  await viewport(320,900);
+  for(const page of ['profile','storage','monitor','defaults','look']) {
+    await click('#settings-'+page);
+    assert.equal(await evaluate("document.getElementById('settings-content').scrollWidth<=document.getElementById('settings-content').clientWidth"),true,
+      'Settings must fit narrow screens on the '+page+' page');
+  }
+  await click('#pref-theme-dark');
+  assert.equal(await evaluate('document.documentElement.dataset.mode'),'dark');
+  await key('Escape');
+  await until("!document.querySelector('#settings').open && document.documentElement.dataset.mode==='light'");
+  await viewport(1440,900);
+  await click('#open-settings');
+  await until("document.querySelector('#show-cluster')");
+  await click('#show-cluster');
+  await click('#move-jobs--1');
+  await click('#settings-look');
+  await click('#pref-theme-dark');
+  await click('#pref-accent-indigo');
+  await click('#pref-density-compact');
+  await click('#settings-save');
+  await until("!document.querySelector('#settings').open && document.querySelector('#cluster-panel').hidden");
+  assert.deepEqual(await evaluate("[document.querySelector('main > .panel').id,document.documentElement.dataset.mode,document.documentElement.dataset.accent,document.documentElement.dataset.density]"),
+    ['jobs-panel','dark','indigo','compact'],'The saved layout and appearance return on reload');
+  assert.equal(settingsFixture.preferences.hidden.includes('cluster'),true);
   const unexpectedErrors=errors.filter(error=>!error.includes('net::ERR_CONNECTION_REFUSED'));
   assert.deepEqual(unexpectedErrors,[],'Only the deliberate offline fixture may produce network errors');
   const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,usageRenderMs,folderSummaryMs,

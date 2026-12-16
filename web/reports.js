@@ -1,3 +1,4 @@
+import {labName,profileKey} from './scope.js';
 import {badge, bytes, count, disclosure, el} from './ui.js';
 import {hours} from './history.js';
 import {signedBytes} from './sunburst.js';
@@ -9,7 +10,7 @@ const eastern=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZ
 const monthTitle=month=>monthName.format(new Date(month+'-01T00:00:00Z'));
 const duration=value=>value==null ? '—' : hours(value);
 const coverage=(n,total)=>`${count(n)} / ${count(total)}`;
-let selected;
+let selected,profile;
 
 function download(report) {
   const blob=new Blob([reportCsv(report)],{type:'text/csv;charset=utf-8'});
@@ -50,7 +51,7 @@ function grid(id,headers,rows) {
     el('ul',{},rows.map(row=>el('li',{},...row))));
 }
 
-function usage({accounts,totals,days}) {
+function usage({accounts,totals,days,service_enabled}) {
   const ordered=[...accounts].sort((a,b)=>(b.gpu ?? -1)-(a.gpu ?? -1) || (b.cpu ?? -1)-(a.cpu ?? -1));
   const allocation=(resource,n)=>{
     const width=totals[resource] ? n/totals[resource]*100 : 0;
@@ -61,7 +62,7 @@ function usage({accounts,totals,days}) {
   const causes=Object.entries(totals.causes).filter(([,n])=>n).sort((a,b)=>b[1]-a[1]);
   return el('section',{id:'report-compute'},
     el('h3',{},'Compute by current account'),
-    el('p',{class:'help'},'Hours measure allocated time. Zero means Slurm recorded none. CryoSPARC includes jobs linked to lab folders.'),
+    el('p',{class:'help'},'Hours measure allocated time. Zero means Slurm recorded none.'+(service_enabled ? ' CryoSPARC includes jobs linked to lab folders.' : '')),
     !accounts.length ? el('p',{class:'help warning-text'},'The current lab roster is unavailable.') :
       grid('report-members',['Account','GPU-hours','CPU-hours','Failures','Days covered'],
         ordered.map(row=>[
@@ -97,7 +98,7 @@ function content(report) {
   const individual=storage.filter(r=>r.scope==='member');
   const overall=storage.filter(r=>r.scope!=='member');
   return [
-    el('div',{id:'report-heading'},el('h3',{},'Valkov lab · '+monthTitle(month)),
+    el('div',{id:'report-heading'},el('h3',{},(report.lab_name || labName())+' · '+monthTitle(month)),
       report.current ? badge('Month to date') : null,
       report.cached ? badge('Cached','warning') : null,
       report.partial ? badge('Partial coverage','warning') : null),
@@ -113,6 +114,7 @@ function content(report) {
 }
 
 export function renderReports(status,online) {
+  if(profile!==profileKey(status)) {selected=null;profile=profileKey(status);}
   const months=reportMonths();
   if(!months.includes(selected)) selected=months[0];
   const body=el('div',{id:'report-body','aria-live':'polite'});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fitAnalysis,fitPresets,renderFit} from '../web/fit.js';
+import {fitAnalysis,fitPresets,renderFit, partitionLimits} from '../web/fit.js';
 
 const NOW=Date.now(), GIB=1024n**3n;
 const resource=(total,candidate=total)=>({total,allocated:total-candidate,candidate,unknown:0,unavailable:0});
@@ -223,4 +223,77 @@ test('model and partition choices survive disappearance, and remote names remain
   root=renderFit(snapshot(null),true);
   assert.equal(root.querySelector('#fit-count').textContent,'—');
   assert.match(root.textContent,/Node inventory unavailable/);
+}));
+
+test('per-user ceilings follow the assigned QoS and include the combined GPU cap',()=>{
+  const s=snapshot(),data=s.sections.policy.data;
+  data.partitions[0].qos='assigned';
+  data.qos.assigned={gpu_limit:22,gpu_types:{l40s:26,h200:4,a100:0,gpu:22,unknown:5}};
+  const read=()=>partitionLimits(s,'gpu',true,NOW);
+  assert.deepEqual(read().models,[
+    {model:'l40s',limit:26,ceiling:22},{model:'h200',limit:4,ceiling:4},{model:'a100',limit:0,ceiling:0}]);
+  assert.equal(read().combined,22);
+  assert.match(analyze(s).policy.notes.join(' '),/L40S 22/);
+  data.qos.assigned.gpu_limit=0;
+  assert.equal(read().models[0].ceiling,0);
+  assert(analyze(s).policy.blockers.length>0);
+  delete data.qos.assigned.gpu_limit;
+  assert.equal(read().combined,null);
+  assert.equal(read().models[0].ceiling,26);
+  delete data.qos.assigned;
+  assert.equal(read().combined,null);
+  assert.equal(read().qos,null);
+  assert.deepEqual(read().models,[]);
+});
+
+test('QoS requires the right account, complete current checks and a connected service',()=>{
+  const s=snapshot(),policy=s.sections.policy;
+  const good={state:'ok',last_success_at:policy.last_success_at};
+  policy.data.checks={partitions:good,associations:good,qos:good};
+  policy.data.qos.gpu.gpu_limit=1;
+  const read=()=>partitionLimits(s,'gpu',true,NOW);
+  assert.equal(read().fresh,true);
+  assert.equal(partitionLimits(s,'gpu',false,NOW).fresh,false);
+  assert.equal(partitionLimits(s,'gpu',true,NOW+7200001).fresh,false);
+  for(const check of [{...good,state:'error'},null,{...good,last_success_at:new Date(NOW-7200001).toISOString()}]) {
+    policy.data.checks.qos=check;
+    assert.equal(read().fresh,false);
+    assert.equal(analyze(s).matches.length,1);
+    assert.equal(analyze(s).policy.verified,false);
+  }
+  policy.data.checks.qos=good;
+  policy.data.account='other';
+  assert.equal(read().fresh,false);
+  assert.equal(read().qos,null);
+  assert.equal(read().observed,null);
+});
+
+test('a successful unrelated compute check cannot timestamp missing node observations',()=>{
+  const s=snapshot();
+  delete s.sections.compute.data.checks.nodes;
+  assert.equal(analyze(s).source.observed,null);
+});
+
+
+test('fit requests use lowercase initial preferences and keep saved edits private to each profile',()=>withDocument(()=>{
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'localStorage'), saved=new Map();
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value)}});
+  try {
+    const a={...snapshot(),profile_id:'fit-profile-a',preferences:{gpu:'L40S'},service_account:''};
+    let root=renderFit(a,true);
+    assert.equal(root.querySelector('#fit-model').value,'l40s');
+    assert(!root.textContent.includes('CryoSPARC'));
+    const cpu=root.querySelector('#fit-cpus');cpu.value='27';cpu.listeners.input({target:cpu});
+    assert.equal(JSON.parse(saved.get('frce-fit-v1-fit-profile-a')).cpus,'27');
+    const b={...snapshot(),profile_id:'fit-profile-b',preferences:{gpu:'A100'}};
+    saved.set('frce-fit-v1-fit-profile-b',JSON.stringify({model:'v100',cpus:'12',gpus:'2',memory:'128',partition:'gpu',preset:'custom'}));
+    root=renderFit(b,true);
+    assert.equal(root.querySelector('#fit-model').value,'v100');
+    assert.equal(root.querySelector('#fit-cpus').value,'12');
+    root=renderFit({...a,preferences:{gpu:'H200'}},true);
+    assert.equal(root.querySelector('#fit-model').value,'l40s');
+    assert.equal(root.querySelector('#fit-cpus').value,'27');
+  } finally {
+    if(descriptor) Object.defineProperty(globalThis,'localStorage',descriptor);else delete globalThis.localStorage;
+  }
 }));

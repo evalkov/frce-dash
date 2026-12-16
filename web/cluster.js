@@ -92,10 +92,6 @@ export function selectUsers(users,{sort='gpus',descending=true,search='',filter=
 }
 
 const state={scope:'all',sort:'gpus',descending:true,search:'',filter:'all',pinned:''};
-const palette=['#2969b9','#299680','#9460bc','#ce732d','#b34570','#4c9dbb','#897128','#6066b4','#bb5240','#498348'];
-function userColor(index) {
-  return palette[index] || `hsl(${Math.round((index*137.508)%360)},${index%2 ? 45 : 60}%,${index%3===0 ? 57 : 42}%)`;
-}
 const value=(key,n)=>el('strong',{id:'cluster-'+key},count(n));
 const fraction=(used,total)=>used==null || total==null ? '—' : count(used)+' / '+count(total);
 const memoryText=m=>m?.used==null ? '—' : bytes(m.used)+' / '+bytes(m.total);
@@ -116,9 +112,11 @@ function overview({queue:q,capacity:c}) {
       [ratio+' of '+bytes(memory.total),el('span',{class:'cluster-memory'},el('i',{style:{width:ratio}}))] : 'No reading'));
 }
 
-function resourceChart(model,colors,inspect) {
+function resourceChart(model,inspect) {
   const {queue,capacity}=model;
-  if(!capacity) return empty('Node inventory unavailable. Capacity and GPU model bars need a node reading.');
+  const detail=el('div',{id:'cluster-detail',role:'status','aria-live':'polite','aria-atomic':'true'});
+  if(!capacity) return el('div',{class:'cluster-capacity'},
+    empty('Node inventory unavailable. Capacity and GPU model bars need a node reading.'),detail);
   const labels={unattributed:'Other allocations',unavailable:'Blocked',unknown:'Unknown',candidate:'Free'};
   const usedKeys=new Set();
   let mismatch=false;
@@ -128,7 +126,7 @@ function resourceChart(model,colors,inspect) {
     const layer=allocationParts(queue?.users,r,key);
     mismatch ||= layer.mismatch;
     const segment=(type,n,title,user)=>n && r.total ? el('span',{
-      class:'cluster-piece '+type,style:{width:(n/r.total*100)+'%',...(user ? {backgroundColor:colors.get(user)} : {})},
+      class:'cluster-piece '+type,style:{width:(n/r.total*100)+'%'},
       title,'data-cluster-user':user,onpointerenter:()=>inspect(user || '')}) : null;
     const segments=layer.parts.map(({user,value})=>segment('assigned',value,user+' · '+count(value)+' '+label,user));
     for(const [type,title] of Object.entries(labels)) {
@@ -152,12 +150,11 @@ function resourceChart(model,colors,inspect) {
       el('thead',{},el('tr',{},el('th',{colSpan:2},'Resource'),el('th',{},'Used / total'),
         el('th',{class:'cluster-percent'},'Used %'),el('th',{},'Blocked'),el('th',{},'Free'))),
       el('tbody',{onpointerleave:()=>inspect('')},rendered)),
-    el('div',{class:'cluster-key'},el('span',{},el('i',{class:'assigned'}),'By user'),
-      [...usedKeys].map(key=>el('span',{},el('i',{class:key}),labels[key]))),
-    el('div',{id:'cluster-detail'}),
-    el('p',{class:'help'},capacity.saturated ? count(capacity.saturated)+
+    detail,
+    el('p',{class:'help'},'Bars show allocations. Free excludes blocked and unknown capacity. ',capacity.saturated ? count(capacity.saturated)+
       (capacity.saturated===1 ? ' GPU is' : ' GPUs are')+' blocked on nodes with no CPUs free. ' : '',
-      'Blocked counts include node state and memory limits.'),
+      usedKeys.has('unknown') ? 'Unknown: '+count(capacity.cpu.unknown)+' CPUs · '+count(capacity.gpu.unknown)+' GPUs. ' : '',
+      'Blocked includes node state and memory limits.'),
     mismatch ? el('p',{class:'warning-text help'},'Queue counts exceed a node reading. Affected bars show node totals only.') : null,
     usedKeys.has('unattributed') ? el('p',{class:'help'},'Other allocations can come from shared nodes, an unknown GPU model or different check times.') : null);
 }
@@ -181,7 +178,7 @@ function gpuList(row) {
   return Object.entries(row.models).map(([key,n])=>count(n)+' × '+modelLabel(key)).join(', ');
 }
 
-function userList(status,queue,colors,inspect) {
+function userList(status,queue,inspect) {
   if(!queue) return empty(status.sections.compute.refreshing ? 'Checking the cluster queue…' :
     'Cluster queue unavailable. See collection details for the latest check.');
   if(!queue.users.length) return empty('No running or pending jobs in this selection.');
@@ -207,19 +204,21 @@ function userList(status,queue,colors,inspect) {
   }
   const peak=key=>Math.max(1,...queue.users.map(r=>r[key] || 0));
   const gpuMax=peak('gpus'),cpuMax=peak('cpus');
-  const amount=(n,max,kind)=>el('td',{class:'cluster-amount'},
-    n>0 ? el('i',{class:kind,style:{width:(n*100/max)+'%'},'aria-hidden':'true'}) : null,
-    el('span',{},count(n)));
+  const amount=(n,max)=>el('td',{class:'cluster-amount'},
+    n!=null ? el('span',{class:'cluster-user-track','aria-hidden':'true'},
+      n>0 ? el('i',{style:{width:(n*100/max)+'%'}}) : null) : null,
+    el('span',{class:'cluster-user-value'},count(n)));
   function row(r) {
     const label=r.user===status.account ? 'You' : r.user===status.service_account ? 'Service' : members.has(r.user) ? 'Lab' : '';
     const button=el('button',{type:'button',id:'cluster-user-'+r.user,'aria-pressed':String(r.user===state.pinned),
+      'data-cluster-focus':r.user,'aria-describedby':'cluster-detail',onfocus:()=>inspect(r.user),onblur:()=>inspect(''),
       title:'Highlight allocations · '+[...r.partitions].join(', '),onclick:()=>{
         state.pinned=state.pinned===r.user ? '' : r.user;
         inspect('');
-      }},el('i',{style:{backgroundColor:colors.get(r.user)},'aria-hidden':'true'}),r.user,
+      }},r.user,
       label ? el('small',{},' '+label) : null);
     return el('tr',{'data-cluster-user':r.user,onpointerenter:()=>inspect(r.user)},
-      el('td',{},button),amount(r.gpus,gpuMax,'gpu'),amount(r.cpus,cpuMax,'cpu'),
+      el('td',{},button),amount(r.gpus,gpuMax),amount(r.cpus,cpuMax),
       el('td',{class:'cluster-models'},gpuList(r) || '—'),el('td',{},count(r.running)),el('td',{},count(r.pending)),
       el('td',{},count(r.pending_gpus)),el('td',{},count(r.pending_cpus)));
   }
@@ -239,8 +238,8 @@ function userList(status,queue,colors,inspect) {
   }
   draw();
   return el('div',{class:'cluster-ranking'},el('div',{class:'cluster-toolbar'},total,el('div',{},search,filter)),region,
-    el('p',{class:'help'},'Select a column to sort. Requested GPUs and CPUs belong to pending jobs. ',
-      'User filters affect this list only.',el('span',{class:'cluster-scroll-hint'},' Scroll across for queue details.')));
+    el('p',{class:'help'},'Requests are pending jobs. User filters apply to this list only.',
+      el('span',{class:'cluster-scroll-hint'},' Scroll across for queue details.')));
 }
 
 export function renderCluster(status,refreshStamps) {
@@ -253,14 +252,13 @@ export function renderCluster(status,refreshStamps) {
     model=clusterModel(data,state.scope,defaults);
   }
   const users=model.queue?.users || [];
-  const colors=new Map(users.map((r,i)=>[r.user,userColor(i)]));
-  if(!colors.has(state.pinned)) state.pinned='';
+  if(!users.some(r=>r.user===state.pinned)) state.pinned='';
   const inspect=name=>{
     const label=panel.querySelector('#cluster-detail');
     if(!label) return;
-    const user=users.find(r=>r.user===(name || state.pinned));
+    const user=users.find(r=>r.user===(name || state.pinned || document.activeElement?.dataset?.clusterFocus));
     label.textContent=user ? [user.user,count(user.cpus)+' CPUs',gpuList(user) || count(user.gpus)+' GPUs',
-      [...user.partitions].join(', ')].join(' · ') : 'Hover over a bar or select a username to highlight allocations.';
+      [...user.partitions].join(', ')].join(' · ') : users.length ? 'Hover over a bar or focus a user to inspect allocations.' : '';
     panel.classList.toggle('inspecting',Boolean(user));
     for(const node of panel.querySelectorAll('[data-cluster-user]')) {
       node.classList.toggle('matched',node.dataset.clusterUser===user?.user);
@@ -276,11 +274,11 @@ export function renderCluster(status,refreshStamps) {
   }},scopes.map(([key,label])=>el('option',{value:key,selected:state.scope===key},label)));
   const opened=panel.querySelector('#cluster-breakdown')?.open;
   const heading=el('div',{class:'panel-heading'},
-    el('div',{},el('p',{class:'eyebrow'},'FRCE · LIVE QUEUE'),el('h2',{id:'cluster-title'},'Cluster usage by user')),
+    el('h2',{id:'cluster-title'},'Cluster usage by user'),
     el('div',{class:'cluster-controls'},selector,el('span',{id:'cluster-stamp',class:'source-stamp','data-queue-check':'cluster_users'})));
   panel.replaceChildren(heading,overview(model),
     el('div',{class:'panel-content'},
-      el('div',{class:'cluster-columns'},resourceChart(model,colors,inspect),userList(status,model.queue,colors,inspect)),
+      el('div',{class:'cluster-columns'},resourceChart(model,inspect),userList(status,model.queue,inspect)),
       el('p',{class:'help cluster-explanation'},
         'Running allocations across all users, including all service account jobs. Pending arrays can share a queue record. ',
         data?.cluster?.other_records ? count(data.cluster.other_records)+' other job states excluded cluster-wide. ' : '',

@@ -39,10 +39,9 @@
 .balance-shares {display: grid; gap: 7px;}
 .balance-share {display: grid; grid-template-columns: 3em 8.8em minmax(32px,1fr) 4.1em; align-items: center; gap: 7px;}
 .balance-share span:last-child {text-align: right;}
-.balance-track {height: 7px; border-radius: 4px; background: var(--line); overflow: hidden;}
-.balance-track i {display: block; height: 100%; background: var(--blue); border-radius: inherit;}
+.balance-track {height: 7px; border-radius: 4px; background: var(--usage-track); overflow: hidden;}
+.balance-track i {display: block; height: 100%; background: var(--usage-fill); border-radius: inherit;}
 .balance-share.constrained {color: var(--amber);}
-.constrained .balance-track i {background: var(--amber);}
 .balance-detail {color: var(--muted);}
 .balance-detail p {margin-top: 3px;}
 @container (max-width: 870px) {

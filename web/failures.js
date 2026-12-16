@@ -1,3 +1,4 @@
+import {hasService} from './scope.js';
 import {badge, count, el, observedTime} from './ui.js';
 import {labModel} from './lab.js';
 
@@ -45,7 +46,7 @@ export function failureSummary(status,range,online,now=Date.now()) {
     partial:partial || measured<rows.length || undated>0};
 }
 
-function content(model) {
+function content(model,status) {
   const {rows,causes,total,measured,cached,partial,undated,stamps}=model;
   const affected=rows.filter(row=>row.total>0);
   const summary=el('div',{class:'failure-summary'+(total ? ' has-failures' : '')},
@@ -74,7 +75,7 @@ function content(model) {
     affected.length || measured<rows.length ? list : null);
   return el('div',{},grid,coverage,
     undated ? el('p',{class:'help warning-text'},'Failures without a usable end time in the accounting report · '+count(undated)) : null,
-    el('p',{class:'help'},'Counts attempts by end time at each hourly check. Includes CryoSPARC jobs with a verified lab folder. Excludes cancellations and requeues.'));
+    el('p',{class:'help'},'Counts attempts by end time at each hourly check. '+(hasService(status) ? 'Includes CryoSPARC jobs with a verified lab folder. ' : '')+'Excludes cancellations and requeues.'));
 }
 
 export function renderFailures(status,online) {
@@ -82,7 +83,7 @@ export function renderFailures(status,online) {
   function show(key) {
     period=key;
     for(const button of buttons) button.setAttribute('aria-pressed',String(button.id==='failures-'+key));
-    body.replaceChildren(content(failureSummary(status,key,online)));
+    body.replaceChildren(content(failureSummary(status,key,online),status));
   }
   const buttons=[['24h','24 hours'],['7d','7 days']].map(([key,label])=>
     el('button',{type:'button',id:'failures-'+key,onclick:()=>show(key)},label));

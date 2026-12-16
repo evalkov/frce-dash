@@ -1,4 +1,4 @@
-import {el, count, dateTime, observedTime} from './ui.js';
+import {el, count, dateTime, observedTime, disclosure, table, muted} from './ui.js';
 import {readingStatus} from './jobs.js';
 
 const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
@@ -118,4 +118,69 @@ export function renderAvailability(status,online) {
       ['First sample ',dateTime(history.first_at),' · latest ',observedTime(history.last_at),'. '] :
       'Waiting for a complete GPU inventory. ',
       'Striped hours have no readings. The scale adjusts to the selected model. Counts span nodes and do not guarantee a job start.'));
+}
+
+// Static FRCE reference only. Capacity, Job fit and QoS use Slurm exclusively.
+const inventorySource='https://ncifrederick.cancer.gov/staff/FRCE/Documentation/SystemInformation/FRCEHardwareCapabilities';
+export const frceHardware=new Map([
+  ['h200',{nodes:4, cards:4, cores:'64', ram:1024, vram:141}],
+  ['a100',{nodes:2, cards:2, cores:'32', ram:512, vram:80}],
+  ['l40s',{nodes:16, cards:4, cores:'64', ram:512, vram:48}],
+  ['v100',{nodes:16, cards:8, cores:'36 or 40', ram:1536, vram:32}],
+  ['p100',{nodes:19, cards:3, cores:'36', ram:384, vram:16}],
+  ['l4',{nodes:2, cards:4, cores:'96', ram:2024, vram:24}]
+]);
+
+// The collector returns one record per node regardless of partition membership.
+// A missing inventory or unidentified GPUs cannot establish a zero for a model.
+export function gpuInventory(nodes) {
+  const models=new Map([...frceHardware].map(([model,spec])=>[model,{model,spec,
+    published:spec.nodes*spec.cards,visible:0,memory:new Set()}]));
+  const published=[...models.values()].reduce((total,row)=>total+row.published,0);
+  let visible=0, nodeCount=0, complete=Boolean(nodes?.length);
+  for(const node of nodes || []) {
+    const total=node.gpu?.total;
+    if(!Number.isSafeInteger(total) || total<0) {complete=false;continue;}
+    if(total>0) nodeCount++;
+    visible+=total;
+    let identified=0;
+    for(const {model,total:cards} of node.gpus || []) {
+      if(!model || ['gpu','unknown'].includes(model) || !Number.isSafeInteger(cards) || cards<=0) continue;
+      if(!models.has(model)) models.set(model,{model,spec:null,published:null,visible:0,memory:new Set()});
+      const row=models.get(model);
+      row.visible+=cards;
+      identified+=cards;
+      const gib=Number(node.memory_total_bytes)/1024**3;
+      if(Number.isFinite(gib) && gib>0) row.memory.add(gib.toFixed(1));
+    }
+    if(identified!==total) complete=false;
+  }
+  const rows=[...models.values()].map(row=>({...row,visible:complete ? row.visible : null,
+    delta:complete && row.published!=null ? row.visible-row.published : null}));
+  return {rows,published,visible:complete ? visible : null,nodeCount:complete ? nodeCount : null};
+}
+
+export function hardwareDetails(section,online) {
+  const check=readingStatus(section,'nodes',online);
+  const {rows,published,visible,nodeCount}=gpuInventory(section.data?.nodes);
+  const known=visible!=null && check.when;
+  const label=known ? `${count(visible)} GPUs in Slurm · ${count(published)} published` :
+    `Slurm inventory incomplete · ${count(published)} GPUs published`;
+  const values=rows.map(({model,spec,published,visible,delta,memory})=>[
+    el('strong',{},model.toUpperCase()), known ? count(visible) : '—',count(published),
+    !known || delta==null ? (spec ? '—' : 'Unlisted') : delta===0 ? 'Match' :
+      el('strong',{class:'warning-text'},`${count(Math.abs(delta))} ${delta>0 ? 'more' : 'fewer'}`),
+    spec ? `${spec.vram} GB` : '—',spec ? `${spec.nodes} × ${spec.cards}` : '—',
+    spec?.cores || '—',spec ? count(spec.ram)+' GB' : '—',
+    known && memory.size ? [...memory].sort((a,b)=>a-b).join(' / ')+' GiB' : '—'
+  ]);
+  return disclosure('hardware-inventory',['FRCE hardware · ',known && !check.fresh ? 'Cached · ' : '',label],
+    el('p',{class:'help'},known ? [`All ${count(nodeCount)} GPU nodes visible to Slurm, including maintenance · `,
+      check.fresh ? 'Checked ' : 'Cached ',observedTime(check.when),'. '] : 'Waiting for a complete Slurm inventory. ',
+      'The comparison includes all partitions and ignores the filters above.'),
+    table(['Model','Slurm GPUs','FRCE GPUs','Difference','VRAM / GPU','FRCE nodes × GPUs','Cores / node','RAM / node','Slurm RAM / node'],
+      values,'FRCE hardware compared with Slurm'),
+    muted('FRCE lists 140 CPU-only servers with 36 to 96 cores and 256 to 3,072 GB of RAM. Slurm uses its own configured memory for job placement.'),
+    el('p',{class:'help'},el('a',{href:inventorySource,target:'_blank',rel:'noreferrer'},'FRCE hardware guide ↗'),
+      ' · Reviewed Dec 16, 2026 · Published specifications describe installed hardware. Visibility can differ by account or partition.'));
 }

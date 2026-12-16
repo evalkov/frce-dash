@@ -12,7 +12,7 @@ from .cluster_users import cluster_users_argv, normalize_cluster_users
 from .collector import collect_ssh, merge_reading
 from .efficiency_archive import build_archive
 from .slurm import normalize_nodes, normalize_jobs, normalize_policy, payload_rows
-from .beegfs import (parse_pools, parse_targets, parse_nodes, parse_mirrors, parse_quota,
+from .beegfs import (configured_users, parse_pools, parse_targets, parse_nodes, parse_mirrors, parse_quota,
                      summarize_beegfs, summarize_quotas)
 from .filesystems import probe_argv, parse_filesystem, summarize_filesystems
 from .member_quota import member_probe_argv, parse_member_quota
@@ -42,6 +42,8 @@ class Sources:
             checks = data['checks']
             candidates = {}
             if group == 'compute':
+                if not self.config['service_account']:
+                    checks = {key: value for key, value in checks.items() if key != 'cryosparc_jobs'}
                 candidates = {key: data.get(field) for key, field in QUEUE_FIELDS.items()}
                 if isinstance(data.get('nodes'), list):
                     candidates['nodes'] = dict(nodes=data['nodes'], scheduler_update=data.get('scheduler_update'),
@@ -56,8 +58,9 @@ class Sources:
                 candidates['members_2'] = data.get('members_2')
                 candidates['project_hints'] = data.get('project_hints')
                 for pool, scopes in data.get('pools', {}).items():
-                    if scopes.get('you') is not None and scopes.get('service') is not None:
-                        candidates[f'users_{pool}'] = [scopes['you'], scopes['service']]
+                    users = [scopes[k] for k in ('you', 'service') if scopes.get(k) is not None]
+                    if [row.get('name') for row in users] == configured_users(self.config):
+                        candidates[f'users_{pool}'] = users
                     if scopes.get('lab') is not None:
                         candidates[f'group_{pool}'] = [scopes['lab']]
             elif group == 'filesystems':
@@ -69,11 +72,13 @@ class Sources:
     def commands(self, group):
         account = self.config['account']
         if group == 'compute':
-            return [('nodes', ['scontrol', '--json', 'show', 'nodes']),
-                    ('jobs', ['squeue', '--json', f'--user={account}']),
-                    ('cryosparc_jobs', ['squeue', '--json', f"--user={self.config['service_account']}"]),
-                    ('lab_jobs', lab_slurm.lab_queue_argv(self.config)),
-                    ('cluster_users', cluster_users_argv())]
+            commands = [('nodes', ['scontrol', '--json', 'show', 'nodes']),
+                        ('jobs', ['squeue', '--json', f'--user={account}'])]
+            service = self.config['service_account']
+            if service:
+                commands.append(('cryosparc_jobs', ['squeue', '--json', f'--user={service}']))
+            return commands + [('lab_jobs', lab_slurm.lab_queue_argv(self.config)),
+                               ('cluster_users', cluster_users_argv())]
         if group == 'history':
             return [('history', usage_history.history_argv(account))]
         if group == 'lab_history':
@@ -99,9 +104,10 @@ class Sources:
                 ('mount', probe_argv(self.config['beegfs_path'], account, quota=False))]
         if group == 'quotas':
             commands = []
+            users = ','.join(configured_users(self.config))
             for pool in (1, 2):
                 prefix = base + ['--getquota', f'--storagepoolid={pool}']
-                commands.extend([(f'users_{pool}', prefix + ['--uid', '--list', f"{account},{self.config['service_account']}", '--csv']),
+                commands.extend([(f'users_{pool}', prefix + ['--uid', '--list', users, '--csv']),
                                  (f'group_{pool}', prefix + ['--gid', self.config['lab_group'], '--csv'])])
             commands.extend((f'members_{pool}', member_probe_argv(self.config, base, pool)) for pool in (1, 2))
             commands.append(('project_hints', project_hints_argv(self.config['beegfs_path'])))
@@ -147,7 +153,7 @@ class Sources:
                 return normalize_nodes(payload)
             if key == 'jobs':
                 return normalize_jobs(payload, account=self.config['account'])
-            if key == 'cryosparc_jobs':
+            if key == 'cryosparc_jobs' and self.config['service_account']:
                 return normalize_jobs(payload, account=self.config['service_account'],
                                       lab_root=self.config['beegfs_path'])
             raise ValueError('Unknown compute source')
@@ -172,7 +178,7 @@ class Sources:
                 return parse_member_quota(text, self.config)
             if key == 'project_hints':
                 return parse_project_hints(text, self.config['beegfs_path'])
-            names = [self.config['lab_group']] if key.startswith('group_') else [self.config['account'], self.config['service_account']]
+            names = [self.config['lab_group']] if key.startswith('group_') else configured_users(self.config)
             return parse_quota(text, names)
         elif group == 'filesystems':
             return parse_filesystem(text)

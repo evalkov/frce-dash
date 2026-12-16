@@ -2,12 +2,130 @@
 
 Double-click **[Open FRCE Dashboard.command](Open%20FRCE%20Dashboard.command)** to open the live dashboard on this Mac. It starts or reuses a private local service and opens your default browser. Use the launcher when reopening after a long break; a bookmarked URL alone cannot restart the service.
 
-The dashboard opens with **Compute & storage by account**. The first row
+The dashboard opens with **Usage by account**. The first row
 summarizes the lab. Select a name to filter the job list, CPU and GPU
 history, and BeeGFS storage chart together. Use **Whole lab** to reset.
 The table and the two history charts have independent time ranges.
-Use **Cluster usage by user** at the top of the page for the full FRCE
-queue. Cluster availability always covers its own selected partitions.
+On narrow screens, switch among **Live jobs**, **Hours** and **Storage**.
+The bars in the hours columns compare each account with the highest
+value in that column. Expand **Coverage & check times** for source details.
+Use **Cluster** at the top of the page for the full FRCE queue.
+Cluster availability always covers its own selected partitions.
+
+Blue fills show allocated compute or used storage. The gray remainder
+can include blocked, reserved or unmeasured capacity. Use the **Free**
+counts and available space figures to see what you can use.
+
+## Set up your own dashboard
+
+Use a separate macOS login for each person. The service is local to the
+machine and relies on the user's existing FRCE access. It does not provide
+multi-user authentication. Keep personal caches, SSH files and private
+rosters on the owner's computer.
+
+1. Connect to FRCE and check that both `ssh frce` and `ssh frce-xfer`
+   work without a password prompt and use the same FRCE login.
+2. Open **Open FRCE Dashboard.command**. A new installation checks the
+   login and group memberships on both hosts. Review the suggested lab
+   group and BeeGFS directory. Enter the shared CryoSPARC account if your
+   lab has one so only its lab jobs are counted.
+3. Confirm the home and scratch paths, add any accessible network shares
+   under `/mnt`, and choose the initial view. Select **Open dashboard**.
+   Existing installations with a matching snapshot keep their current view.
+
+Open **Settings** with the gear beside Refresh. Use **Profile & lab →
+Detect account** after changing your SSH login. An account selected in
+the lab table only filters the displayed readings. Selecting it never
+changes SSH credentials, home directory, or personal quotas.
+
+| Settings page | Controls |
+| --- | --- |
+| Dashboard | Show, hide or reorder sections below the overview. Restore the default order at any time. |
+| Appearance | Preview system, light or dark mode, spacing and four accent colors. Cancel restores your saved appearance. |
+| Defaults | Start on your account or the whole lab, choose a GPU model, history ranges and partitions, and set auto-refresh. |
+| Profile & lab | Verify the login, set the lab name, group, service account and BeeGFS path, and manage former members for storage. |
+| Storage | Check personal paths and add or remove additional network shares. |
+| Monitoring | Change source intervals and low-space thresholds. Manage the optional Mac scratch schedule or open planner alerts and background sampling. |
+
+**Save changes** reloads the dashboard. The daily scratch control applies
+separately and can start a due measurement. Finish an active folder scan
+before switching to a different lab or account. Changes to display or
+refresh frequency preserve existing storage and availability history.
+
+Settings are stored outside the checkout in a private file under
+`~/Library/Application Support/FRCE Dashboard/` on macOS, keyed to the
+configuration file. The active profile and saved preferences are local to
+that installation. Different account and lab scopes use separate caches.
+The dashboard only uses the SSH aliases from the trusted configuration.
+It never collects SSH passwords or private keys.
+
+## FRCE hardware and quotas
+
+**CPU & GPU availability** shows memory per GPU from the
+[FRCE hardware guide](https://ncifrederick.cancer.gov/staff/FRCE/Documentation/SystemInformation/FRCEHardwareCapabilities).
+Expand **FRCE hardware** to compare the published inventory with all GPU
+nodes visible to Slurm. The comparison includes occupied and maintenance
+nodes, even when the availability table is filtered. A difference in counts
+alone cannot establish why a device is absent. Job fit uses Slurm's
+configured host memory and allocations.
+
+**GPU partition · Slurm QoS** and **Job fit** read the QoS assigned to the
+partition. Expand **Slurm limits & partition access** for the per-user
+limits behind each ceiling. For a model-specific request, the smaller of
+the combined and model caps applies. For example, a combined cap of 22
+and an L40S cap of 26 give a ceiling of 22, assuming no GPUs are already in
+use. The dashboard does not subtract current allocations from this figure.
+Other account and job rules may apply. Missing or stale policies leave the
+current limit unverified. Published GPU limits never fill in missing data.
+
+**Storage across FRCE** places the
+[FRCE storage guide](https://ncifrederick.cancer.gov/staff/FRCE/Documentation/SystemInformation/StorageFRCE)
+beside measured directory, export and disk capacities. Home
+capacity is reported in GiB separately from the guide's GB units.
+BeeGFS limits come from user and group records for each pool.
+
+The hardware and storage references were reviewed on December 16, 2026.
+The dashboard bundles them locally in `web/availability.js` and
+`web/storage.js`. It updates the comparisons on refresh without fetching
+the website or running additional cluster commands.
+
+### Daily personal scratch estimate
+
+In **Storage across FRCE → Shared scratch**, the capacity column covers
+the entire export. The personal estimate uses the allocated blocks owned by
+your UID under `/scratch/cluster_scratch/<account>`. The dashboard subtracts
+that number from FRCE's published 5 TB default, using decimal TB for this
+estimate. A quota returned by the server takes priority.
+
+Expand **Paths, aliases, inode counts & quota evidence → Shared scratch**
+for the total readable size across owners, coverage gaps, timestamp and
+Slurm job. The scan stays on the same filesystem, counts hard links once
+and skips symlink targets. Files owned elsewhere, unreadable contents and
+account-specific policies can change the true balance. A partial scan
+shows a lower bound on observed usage and an upper bound on space left
+under the assumed default. Results older than 30 hours are marked stale.
+
+On this Mac, the per-user LaunchAgent runs independently of the browser.
+It checks locally at login and 15 minutes past each hour. The first check
+at or after 7:15 a.m. Eastern each day requests a single CPU and 512 MiB
+on a Slurm `short` compute node for up to five minutes. The Mac must be
+logged in and able to reach FRCE. If a connection or job fails, the last
+reading remains visible and the task can retry the next hour. A successful
+reading, including one with coverage gaps, ends that day's work.
+Opening or refreshing the page never submits this job.
+
+To install on another Mac or remove the schedule, run the corresponding
+command from the repository. Removal retains the last measurement.
+
+```sh
+python3 -m frce_dashboard.scratch_daily --install
+python3 -m frce_dashboard.scratch_daily --uninstall
+```
+
+The agent lives at `~/Library/LaunchAgents/local.frce-dashboard.scratch.plist`.
+Its command refers to this checkout and the Python interpreter used for
+installation. Remove it before moving the checkout. The daily task writes
+only a summary to the local cache. It does not store a directory listing.
 
 ## Resource planner
 
@@ -150,16 +268,17 @@ when the service restarts. The separate folder update setting is unchanged.
 ## Who is included
 
 The dashboard reads the configured FRCE group's current account list each
-time it checks jobs, accounting or quotas. It adds the configured owner and
-CryoSPARC once. Current members' personal jobs cover all partitions, even
+time it checks jobs, accounting or quotas. It includes the owner and any
+configured service account once. Current members' personal jobs cover all partitions, even
 if their working directory is outside the lab. Service jobs require a lab
 path. Only current accounts appear in the main table, job lists, compute
 history and CPU and GPU totals. Pool totals also include reported storage
 owned by former members. Open **Storage history → Former members** to
 inspect their usage without changing the selected compute account.
 
-The optional `former-members.local.json` beside `config.json` holds verified
-former accounts. Git ignores this private file. For example, a fictitious
+Use **Profile & lab → Former members** after setup. Before a profile is
+saved, the optional `former-members.local.json` beside `config.json` can
+seed a matching local roster. Git ignores this private file. A fictitious
 entry would look like this.
 
 ```json
@@ -192,8 +311,8 @@ controls work independently of lab selection and the availability panel.
   model. The filters affect only the table. Select a username to highlight
   its allocations across the bars. Select it again to release the highlight.
 - **Node capacity** shows CPU and GPU allocations and the available and
-  blocked resources on the underlying nodes. Colored segments count devices
-  assigned to users. The dashboard separates generic GPU counts from the
+  blocked resources on the underlying nodes. Hover over an allocation or
+  focus a username to highlight its share. The dashboard separates generic GPU counts from the
   breakdown by model so a job requesting four GPUs contributes four devices.
 - Expand **All partitions** for node states, memory, CPU and GPU capacity
   and queue counts side by side. Nodes can serve multiple partitions.
@@ -247,8 +366,9 @@ Weeks begin on Monday and boundary weeks can be partial. **30 days** and
 **7 days** show daily totals. All date boundaries use Eastern time.
 
 Move the pointer over either chart, tap a bar or focus the chart and use
-the arrow keys to inspect the same period on both charts. The colored
-segments show the contribution of each GPU model. **Daily breakdown**
+the arrow keys to inspect the same period on both charts. Choose **By model**
+to split GPU hours into color-coded segments. The setting stays active
+in the current browser tab until you change it. **Daily breakdown**
 lists all dates and model hours for the selected range.
 
 The dashboard sums allocated devices or logical CPUs multiplied by the
@@ -346,7 +466,7 @@ of the saved Pool 1 sizes.
 
 ## Pool 1 sunburst
 
-The **Valkov lab / Pool 1 usage** panel offers two views. **By account**
+The **Pool 1 explorer** panel offers two views. **By account**
 uses the same reported subtotal as **Lab accounts**. Each slice shows one
 account's share. Refresh updates the readings without starting a folder scan.
 **By folder** shows saved sizes under `/mnt/beegfs/valkov`. The difference
@@ -460,14 +580,14 @@ earlier [storage allowance backlog](docs/next-iteration.md).
 ## Requirements and launch
 
 - Python 3.11 or newer locally; no packages or frontend build are required.
-- Network/VPN access to FRCE and working noninteractive `frce` / `frce-xfer` SSH aliases for `valkove2`.
+- Network/VPN access to FRCE and working noninteractive `frce` / `frce-xfer` SSH aliases for your own account.
 - Existing trusted SSH host keys. The dashboard does not enroll keys, prompt for passwords, or change SSH configuration.
 - Remote Python and the existing Slurm, BeeGFS, `findmnt` and quota commands. The probes run through SSH; no software is installed on the cluster.
 
 From a terminal:
 
 ```sh
-cd /Users/valkove2/Developer/frce-dash
+cd /path/to/frce-dash
 ./'Open FRCE Dashboard.command'
 ```
 
@@ -509,7 +629,7 @@ The [10 December quota assessment](docs/quota-assessment-2026-12-10.md) establis
 | --- | --- |
 | Cluster usage by user, lab job queues and node availability | 60 seconds |
 | Personal and lab CPU and GPU history | 1 hour |
-| Seven-day queue waits and allocation efficiency | 1 hour |
+| Seven-day queue waits and up to 90 days of allocation efficiency | 1 hour |
 | BeeGFS targets and health | 120 seconds |
 | Filesystem locations | 120 seconds |
 | BeeGFS ownership quotas and directory changes | 300 seconds |
@@ -520,16 +640,17 @@ Opening the page or pressing Refresh requests the status sources, with a 15-seco
 
 Failed checks retain prior valid values and their original dates, including after a service restart. Partial results and unknown values stay visible. Otherwise successful data becomes stale after two cadence intervals. Each collection group has a 28-second budget with bounded process cleanup; only two SSH batches run concurrently.
 
-With planner sampling off, closing all dashboard tabs stops new requests.
+With planner sampling off, closing all dashboard tabs stops new page requests.
 An already-started folder scan may finish within its budget. The local
 service normally exits after 15 minutes without page activity once the
 inventory is no longer running. Optional planner sampling suspends that
-idle timeout. There is no login item, scheduled job or cluster-side daemon.
+idle timeout. The separate personal scratch schedule continues until removed.
 
 The status collectors save their latest normalized snapshot, with user-only permissions:
 
 ```text
 ~/Library/Caches/FRCE Dashboard/latest.json
+~/Library/Caches/FRCE Dashboard/latest-scratch-<configuration>.json
 ~/Library/Caches/FRCE Dashboard/latest-pool1-<configuration>.sqlite
 ~/Library/Caches/FRCE Dashboard/latest-storage-<configuration>.sqlite
 ~/Library/Caches/FRCE Dashboard/latest-availability-<configuration>.sqlite
@@ -564,8 +685,13 @@ The cluster-wide check groups records on FRCE and returns only usernames,
 partitions, resource totals, GPU model counts and queue counts.
 It excludes raw queue responses, command lines, SSH keys and session tokens.
 Compute history stores daily sums, GPU model totals and recent failure counts per account.
-The planner makes one separate, bounded seven-day accounting query including
-job steps. It retains wait-time frequencies, sample counts and efficiency
+The planner makes a bounded seven-day accounting query including job steps.
+It also requests missing earlier dates in one additional bounded query when
+needed. A timeout reduces the next request size. A private
+`latest-efficiency-<configuration ID>.json` cache keeps the normalized
+planning report and daily totals separate from frequent live updates.
+Closed dates outside the recent window are reused for matching account
+identities. The planner retains wait-time frequencies, sample counts and efficiency
 totals grouped by current account, partition and requested hardware.
 For comparable GPU jobs it also groups CPU, GPU and memory requests and
 grants, elapsed time and peak memory by node. These historical groups
@@ -577,7 +703,7 @@ Logs contain local startup and error information. An optional
 
 ## Configuration and troubleshooting
 
-Edit [config.json](config.json), then rerun the launcher. It includes accounts, SSH aliases, paths/aliases, default partitions, pool labels, cadence and capacity thresholds. Add a location using the same `id`, `label`, `host`, `path` and `aliases` fields as the existing entries. Do not put passwords or private keys in this file.
+Use the Settings gear for personal changes. [config.json](config.json) supplies the initial template, trusted SSH aliases, BeeGFS configuration and pool labels. Saved personal settings take precedence over the template. An explicit `--config /path/to/custom.json` selects a separate, preconfigured installation and skips the new-user wizard. Use a separate `--cache` directory when testing an independent installation.
 
 If a source fails, open **Collection details & freshness** for the command diagnostic, observation date and latest attempt. Check the VPN and your normal `ssh frce` / `ssh frce-xfer` access. If the local service is offline, rerun the launcher. Unknown or refused quota queries require a supported quota source; the dashboard does not infer a personal limit from shared free space.
 

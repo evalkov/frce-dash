@@ -1,3 +1,4 @@
+import {hasService} from './scope.js';
 import {badge, bytes, count, el, empty, observedTime} from './ui.js';
 import {balanceModel} from './balance.js';
 
@@ -140,7 +141,7 @@ export function requestView(status,filters,online,mode,ratio,usage,includeAll,to
       'No GPU jobs reported for this selection. Check All allocations for CPU-only jobs.'));
     return root;
   }
-  root.append(el('p',{class:'help'},'Current accounts and lab-linked CryoSPARC jobs. A job is counted under “Fewer copies fit” when CPUs or RAM would limit how many identical requests could share an empty node.'),
+  root.append(el('p',{class:'help'},'Current accounts'+(hasService(status) ? ' and lab-linked CryoSPARC jobs' : '')+'. A job is counted under “Fewer copies fit” when CPUs or RAM would limit how many identical requests could share an empty node.'),
     cards(side,ratio),accounts(side,usage,ratio),
     el('p',{class:'help'},'Counts can overlap. All comparisons use current node capacities. A flagged request can be justified and does not establish that GPUs sat idle.'));
   if(!side.checked_jobs) root.append(el('p',{class:'help warning-text'},

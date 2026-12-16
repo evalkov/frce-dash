@@ -1,3 +1,4 @@
+import {hasService,preferredGpu,profileKey} from './scope.js';
 import {el,bytes,count,dateTime,badge,observedTime} from './ui.js';
 
 const GIB=1024n**3n;
@@ -7,7 +8,26 @@ export const fitPresets=Object.freeze({
   large:{label:'Large refinement',gpus:4,cpus:32,memory:256},
   multi:{label:'Multi-GPU refinement',gpus:8,cpus:64,memory:512}
 });
-const view={preset:'2d',gpus:'1',cpus:'8',memory:'64',model:'any',partition:'gpu',expanded:false};
+const views=new Map();
+function requestView(status) {
+  const profile=profileKey(status), key='frce-fit-v1-'+profile;
+  if(!views.has(profile)) {
+    const preferred=preferredGpu(status);
+    const view={preset:'2d',gpus:'1',cpus:'8',memory:'64',model:preferred==='all' ? 'any' : preferred,partition:'gpu',expanded:false};
+    try {
+      const saved=JSON.parse(localStorage.getItem(key));
+      if(saved && typeof saved==='object') {
+        for(const field of ['gpus','cpus','memory']) if(typeof saved[field]==='string' && /^\d{1,7}$/.test(saved[field])) view[field]=saved[field];
+        for(const field of ['model','partition']) if(typeof saved[field]==='string' && /^[a-z0-9_.-]{1,80}$/i.test(saved[field])) view[field]=saved[field].toLowerCase();
+        if(saved.preset==='custom' || Object.hasOwn(fitPresets,saved.preset)) view.preset=saved.preset;
+      }
+    } catch { /* Storage is optional. */ }
+    views.set(profile,view);
+  }
+  return {view:views.get(profile),save:()=>{
+    try { const {expanded,...request}=views.get(profile);localStorage.setItem(key,JSON.stringify(request)); } catch { /* Keep this profile in memory. */ }
+  }};
+}
 const integer=value=>typeof value==='number' && Number.isSafeInteger(value) && value>=0;
 const cap=value=>integer(value) ? value : null;
 
@@ -32,14 +52,27 @@ function memory(node) {
   } catch {return null;}
 }
 
-function policyFor(status,request,online,now) {
+// Job fit and the availability panel use the QoS actually assigned to the
+// partition. A published hardware specification never supplies a missing cap.
+export function partitionLimits(status,name,online,now=Date.now()) {
   const section=status.sections?.policy, data=section?.data;
-  const fresh=current({state:section?.collection_state,last_success_at:section?.last_success_at},section?.cadence_seconds,online,now) &&
-    data?.account===status.account;
-  const partition=data?.partitions?.find(row=>row.name===request.partition);
-  const qos=data?.qos?.[partition?.qos];
+  const matches=Boolean(status.account && data?.account===status.account);
+  const recent=check=>current(check,section?.cadence_seconds,online,now);
+  const fresh=matches && recent({state:section.collection_state,last_success_at:section.last_success_at}) &&
+    (!data.checks || ['partitions','qos','associations'].every(key=>recent(data.checks[key])));
+  const partition=matches ? data.partitions?.find(row=>row.name===name) : null;
+  const qos=partition?.qos && Object.hasOwn(data.qos || {},partition.qos) ? data.qos[partition.qos] : null;
+  const combined=cap(qos?.gpu_limit);
+  const models=Object.entries(qos?.gpu_types || {})
+    .filter(([model,value])=>integer(value) && !['gpu','unknown'].includes(model))
+    .map(([model,limit])=>({model,limit,ceiling:Math.min(limit,combined ?? limit)}));
+  return {fresh,partition,qos,combined,models,observed:matches ? data.checks?.qos?.last_success_at || section.last_success_at : null};
+}
+
+function policyFor(status,request,online,now) {
+  const {fresh,partition,qos,models}=partitionLimits(status,request.partition,online,now);
   const blockers=[],notes=[];
-  if(!fresh) notes.push(data ? 'Policy is cached or belongs to an unverified account. Earlier limits are reference only.' : 'Account policy is unavailable.');
+  if(!fresh) notes.push(status.sections?.policy?.data ? 'Policy is cached or belongs to an unverified account. Earlier limits are reference only.' : 'Account policy is unavailable.');
   if(!partition) notes.push('Partition access and QoS limits are unverified.');
   else {
     if(partition.access!=='visible ACL permits') {
@@ -58,10 +91,11 @@ function policyFor(status,request,online,now) {
         limits.push(`${count(limit)} ${label}`);
         if(fresh && wanted>limit) blockers.push(`Request exceeds the reported QoS cap of ${count(limit)} ${label} per user.`);
       }
-      for(const [model,limit] of Object.entries(qos.gpu_types || {})) {
-        if(cap(limit)!=null && !['gpu','unknown'].includes(model)) limits.push(`${count(limit)} ${model.toUpperCase()} GPUs`);
-      }
-      notes.push(`Reported ${partition.qos} per-user caps: ${limits.length ? limits.join(' · ') : 'no finite CPU or GPU caps in this reading'}.`);
+      notes.push(limits.length ? `Slurm QoS · ${partition.qos} per user across all models · ${limits.join(' · ')}.` :
+        'No combined CPU or GPU cap was reported.');
+      const typed=models.filter(row=>request.model==='any' || row.model===request.model);
+      if(typed.length) notes.push('Per-model ceilings after applying the combined cap · '+
+        typed.map(row=>`${row.model.toUpperCase()} ${count(row.ceiling)}`).join(' · ')+'.');
     } else notes.push('QoS limits are unavailable.');
   }
   return {fresh,verified:!!(fresh && partition?.access==='visible ACL permits' && partition.state?.includes('UP') && qos),
@@ -78,8 +112,9 @@ export function fitAnalysis(status,request,online,now=Date.now()) {
   }
   if(!request.partition || !request.model) errors.push('Choose a partition and GPU model.');
   const section=status.sections?.compute, nodes=section?.data?.nodes, check=section?.data?.checks?.nodes;
-  const source={available:Array.isArray(nodes) && nodes.length>0,current:current(check,section?.cadence_seconds,online,now),
-    observed:check?.last_success_at || section?.last_success_at || null};
+  const source={available:Array.isArray(nodes) && nodes.length>0,
+    current:section?.collection_state!=='error' && current(check,section?.cadence_seconds,online,now),
+    observed:check?.last_success_at || null};
   const policy=policyFor(status,parsed,online,now);
   const result={errors,source,policy,matches:[],unknown:[],blocked:[],hardwareCount:0,considered:0};
   if(errors.length || !source.available) return result;
@@ -109,7 +144,7 @@ export function fitAnalysis(status,request,online,now=Date.now()) {
   return result;
 }
 
-function resultNodes(analysis,status,toggle) {
+function resultNodes(analysis,status,view,toggle) {
   const {errors,source,policy,matches,unknown,blocked}=analysis;
   const title=errors.length ? 'Check the requested resources' : !source.available ? 'Node inventory unavailable' :
     source.current ? 'Hardware matches' : 'Matches in saved readings';
@@ -134,7 +169,7 @@ function resultNodes(analysis,status,toggle) {
   const policyNode=el('div',{id:'fit-policy',class:'fit-policy'},
     el('strong',{},`Policy reference · ${status.account || 'account unverified'}`),
     [...policy.blockers,...policy.notes].map(message=>el('p',{class:policy.blockers.includes(message) ? 'warning-text' : 'help'},message)),
-    el('p',{class:'help'},'Existing allocations may consume per-user caps. Association rules, reservations and CryoSPARC service-account access are not verified.'));
+    el('p',{class:'help'},'Existing allocations may consume per-user caps. Association rules, reservations'+(hasService(status) ? ' and CryoSPARC service-account access' : '')+' are not verified.'));
   const more=matches.length>4 ? el('button',{id:'fit-more',class:'fit-more',type:'button','aria-controls':'fit-nodes',
     'aria-expanded':String(view.expanded),onclick:()=>{view.expanded=!view.expanded;toggle();}},
     view.expanded ? 'Show fewer nodes' : `Show all ${count(matches.length)} nodes`) : null;
@@ -152,36 +187,37 @@ export function fitOptions(status,request) {
 }
 
 export function renderFit(status,online) {
+  const {view,save}=requestView(status);
   const root=el('section',{id:'fit-planner',class:'fit-planner','aria-labelledby':'fit-title'});
   function draw() {
     const focused=document.activeElement?.id;
     const {partitions,models}=fitOptions(status,view);
     const results=el('div',{id:'fit-results',class:'fit-results'});
-    const update=()=>results.replaceChildren(...resultNodes(fitAnalysis(status,view,online),status,()=>{
+    const update=()=>results.replaceChildren(...resultNodes(fitAnalysis(status,view,online),status,view,()=>{
       update();results.querySelector('#fit-more')?.focus({preventScroll:true});
     }));
     const preset=el('select',{id:'fit-preset',onchange:event=>{
       view.preset=event.target.value;
       const choice=fitPresets[view.preset];
       if(choice) for(const key of ['gpus','cpus','memory']) view[key]=String(choice[key]);
-      draw();
+      save();draw();
     }},Object.entries(fitPresets).map(([value,item])=>el('option',{value},item.label)),el('option',{value:'custom'},'Custom request'));
     preset.value=view.preset;
     const input=(key,label,max)=>{
       const control=el('input',{id:'fit-'+key,type:'number',min:1,max,step:1,value:view[key],inputMode:'numeric',
         'aria-describedby':'fit-request-help',oninput:event=>{
-          view[key]=event.target.value;view.preset='custom';preset.value='custom';update();
+          view[key]=event.target.value;view.preset='custom';preset.value='custom';save();update();
         }});
       return el('label',{class:key==='memory' ? 'fit-memory-field' : ''},el('span',{},label),control);
     };
     const select=(key,label,options)=>{
-      const control=el('select',{id:'fit-'+key,onchange:event=>{view[key]=event.target.value;update();}},
+      const control=el('select',{id:'fit-'+key,onchange:event=>{view[key]=event.target.value;save();update();}},
         options.map(([value,text])=>el('option',{value},text)));
       control.value=view[key];
       return el('label',{},el('span',{},label),control);
     };
     root.replaceChildren(el('div',{class:'fit-heading'},el('h3',{id:'fit-title'},'Single-node fit'),
-      el('p',{id:'fit-request-help',class:'help'},'Edit a CryoSPARC preset to match your job.')),
+      el('p',{id:'fit-request-help',class:'help'},'Edit a preset to match your job.')),
       el('div',{class:'fit-controls'},el('label',{class:'fit-preset-field'},el('span',{},'Preset'),preset),
         input('gpus','GPUs',64),input('cpus','CPUs',65536),input('memory','RAM · GiB',1048576),
         select('model','GPU model',[['any','Any one model'],...models.map(model=>[model,model.toUpperCase()])]),

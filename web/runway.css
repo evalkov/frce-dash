@@ -25,21 +25,19 @@
 .runway-row small {display: block; font-size: 13px; margin-top: 3px;}
 .runway-track {
   position: relative;
-  background: var(--line);
+  background: var(--usage-track);
   border-radius: 4px;
   height: 8px;
   margin: 9px 0 6px;
 }
-.runway-track span {display: block; background: var(--blue); height: 100%; border-radius: inherit;}
+.runway-track span {display: block; background: var(--usage-fill); height: 100%; border-radius: inherit;}
 .runway-track i {position: absolute; top: -3px; height: 14px; width: 2px; background: var(--ink);}
 .runway-days {display: flex; gap: 3px; margin: 6px 0 4px;}
 .runway-days span {height: 6px; width: 13px; border-radius: 2px; background: var(--line);}
 .runway-days .measured {background: var(--teal);}
 .runway-row[data-state=growing] .runway-outlook strong {color: var(--blue);}
 .runway-row[data-state=reached] .runway-outlook strong {color: var(--red);}
-.runway-row[data-state=reached] .runway-track span {background: var(--red);}
 .runway-row:is([data-state=cached],[data-state=unverified],[data-state=mismatch]) .runway-outlook strong {color: var(--amber);}
-.runway-row[data-state=cached] .runway-track span {background: var(--muted);}
 .runway-method {border-top: 1px solid var(--line); padding-top: 12px;}
 @container (max-width: 630px) {
   .runway-heading {display: none;}

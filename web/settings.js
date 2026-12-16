@@ -1,0 +1,348 @@
+import {el} from './ui.js';
+
+const byId=id=>document.getElementById(id);
+const sections={lab:'Usage by account',jobs:'Lab jobs',cluster:'Cluster usage by user',
+  compute:'CPU & GPU availability',history:'Compute history',planner:'Resource planner',
+  trends:'Storage history',usage:'Pool 1 accounts & folders',pool:'Pool 1 capacity',
+  folders:'Folder explorer',storage:'Network storage',health:'BeeGFS health'};
+const pages={layout:'Dashboard',look:'Appearance',defaults:'Defaults',profile:'Profile & lab',
+  storage:'Storage',monitor:'Monitoring'};
+const wizard=['profile','storage','defaults'];
+const ranges={'7d':'7 days','30d':'30 days','3m':'3 months'};
+const media=matchMedia('(prefers-color-scheme: dark)');
+let appearance={};
+
+function applyAppearance(prefs) {
+  appearance=prefs;
+  const root=document.documentElement;
+  root.dataset.mode=(!prefs.theme || prefs.theme==='system') ? media.matches ? 'dark' : 'light' : prefs.theme;
+  root.dataset.accent=prefs.accent || 'blue';
+  root.dataset.density=prefs.density || 'comfortable';
+}
+media.addEventListener('change',()=>applyAppearance(appearance));
+applyAppearance({});
+
+function reveal(id) {
+  const panel=byId(id)?.closest('main > .panel');
+  if(panel) panel.hidden=false;
+}
+
+// A direct link or an alert can reveal a hidden section for this visit.
+document.addEventListener('click',event=>{
+  const link=event.target.closest('a[href^="#"]');
+  if(link) reveal(link.hash.slice(1));
+  if(event.target.closest('.queued-compare,#alerts-banner button')) reveal('planner-panel');
+},true);
+window.addEventListener('hashchange',()=>reveal(location.hash.slice(1)));
+
+export function applyLayout(prefs) {
+  applyAppearance(prefs);
+  const marker=byId('source-details');
+  for(const key of prefs.order || Object.keys(sections)) {
+    const panel=byId(key+'-panel');
+    if(!panel) continue;
+    panel.hidden=Boolean(prefs.hidden?.includes(key));
+    marker.before(panel);
+  }
+  for(const link of document.querySelectorAll('.masthead nav a')) link.hidden=byId(link.hash.slice(1)).hidden;
+  reveal(location.hash.slice(1));
+}
+
+const help=(text)=>el('p',{class:'help'},text);
+const title=(text)=>el('h3',{},text);
+const button=(id,label,onclick,props={})=>el('button',{id,type:'button',onclick,...props},label);
+const group=(...children)=>el('div',{class:'settings-grid'},children);
+function field(object,key,label,props={}) {
+  const input=el('input',{id:'pref-'+key,type:'text',value:object[key] ?? '',autocomplete:'off',...props});
+  input.addEventListener('input',()=>{
+    object[key]=input.type==='number' ? input.value ? Number(input.value) : null : input.value.trim();
+  });
+  return el('label',{class:'settings-field'},label,input);
+}
+function choose(object,key,label,choices) {
+  const input=el('select',{id:'pref-'+key,onchange:()=>{object[key]=input.value;}},
+    Object.entries(choices).map(([value,name])=>el('option',{value},name)));
+  input.value=object[key];
+  return el('label',{class:'settings-field'},label,input);
+}
+function check(id,label,checked,action) {
+  return el('label',{class:'settings-check'},el('input',{type:'checkbox',checked,id,
+    onchange:event=>action(event.target.checked)}),label);
+}
+function rows(list,kind,fields,max) {
+  const container=el('div',{class:'settings-rows'});
+  const add=button('add-'+kind,kind==='share' ? '+ Add network share' : '+ Add former member',()=>{
+    list.push({});
+    draw();
+    container.lastElementChild.querySelector('input').focus();
+  });
+  function draw() {
+    container.replaceChildren(...list.map((row,i)=>el('div',{class:'settings-row '+kind},
+      fields.map(([key,label,props])=>field(row,key,label,{...props,id:'pref-'+kind+'-'+i+'-'+key})),
+      button(null,'×',()=>{
+        list.splice(i,1);draw();add.focus();
+      },{'aria-label':'Remove '+(kind==='share' ? 'share' : 'former member')+' '+(i+1)}))));
+    add.disabled=list.length>=max;
+  }
+  draw();
+  return [container,add];
+}
+
+export function initSettings(getToken,getStatus) {
+  const dialog=byId('settings'), nav=byId('settings-nav'), content=byId('settings-content');
+  const apply=byId('settings-save'), cancel=byId('settings-cancel'), close=byId('settings-close');
+  const message=byId('settings-message');
+  let data, savedAppearance, selected, busy=false, first=false, detected=false;
+  async function api(path='', body) {
+    const options=body ? {method:'POST',headers:{'Content-Type':'application/json','X-Dashboard-Token':getToken()},
+      body:JSON.stringify(body)} : {cache:'no-store'};
+    const response=await fetch('/api/settings'+path,options);
+    const result=await response.json();
+    if(!response.ok) throw new Error(result.error || 'Settings unavailable');
+    return result;
+  }
+  function lock(value) {
+    busy=value;
+    apply.disabled=value || !data || (first && !detected);
+    nav.inert=content.inert=value;
+    cancel.disabled=value;
+    close.disabled=value;
+  }
+  function dismiss() {
+    if(first || busy) return;
+    dialog.close();
+  }
+  dialog.addEventListener('cancel',event=>{if(first || busy) event.preventDefault();});
+  dialog.addEventListener('close',()=>applyAppearance(savedAppearance));
+  close.onclick=dismiss;
+  cancel.onclick=()=>{
+    if(first) show(wizard[wizard.indexOf(selected)-1]);
+    else dismiss();
+  };
+  function dashboard() {
+    const prefs=data.preferences;
+    const list=el('div',{class:'panel-order'});
+    function orderRows() {
+      list.replaceChildren(...prefs.order.map((name,i)=>{
+        const move=(delta)=>{
+          const j=i+delta;
+          [prefs.order[i],prefs.order[j]]=[prefs.order[j],prefs.order[i]];
+          orderRows();
+          const next=byId('move-'+name+'-'+delta);
+          (next.disabled ? byId('show-'+name) : next).focus();
+        };
+        return el('div',{class:'order-row'},
+          check('show-'+name,sections[name],!prefs.hidden.includes(name),enabled=>{
+            prefs.hidden=prefs.hidden.filter(key=>key!==name);
+            if(!enabled) prefs.hidden.push(name);
+          }),
+          [-1,1].map(delta=>button('move-'+name+'-'+delta,delta===1?'↓':'↑',()=>move(delta),
+            {'aria-label':'Move '+sections[name]+(delta===1?' down':' up'),disabled:!prefs.order[i+delta]})));
+      }));
+    }
+    orderRows();
+    return [title('Dashboard sections'),help('Choose what appears below the overview. Use the arrows to move a section.'),
+      list,button('restore-panels','Restore default layout',()=>{
+        prefs.order=Object.keys(sections);prefs.hidden=[];orderRows();
+      },{class:'settings-link'})];
+  }
+  function look() {
+    const prefs=data.preferences;
+    function choice(key,label,items) {
+      const fieldset=el('fieldset',{class:'appearance-options'},el('legend',{},label));
+      for(const [value,text] of Object.entries(items)) {
+        fieldset.append(button('pref-'+key+'-'+value,text,()=>{
+          prefs[key]=value;
+          for(const option of fieldset.querySelectorAll('button'))
+            option.setAttribute('aria-pressed',String(option.id==='pref-'+key+'-'+value));
+          applyAppearance(prefs);
+        },{'aria-pressed':String(prefs[key]===value),'data-choice':value}));
+      }
+      return fieldset;
+    }
+    return [title('Appearance'),help('Preview changes here. Cancel to return to your saved appearance.'),
+      choice('theme','Color mode',{system:'System',light:'Light',dark:'Dark'}),
+      choice('accent','Usage bars & highlights',{blue:'Blue',teal:'Teal',indigo:'Indigo',slate:'Slate'}),
+      choice('density','Spacing',{comfortable:'Comfortable',compact:'Compact'}),
+      el('div',{class:'settings-preview','aria-label':'Example usage bar'},
+        el('div',{},el('strong',{},'GPU allocation'),el('span',{},'6 of 8')),
+        el('div',{class:'meter'},el('span',{class:'segment allocated',style:{width:'75%'}})))];
+  }
+  function defaults() {
+    const prefs=data.preferences;
+    const models=new Set(['all','h200','a100','l40s','v100','p100',prefs.gpu]);
+    for(const node of getStatus()?.sections.compute?.data?.nodes || [])
+      for(const card of node.gpus) models.add(card.model);
+    const partitions=field({partitions:data.profile.default_partitions.join(', ')},'partitions','Slurm partitions');
+    partitions.querySelector('input').oninput=e=>{
+      data.profile.default_partitions=e.target.value.split(/[,\s]+/).filter(Boolean);
+    };
+    return [title('Opening view'),help('Choose the initial filters. You can still change them while using the dashboard.'),
+      group(choose(prefs,'scope','Jobs and history',{lab:'Whole lab',personal:'My account'}),
+        choose(prefs,'gpu','Preferred GPU',Object.fromEntries([...models].map(m=>[m,m==='all'?'All models':m.toUpperCase()])))),
+      group(choose(prefs,'range','Compute & account history',ranges),
+        choose(prefs,'storage_range','Storage history',{'24h':'24 hours',...ranges})),
+      partitions,help('Separate partition names with commas. These select the availability view.'),
+      check('pref-auto','Start with auto-refresh on',prefs.auto_refresh,on=>{prefs.auto_refresh=on;}),
+      first ? el('div',{class:'settings-note'},'Ready to connect as ',el('strong',{},data.profile.account),
+        ' · ',data.profile.lab_name,el('br'),data.profile.beegfs_path) : null];
+  }
+  async function detect() {
+    lock(true);
+    message.textContent='Checking both FRCE hosts…';
+    try {
+      const found=await api('/detect',{});
+      const same=found.profile.account===data.profile.account;
+      if(!same) {
+        Object.assign(data,found);
+        data.originalGroup=found.profile.lab_group;
+        applyAppearance(data.preferences);
+      } else {
+        data.groups=found.groups;
+        data.locations=found.locations;
+        data.profile.home=found.profile.home;
+        data.profile.scratch=found.profile.scratch;
+      }
+      if(!data.profile.lab_group && found.groups.length===1) data.profile.lab_group=found.groups[0];
+      if(!data.profile.lab_name && data.profile.beegfs_path) {
+        const name=data.profile.beegfs_path.split('/').pop();
+        data.profile.lab_name=name.charAt(0).toUpperCase()+name.slice(1)+' lab';
+      }
+      detected=true;
+      show('profile');
+    } catch(error) {
+      message.textContent=error.message+' Check your VPN and SSH aliases, then try again.';
+    } finally {lock(false);}
+  }
+  function profile() {
+    const p=data.profile;
+    const groups=data.groups || [];
+    const groupInput=groups.length ? choose(p,'lab_group','FRCE group',
+      Object.fromEntries([['','Choose a group'],...groups.map(name=>[name,name])])) :
+      field(p,'lab_group','FRCE group',{placeholder:'Detect your groups'});
+    groupInput.querySelector('input,select').addEventListener('change',()=>{
+      if(p.lab_group!==data.originalGroup && data.former_members.length) {
+        data.former_members=[];
+        show('profile');
+        message.textContent='Review former members for the new group. The previous list was removed from this draft.';
+      }
+    });
+    const login=el('div',{class:'login-card'},
+      el('div',{},el('strong',{},p.account || 'FRCE login'),
+        help((detected ? 'Verified on ' : 'SSH hosts · ')+data.hosts.compute+' and '+data.hosts.storage)),
+      button('detect-profile',detected?'Detect again':'Detect account',detect));
+    if(!p.account) return [title('Connect to FRCE'),help('Use your existing SSH setup to find your account, groups and directories. No passwords are stored.'),login];
+    return [title('Profile & lab'),login,
+      help(first ? 'Confirm your lab group and folder before continuing.' :
+        'To switch users, connect both SSH aliases to the new account, then detect it here.'),
+      group(field(p,'lab_name','Lab display name',{placeholder:'Lab name'}),groupInput),
+      field(p,'service_account','CryoSPARC service account',{placeholder:'Leave blank if your lab has none'}),
+      help('If your lab shares an account, enter it here to limit its jobs to the lab folder.'),
+      field(p,'beegfs_path','Lab folder on BeeGFS',{placeholder:'/mnt/beegfs/lab'}),
+      el('details',{class:'settings-former'},el('summary',{},'Former members · storage only'),
+        help('Enter the FRCE login and, if available, the verified numeric UID.'),
+        rows(data.former_members,'member',[['name','Login'],['id','UID',{type:'number',min:1}],['label','Name']],64))];
+  }
+  function storage() {
+    const p=data.profile;
+    const addable=(data.locations || []).filter(r=>!p.shares.some(m=>m.path===r.path));
+    return [title('Storage locations'),help('Personal directories follow the verified login.'),
+      el('dl',{class:'profile-paths'},[['Home',p.home],['Scratch',p.scratch],['BeeGFS',p.beegfs_path]].map(([label,path])=>
+        [el('dt',{},label),el('dd',{},path)])),
+      title('Other network shares'),help('Add a display name and an absolute path under /mnt.'),
+      rows(p.shares,'share',[['label','Name'],['path','Path']],12),
+      addable.length ? el('details',{},el('summary',{},'Detected shares'),addable.map(r=>
+        button(null,'Add '+r.label,()=>{p.shares.push({label:r.label,path:r.path});show('storage');}))) : null];
+  }
+  function monitor() {
+    const p=data.profile, c=p.cadence, t=p.capacity_thresholds;
+    const seconds={type:'number',min:15,max:86400,step:1};
+    const schedule=data.schedule;
+    const alerts=button('settings-alerts','Configure alerts',()=>{
+      dismiss();reveal('planner-panel');byId('plan-alerts').click();byId('planner-panel').scrollIntoView();
+    });
+    const sampling=button('settings-sampling','Background sampling',()=>{
+      dismiss();reveal('planner-panel');byId('sampling-controls').scrollIntoView({block:'center'});
+      byId('sampling-enabled').focus({preventScroll:true});
+    });
+    return [title('Refresh intervals'),help('Seconds between checks while auto-refresh is on. Use 15 to 86,400 seconds.'),
+      group(Object.entries({compute:'Jobs & availability',beegfs:'BeeGFS health',filesystems:'Network shares',
+        quotas:'Quotas',policy:'Slurm limits'}).map(([key,label])=>field(c,key,label,seconds))),
+      title('Low space warnings'),help('Alert when free BeeGFS space falls below these percentages.'),
+      group(['warning','critical'].map((level,i)=>field(t,level+'_free_percent',i?'Critical (%)':'Warning (%)',
+        {type:'number',min:0.01,max:99.99,step:'any'}))),
+      title('Daily scratch measurement'),
+      schedule.supported && p.account===getStatus()?.account ?
+        [help('Runs on a compute node after 7:15 AM Eastern. Enabling the Mac schedule can submit today’s job immediately. This control applies separately.'),
+          button('schedule-scratch',schedule.enabled?'Disable daily measurement':'Enable daily measurement',async()=>{
+            lock(true);
+            try {
+              const info=await api('/schedule',{enabled:!schedule.enabled,revision:data.revision});
+              data.revision=info.revision;
+              data.schedule=info.schedule;
+              show('monitor');
+              message.textContent='Daily measurement '+(info.schedule.enabled?'enabled.':'disabled.');
+            } catch(error) { message.textContent=error.message; }
+            finally {lock(false);}
+          })] : help('Available after setup in the standard Mac installation.'),
+      title('Planner controls'),help('These open the planner and discard unsaved settings.'),
+      el('div',{class:'settings-links'},alerts,sampling)];
+  }
+  const renderers={layout:dashboard,look,defaults,profile,storage,monitor};
+  function show(page) {
+    selected=page;
+    message.textContent='';
+    const index=wizard.indexOf(page);
+    byId('settings-title').textContent=first?'Set up FRCE':'Settings';
+    nav.replaceChildren(...(first?wizard:Object.keys(pages)).map((key,i)=>
+      button('settings-'+key,(first?(i+1)+'. ':'')+pages[key],()=>show(key),
+        {'aria-current':page===key?'page':null,disabled:first && i>index})));
+    content.replaceChildren(...renderers[page]().flat(Infinity).filter(Boolean));
+    content.scrollTop=0;
+    close.hidden=first;
+    cancel.hidden=first && !index;
+    cancel.textContent=first?'Back':'Cancel';
+    apply.textContent=first ? index===wizard.length-1 ? 'Open dashboard' : 'Continue' : 'Save changes';
+  }
+  async function open(firstRun=false) {
+    if(dialog.open) return;
+    first=firstRun;detected=false;data=null;
+    savedAppearance=structuredClone(appearance);
+    nav.replaceChildren();
+    content.replaceChildren(help('Loading settings…'));
+    message.textContent='';
+    close.hidden=first;cancel.hidden=first;
+    dialog.showModal();
+    lock(true);
+    try {
+      data=await api();
+      data.originalGroup=data.profile.lab_group;
+      first=data.setup;
+      show(first?'profile':'layout');
+      if(first) await detect();
+    } catch(error) {
+      message.textContent=error.message;
+      if(first) content.replaceChildren(button('retry-setup','Retry setup',()=>location.reload()));
+    } finally {lock(false);}
+  }
+  apply.onclick=async()=>{
+    const p=data.profile;
+    if(!p.account || !p.lab_name || !p.lab_group || !p.beegfs_path || (data.groups && !data.groups.includes(p.lab_group))) {
+      show('profile');
+      message.textContent='Choose a verified group and enter a lab name and BeeGFS folder.';
+      return;
+    }
+    if(first && selected!==wizard.at(-1)) {
+      show(wizard[wizard.indexOf(selected)+1]);return;
+    }
+    lock(true);
+    message.textContent='Saving…';
+    const {revision,profile,preferences,former_members}=data;
+    try {
+      await api('',{revision,profile,preferences,former_members});
+      location.reload();
+    } catch(error) {lock(false);message.textContent=error.message;}
+  };
+  byId('open-settings').onclick=()=>open();
+  return open;
+}

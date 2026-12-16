@@ -1,3 +1,4 @@
+import {hasService,profileKey,preferredRange} from './scope.js';
 import {age, bytes, count, dateTime, disclosure, el, empty, table} from './ui.js';
 import {signedBytes} from './sunburst.js';
 
@@ -155,7 +156,7 @@ function picker({pools,locations},state,choose) {
   const button=source=>el('button',{id:'trends-'+source.id,type:'button',class:'trend-source',
     'aria-pressed':String(source.id===state.id),onclick:()=>choose(source.id)},
     el('span',{},source.name),changeValue(source.series.change));
-  const options=Object.entries(owners).map(([key,title])=>el('button',{id:'trends-'+key,type:'button',
+  const options=Object.entries(state.labels).map(([key,title])=>el('button',{id:'trends-'+key,type:'button',
     'aria-pressed':String(state.owner===key),
     onclick:()=>choose(state.id.startsWith('pool-') ? state.id : state.pool,key)},title));
   return el('div',{class:'trend-picker'},
@@ -300,7 +301,8 @@ function chart(source,state) {
   return content;
 }
 
-const view={range:'7d',owner:'you',id:'pool-1',pool:'pool-1',date:null};
+const views=new Map();
+let view={range:'7d',owner:'you',id:'pool-1',pool:'pool-1',date:null};
 let selected,signature,snapshot,online=true;
 
 function draw() {
@@ -346,12 +348,15 @@ export function updateTrendsAge(status,connected) {
 
 export function renderTrends(status,model,member,resetAccount=false) {
   snapshot=status;
+  const profile=profileKey(status);
+  if(!views.has(profile)) views.set(profile,{range:preferredRange(status,'storage_range','7d',['24h','7d','30d','3m']),owner:'you',id:'pool-1',pool:'pool-1',date:null});
+  if(view!==views.get(profile)) {view=views.get(profile);signature=null;selected=null;}
   const rows=model.storageRows;
   view.lab=Boolean(rows.length);
   view.size=rows.length;
   view.accounts=Object.fromEntries(rows.map(m=>[ownerKey(m),m]));
   view.labels=view.lab ? {members:'Lab accounts',...Object.fromEntries(rows.map(m=>
-    [ownerKey(m),m.label+(m.former ? ' · former' : m.owner ? ' · you' : '')])),lab:'Lab group · GID'} : owners;
+    [ownerKey(m),m.label+(m.former ? ' · former' : m.owner ? ' · you' : '')])),lab:'Lab group · GID'} : Object.fromEntries(Object.entries(owners).filter(([key])=>key!=='service' || hasService(status)));
   const scope=view.lab ? member ? ownerKey(member) : 'members' : 'you';
   if(resetAccount || view.scope!==scope || !view.labels[view.owner]) {
     const pool=preferredPool(member,'pool-1');

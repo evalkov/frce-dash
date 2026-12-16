@@ -1,3 +1,4 @@
+import {profileKey,preferredGpu} from './scope.js';
 import {el, badge, observedTime} from './ui.js';
 import {fitOptions} from './fit.js';
 import {defaultRules, evaluateAlerts, normalizeRules} from './alert_rules.js';
@@ -7,7 +8,11 @@ const MAX_EVENTS=20;
 let snapshot, connected, storageKey, saved, readings, quiet, lastCheck;
 let root, form, dirty=false, message='', temporary=false, shape, shownEvents;
 const byId=id=>document.getElementById(id);
-const empty=()=>({settings:defaultRules(),state:{},events:[]});
+const empty=()=>{
+  const settings=defaultRules(), preferred=preferredGpu(snapshot);
+  if(preferred!=='all') settings.gpu.model=preferred;
+  return {settings:normalizeRules(settings),state:{},events:[]};
+};
 
 function load() {
   if(temporary) return saved;
@@ -56,13 +61,15 @@ function transact(action) {
 }
 
 export function checkAlerts(status,online) {
-  const key='frce-alerts-v1-'+status.config_id;
+  const key='frce-alerts-v1-'+profileKey(status);
   if(storageKey!==key) {
     storageKey=key;
+    snapshot=status;lastCheck=undefined;
     temporary=dirty=false;
     saved=empty();
     readings=shape=root=form=shownEvents=null;
     message='';
+    updateInbox();
   }
   const now=Date.now();
   if(snapshot===status && connected===online && now-lastCheck<15000) return;

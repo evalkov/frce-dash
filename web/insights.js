@@ -1,3 +1,4 @@
+import {hasService,profileKey} from './scope.js';
 import {el} from './ui.js';
 
 const labels={cpu:'CPU only',gpu:'Any GPU',mixed:'Mixed models',unknown:'Unknown'};
@@ -13,9 +14,9 @@ export function planningData(status, online=true, now=Date.now()) {
   // A live roster may change while the hourly report is still cached.
   // Do not assign a previous owner's measurements to a reused account.
   const roster=compute?.data?.lab?.members || history?.members || lab_history?.data?.members ||
-    [status.account,status.service_account].filter(Boolean).map(name=>({name}));
+    [status.account,...(hasService(status) ? [status.service_account] : [])].filter(Boolean).map(name=>({name}));
   const members=roster.filter(m=>!m.former).map(m=>({...m,
-    label:m.name===status.service_account ? 'CryoSPARC' : m.label || m.name}));
+    label:hasService(status) && m.name===status.service_account && m.name!==status.account ? 'CryoSPARC' : m.label || m.name}));
   const matched=new Set();
   if(available) {
     for(const m of members) {
@@ -34,7 +35,14 @@ export function filteredBuckets(data,state) {
     (!state.gpus || String(b.gpus)===state.gpus));
 }
 
+const filterProfiles=new WeakMap();
 export function planningFilters(data,state,onChange,prefix) {
+  if(data.profile) {
+    if(filterProfiles.has(state) && filterProfiles.get(state)!==data.profile) {
+      for(const key of ['account','partition','model','gpus']) if(Object.hasOwn(state,key)) state[key]='';
+    }
+    filterProfiles.set(state,data.profile);
+  }
   const field=(key,label,any,options)=>{
     const control=el('select',{id:prefix+'-'+key,onchange:event=>{
       state[key]=event.target.value;

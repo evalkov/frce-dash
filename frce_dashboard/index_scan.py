@@ -26,6 +26,8 @@ class IndexSession:
         source+='\nrun_index_probe('+repr(settings)+')\n'
         command=shlex.join(['timeout','--signal=TERM','--kill-after=5s',str(max(1,int(deadline-time.monotonic()))),'python3','-I','-u','-c',source])
         if service:
+            if not config['service_account']:
+                raise ValueError('No service account configured for this folder')
             command=shlex.join(['ssh',*SSH_OPTIONS,config['service_account']+'@'+host,command])
         self.process=subprocess.Popen(['ssh',*SSH_OPTIONS,config['hosts']['storage'],command],
                                       stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,

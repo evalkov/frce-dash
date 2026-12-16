@@ -6,7 +6,7 @@ import io
 import json
 import re
 
-from .beegfs import parse_quota
+from .beegfs import configured_users, parse_quota
 
 
 def validate_names(names):
@@ -69,7 +69,7 @@ def remote_members():
     import sys
     import time
 
-    group, owner, service, pool, candidates, *base = sys.argv[1:]
+    group, accounts, pool, candidates, *base = sys.argv[1:]
     deadline = time.monotonic() + 7
 
     def query(users, timeout):
@@ -78,7 +78,7 @@ def remote_members():
                               stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout)
 
     try:
-        names = sorted(set(grp.getgrnam(group).gr_mem) | {owner, service})
+        names = sorted(set(grp.getgrnam(group).gr_mem) | set(accounts.split(',')))
         validate_names(names)
         uids = {}
         for name in names:
@@ -118,11 +118,13 @@ def remote_members():
 def member_probe_argv(config, base, pool=1):
     if type(pool) is not int or pool not in (1, 2):
         raise ValueError('Expected Pool 1 or Pool 2')
+    accounts = configured_users(config)
+    validate_names(accounts)
     candidates = {name: row.get('id') for name, row in _former_accounts(config).items()}
     source = ('import json, re\n' + inspect.getsource(validate_names) + '\n' + inspect.getsource(_former_uid) + '\n' +
               inspect.getsource(remote_members) + '\nremote_members()')
-    return ['python3', '-I', '-c', source, config['lab_group'], config['account'],
-            config['service_account'], str(pool), json.dumps(candidates), *base]
+    return ['python3', '-I', '-c', source, config['lab_group'], ','.join(accounts),
+            str(pool), json.dumps(candidates), *base]
 
 
 def _quota_rows(report, names):
@@ -143,7 +145,7 @@ def parse_member_quota(text, config):
     payload = json.loads(text)
     names, report = payload['names'], payload['csv']
     validate_names(names)
-    if not {config['account'], config['service_account']}.issubset(names):
+    if not set(configured_users(config)).issubset(names):
         raise ValueError('Configured accounts missing from quota request')
     rows = _quota_rows(report, names)
     directory = payload.get('uids', dict.fromkeys(names))

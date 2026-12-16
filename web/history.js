@@ -1,3 +1,4 @@
+import {profileKey,preferredRange} from './scope.js';
 import {age, count, dateTime, disclosure, el, empty, table} from './ui.js';
 
 const shortDate=new Intl.DateTimeFormat(undefined,{timeZone:'UTC',month:'short',day:'numeric'});
@@ -81,11 +82,12 @@ function metric(series,key) {
     el('small',{},peakLabel+' · '+hours(peak)+' h'));
 }
 
-function track(series,key) {
+function track(series,key,byModel=false) {
   const {points,models}=series;
   const ceiling=chartCeiling(Math.max(...points.map(p=>p[key+'_seconds']))/3600);
   const marks=points.map(point=>{
-    const stack=key==='gpu' ? models.map(type=>[swatch(type),point.models[type]]) : [['hist-color-cpu',point.cpu_seconds]];
+    const stack=byModel && models.length ? models.map(type=>[swatch(type),point.models[type]]) :
+      [['hist-usage',point[key+'_seconds']]];
     return el('div',{class:'hist-mark'},
       el('div',{class:'hist-bar'},stack.filter(([,v])=>v>0).map(([color,value])=>
         el('span',{class:color,style:{height:`${value/3600/ceiling*100}%`}}))));
@@ -107,25 +109,25 @@ function ticks(points) {
   }));
 }
 
-function modelKey(model,seconds) {
-  return el('span',{class:'hist-key'},el('i',{class:swatch(model),'aria-hidden':'true'}),
-    modelName(model),el('strong',{},hours(seconds)+' h'));
+function modelKey(model,seconds,colored=true) {
+  return el('span',{class:'hist-key'},colored ? el('i',{class:swatch(model),'aria-hidden':'true'}) : null,
+    modelName(model)+' ',el('strong',{},hours(seconds)+' h'));
 }
 
-function detail(point,models) {
+function detail(point,models,byModel) {
   return [
     el('strong',{},rangeLabel(point.start,point.end),point.partial ? ' · partial' : ''),
     el('span',{},el('strong',{},hours(point.gpu_seconds)),' GPU-hours'),
     el('span',{},el('strong',{},hours(point.cpu_seconds)),' CPU-hours'),
     el('div',{class:'hist-keys'},models.filter(model=>point.models[model]>0)
-      .map(model=>modelKey(model,point.models[model])))
+      .map(model=>modelKey(model,point.models[model],byModel)))
   ];
 }
 
 function charts(series,view) {
   const {points,models,weekly}=series;
   const plots=el('div',{class:'hist-plots'},
-    metric(series,'gpu'),track(series,'gpu'),metric(series,'cpu'),track(series,'cpu'),ticks(points));
+    metric(series,'gpu'),track(series,'gpu',view.byModel),metric(series,'cpu'),track(series,'cpu'),ticks(points));
   plots.style.setProperty('--periods',points.length);
   const cursor=el('input',{id:'history-cursor',type:'range',min:0,max:points.length-1,step:1,
     'aria-label':weekly ? 'Inspect usage by week' : 'Inspect usage by day','aria-describedby':'history-help'});
@@ -139,8 +141,9 @@ function charts(series,view) {
     view.date=index===points.length-1 ? null : point.start;
     cursor.value=index;
     readout.dataset.date=point.start;
-    readout.replaceChildren(...detail(point,models).flatMap(node=>[node,' ']));
-    const values=[...readout.children].map(node=>node.textContent).slice(0,3);
+    const parts=detail(point,models,view.byModel);
+    readout.replaceChildren(...parts.flatMap(node=>[node,' ']));
+    const values=[...parts.slice(0,3),...parts[3].children].map(node=>node.textContent);
     cursor.setAttribute('aria-valuetext',values.join(', '));
     for(const track of tracks) {
       track.querySelectorAll('.hist-mark').forEach((mark,i)=>mark.classList.toggle('is-selected',i===index));
@@ -174,9 +177,11 @@ function draw(data,view) {
   const periodText=fullDate.formatRange(date(total.start),date(total.end));
   const scope=document.getElementById('history-scope');
   scope.textContent=`${data.account} · ${periodText} · ${weekly ? 'Weekly' : 'Daily'} · Eastern time`;
-  const keys=el('div',{class:'hist-keys hist-legend'},
-    models.length ? [el('span',{},'GPU-hours by model'),models.map(key=>modelKey(key,total.models[key]))] : 'No GPU time recorded in this period.');
+  document.getElementById('history-by-model').disabled=!models.length;
+  const keys=view.byModel && models.length ? el('div',{class:'hist-keys hist-legend'},
+    el('span',{},'GPU-hours by model'),models.map(key=>modelKey(key,total.models[key]))) : null;
   const notes=el('p',{class:'hist-notes help'},
+    !total.gpu_seconds ? 'No GPU time recorded in this period. ' : !models.length ? 'GPU model breakdown unavailable. ' : '',
     'Four GPUs assigned for two hours count as eight GPU-hours. ',
     data.records===0 ? 'Slurm returned no matching records in this window. ' : '',
     data.first_record_date && data.first_record_date>total.start ?
@@ -186,23 +191,48 @@ function draw(data,view) {
   if(data.estimated) warnings.push(`Time for ${count(data.estimated)} allocations was distributed proportionally across dates.`);
   if(data.coverage) warnings.push(data.coverage);
   const content=document.getElementById('history-content');
+  const focus=content.contains(document.activeElement) ? document.activeElement.id : null;
   const open=document.getElementById('history-days')?.open;
   content.replaceChildren(...warnings.map(note=>el('p',{class:'warning-text help'},note)),
-    keys,charts(series,view),notes,dailyTable(series));
+    ...(keys ? [keys] : []),charts(series,view),notes,dailyTable(series));
   document.getElementById('history-days').open=Boolean(open);
+  if(focus) document.getElementById(focus)?.focus({preventScroll:true});
 }
 
-const view={range:'3m',date:null};
+const views=new Map();
 let signature;
-export function renderHistory(section,account) {
+export function renderHistory(section,account,status={}) {
+  const profile=profileKey(status);
+  const preference='frce.history.byModel'+(profile==='legacy' ? '' : '-'+profile);
+  if(!views.has(profile)) {
+    const next={range:preferredRange(status,'range','3m',['7d','30d','3m']),date:null,byModel:false};
+    try { next.byModel=sessionStorage.getItem(preference)==='true'; } catch { /* Use in-memory state. */ }
+    views.set(profile,next);
+  }
+  const view=views.get(profile);
   const data=section?.data;
   const valid=data?.account===account && data?.days?.length;
-  const next=JSON.stringify([account,valid ? data : section?.refreshing]);
+  const next=JSON.stringify([profile,account,valid ? data : section?.refreshing]);
   if(signature===next) return;
   signature=next;
+  let toggle=document.getElementById('history-by-model');
+  if(!toggle) {
+    toggle=el('button',{type:'button',id:'history-by-model','aria-controls':'history-content',
+      title:'Break down GPU-hours by model'},'By model');
+    document.getElementById('history-controls').insertBefore(toggle,document.getElementById('history-stamp'));
+  }
+  toggle.disabled=!valid;
+  toggle.setAttribute('aria-pressed',String(view.byModel));
+  toggle.onclick=()=>{
+    view.byModel=!view.byModel;
+    toggle.setAttribute('aria-pressed',String(view.byModel));
+    try { sessionStorage.setItem(preference,String(view.byModel)); } catch { /* Storage is optional. */ }
+    draw(data,view);
+  };
   const buttons=['7d','30d','3m'].map(range=>document.getElementById('history-'+range));
   buttons.forEach(button=>{
     button.disabled=!valid;
+    button.setAttribute('aria-pressed',String(button.id==='history-'+view.range));
     button.onclick=()=>{
       view.range=button.id.slice('history-'.length);
       view.date=null;

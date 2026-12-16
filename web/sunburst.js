@@ -65,7 +65,7 @@ export function renderSunburst(tree,onSelect,onOther) {
   const svg=svgNode('svg',{viewBox:'0 0 560 560',class:'sunburst','aria-label':`Pool 1 allocated file space by folder. ${LEVEL_HINT}`});
   const caption=el('figcaption',{class:'folder-tooltip','aria-live':'polite'},`Select a segment to view its folder. ${LEVEL_HINT}`);
   svg.append(svgNode('title',{},`${tree.estimated ? 'Estimated' : 'Measured'} Pool 1 file usage: ${bytes(tree.bytes)}`));
-  const name=tree.name || 'valkov';
+  const name=tree.name || 'Lab';
   svg.append(svgNode('circle',{cx:280,cy:280,r:78,class:'sunburst-center'}),
     svgNode('text',{x:280,y:265,'text-anchor':'middle',class:'sunburst-center-name'},name.length>19 ? name.slice(0,17)+'…' : name),
     svgNode('text',{x:280,y:295,'text-anchor':'middle',class:'sunburst-center-value'},bytes(tree.bytes)),
