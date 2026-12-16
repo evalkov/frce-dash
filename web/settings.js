@@ -2,7 +2,7 @@ import {el} from './ui.js';
 
 const byId=id=>document.getElementById(id);
 const sections={lab:'Usage by account',jobs:'Lab jobs',cluster:'Cluster usage by user',
-  compute:'CPU & GPU availability',history:'Compute history',planner:'Resource planner',
+  compute:'CPU & GPU availability',history:'Compute history',efficiency:'Lab efficiency',planner:'Resource planner',
   trends:'Storage history',usage:'Pool 1 accounts & folders',pool:'Pool 1 capacity',
   folders:'Folder explorer',storage:'Network storage',health:'BeeGFS health'};
 const pages={layout:'Dashboard',look:'Appearance',defaults:'Defaults',profile:'Profile & lab',

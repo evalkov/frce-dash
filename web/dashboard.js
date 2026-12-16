@@ -5,6 +5,7 @@ import {renderCluster} from './cluster.js';
 import {initPlanner, renderPlanner, updatePlannerAge} from './planner.js';
 import {jobOverview, renderJobs, readingStatus} from './jobs.js';
 import {renderHistory, updateHistoryAge} from './history.js';
+import {renderLabEfficiency,updateEfficiencyAge} from './lab_efficiency.js';
 import {renderTrends, updateTrendsAge} from './trends.js';
 import {labModel, chartHistory, accountPicker, renderLab, updateLabAge} from './lab.js';
 import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, startUsageViews, updateUsageAge, updateScratchAge} from './storage.js';
@@ -76,6 +77,7 @@ function render(resetAccount=false) {
     member ? member.label+' · compute history' : 'Lab compute history';
   byId('history-picker').replaceChildren(...(model.rows.length ? [accountPicker('history-account',model,member,select)] : []));
   renderHistory(displayedHistory,account,status);
+  renderLabEfficiency(status,serviceOnline);
   renderPlanner(status,serviceOnline);
   renderTrends(status,model,member,resetAccount===true);
   renderUsage(status);
@@ -149,6 +151,7 @@ function updateFreshness() {
   updateScratchAge(status, serviceOnline);
   updateLabAge(status,serviceOnline);
   updateHistoryAge(displayedHistory,serviceOnline);
+  updateEfficiencyAge(status,serviceOnline);
   updatePlannerAge(status,serviceOnline);
   updateTrendsAge(status,serviceOnline);
   const quotaAge = byId('quota-age-qualifier');
@@ -268,7 +271,7 @@ const initialHash=location.hash;
 const cached=document.documentElement.hasAttribute('data-setup') ? null :
   readStatus().then(startFolders).catch(disconnected);
 const firstRender=Promise.all([cached,refresh(true,true)]);
-if(['#account-sunburst','#folders-panel','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
+if(['#account-sunburst','#folders-panel','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
   // The initial readings expand the panels above the browser's fragment target.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {

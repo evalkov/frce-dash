@@ -32,7 +32,7 @@ function measured(records,key,numerator,denominator) {
   return {jobs,used,allocated,invalid,pct:jobs ? 100*used/allocated : null};
 }
 
-function aggregate(buckets) {
+export function allocationTotals(buckets) {
   const records=buckets.map(b=>b.efficiency).filter(r=>validCount(r?.completed));
   const completed=buckets.length && !records.length ? null : records.reduce((n,r)=>n+r.completed,0);
   const cpu=measured(records,'cpu_jobs','cpu_seconds','cpu_allocated_seconds');
@@ -58,11 +58,11 @@ export function efficiencySummary(data,filters={account:'',partition:'',model:''
   const groups=new Map(data.members.map(m=>[m.name,[]]));
   for(const bucket of filteredBuckets(data,filters)) groups.get(bucket.account)?.push(bucket);
   const selected=[...groups.values()].flat();
-  const total=aggregate(selected);
+  const total=allocationTotals(selected);
   if(!selected.length && (data.partial || (filters.account && !groups.has(filters.account)))) {
     total.completed=null;
   }
-  const rows=data.members.map(({name,label})=>({name,label:label || name,...aggregate(groups.get(name))}))
+  const rows=data.members.map(({name,label})=>({name,label:label || name,...allocationTotals(groups.get(name))}))
     .filter(row=>row.completed!==0)
     .sort((a,b)=>(b.completed ?? -1)-(a.completed ?? -1) || a.label.localeCompare(b.label));
   return {...total,rows,partial:data.partial || total.partial};

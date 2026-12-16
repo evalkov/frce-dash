@@ -14,7 +14,7 @@ from .profiles import build_profile, discover_profile, profile_values
 from .service import configuration_id, Dashboard
 
 ROOT = Path(__file__).resolve().parents[1]
-PANELS = ['lab', 'jobs', 'cluster', 'compute', 'history', 'planner', 'trends', 'usage',
+PANELS = ['lab', 'jobs', 'cluster', 'compute', 'history', 'efficiency', 'planner', 'trends', 'usage',
           'pool', 'folders', 'storage', 'health']
 DEFAULTS = dict(theme='system', density='comfortable', accent='blue', scope='lab',
                 gpu='all', range='3m', storage_range='7d', auto_refresh=True,
@@ -39,6 +39,11 @@ def preferences(values):
         if (not isinstance(panels, list) or any(p not in PANELS for p in panels)
                 or len(set(panels)) != len(panels)):
             raise ValueError('Unknown or repeated dashboard section')
+    # Keep the user's custom order when upgrading a pre-efficiency layout.
+    order = result['order']
+    if set(order) == set(PANELS) - {'efficiency'}:
+        pos = order.index('history') + 1
+        result['order'] = [*order[:pos], 'efficiency', *order[pos:]]
     if set(result['order']) != set(PANELS) or len(result['hidden']) == len(PANELS):
         raise ValueError('Keep at least one section visible and list each section once')
     return result

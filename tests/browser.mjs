@@ -934,6 +934,11 @@ try {
           jobs:group.efficiency.completed,elapsed_seconds:100*group.efficiency.completed,
           max_peak_kib:30,efficiency:group.efficiency}];
       }
+      const endDay=fixture.sections.history.data.days.at(-1).date;
+      fixture.sections.planning.data.efficiency_history={
+        start_date:fixture.sections.history.data.days.at(-7).date,end_date:endDay,partial:true,skipped:0,
+        buckets:fixture.sections.planning.data.buckets.map((b,i)=>({...b,date:endDay,
+          failed:i===0?1:0,timeouts:i===0?1:0,oom:0,cpu_review_seconds:24}))};
       const runningJob=computeFixture.own.rows[0], priorJob=structuredClone(runningJob);
       Object.assign(runningJob,{nodes:'balancefixture',cpus:64,gpus:1,gpu_types:{a100:1},requested_cpus:64,
         requested_gpus:1,requested_nodes:1,requested_gpu_types:{a100:1},requested_memory_bytes:String(32*gib),
@@ -970,6 +975,24 @@ try {
       assert.doesNotMatch(await evaluate("document.getElementById('failures-panel').innerText"),/Former One/);
       const choose=async (id,value)=>evaluate(`(()=>{const picker=document.getElementById(${JSON.stringify(id)});
         picker.value=${JSON.stringify(value)};picker.dispatchEvent(new Event('change'));return picker.value;})()`);
+      assert.equal(await evaluate("document.querySelectorAll('#le-accounts tbody tr').length"),3);
+      assert.match(await evaluate("document.querySelector('.le-totals').innerText"),/16.7%/);
+      assert.match(await evaluate("document.querySelector('.le-review').innerText"),/5 of 5 GPU jobs checked/);
+      await click('#le-days-90');
+      assert.match(await evaluate("document.querySelector('#lab-efficiency-stamp').innerText"),/7 of 90 days/);
+      await click('#le-accounts tbody tr:nth-child(2) button');
+      assert.equal(await evaluate("document.querySelector('#le-account').value"),fixture.account);
+      await choose('efficiency-trend-metric','failures');
+      assert.equal(await evaluate("document.querySelector('#efficiency-trend-value').textContent"),'20%');
+      await click('#efficiency-trend-cursor');
+      await key('End');
+      await key('ArrowLeft');
+      assert.equal(await evaluate("document.querySelector('#efficiency-trend-value').textContent"),'No reading');
+      await choose('le-workload','single');
+      assert.match(await evaluate("document.querySelector('#lab-efficiency-content').innerText"),/No recorded attempts/);
+      await choose('le-account','');
+      await choose('le-workload','gpu');
+      await click('#le-days-7');
       assert.equal(await evaluate("document.getElementById('job-personal-101-main-submitted').dataset.seconds"),'2400');
       assert.equal(await evaluate("document.getElementById('job-personal-101-main-eligible').dataset.seconds"),'1200');
       assert.match(await evaluate("document.getElementById('job-cryosparc-201-main-eligible').textContent"),/not established/i);

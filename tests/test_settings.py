@@ -128,6 +128,14 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(bad=bad),self.assertRaises(ValueError):
                 preferences(bad)
 
+    def test_old_custom_layout_adds_efficiency_once_after_history(self):
+        previous=[name for name in reversed(PANELS) if name!='efficiency']
+        current=preferences(dict(order=previous,hidden=['planner']))
+        self.assertEqual(current['order'][previous.index('history')+1],'efficiency')
+        self.assertEqual([name for name in current['order'] if name!='efficiency'],previous)
+        self.assertEqual(current['hidden'],['planner'])
+        self.assertEqual(preferences(current),current)
+
     def test_switching_accounts_isolates_history_and_restores_the_previous_profile(self):
         profiles = self.profiles()
         dashboard = self.dashboard(profiles)

@@ -21,6 +21,8 @@ ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'settings.js', 'setting
           'planner.js', 'planner.css', 'availability.js', 'fit.js', 'fit.css',
           'queue.js', 'queue.css', 'queued.css', 'insights.js', 'efficiency.js', 'efficiency.css',
           'balance.js', 'request_view.js', 'request_view.css',
+          'lab_efficiency.js', 'lab_efficiency.css', 'efficiency_model.js', 'efficiency_review.js',
+          'efficiency_trend.js', 'efficiency_trend.css',
           'runway.js', 'runway.css', 'failures.js', 'failures.css',
           'alerts.js', 'alert_rules.js', 'alerts.css', 'monthly.js', 'reports.js', 'reports.css',
           'storage.js', 'trends.js', 'trends.css', 'lab.js', 'lab.css', 'folders.js', 'sunburst.js', 'favicon.svg'}

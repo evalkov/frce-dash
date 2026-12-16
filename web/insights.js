@@ -4,7 +4,7 @@ import {el} from './ui.js';
 const labels={cpu:'CPU only',gpu:'Any GPU',mixed:'Mixed models',unknown:'Unknown'};
 export const requestLabel=model=>Object.hasOwn(labels,model) ? labels[model] : model.toUpperCase();
 
-export function planningData(status, online=true, now=Date.now()) {
+export function planningData(status, online=true, now=Date.now(), records=null) {
   const {planning,compute,lab_history}=status.sections;
   const history=planning?.data;
   const when=history?.observed_at;
@@ -23,10 +23,10 @@ export function planningData(status, online=true, now=Date.now()) {
       if(history.members.some(h=>!h.former && h.name===m.name && h.id===m.id)) matched.add(m.name);
     }
   }
-  const buckets=available ? history.buckets.filter(b=>matched.has(b.account)) : [];
+  const buckets=available ? (records ?? history.buckets).filter(b=>b && matched.has(b.account)) : [];
   const partial=available && (planning.collection_state==='partial' || Boolean(history.skipped) ||
-    matched.size<members.length || buckets.length!==history.buckets.length);
-  return {available,cached,partial,members,buckets,when};
+    matched.size<members.length || buckets.length!==(records ?? history.buckets).length);
+  return {available,cached,partial,members,buckets,when,profile:profileKey(status)};
 }
 
 export function filteredBuckets(data,state) {

@@ -11,10 +11,12 @@ const needsReview=p=>p.fit.limited || p.high.cpu || p.high.memory || p.partial_g
 
 // Equivalent requests can run on different hosts. Pool only identical
 // hardware, request and grant sizes. Running jobs keep their own entries.
+export const requestPatternKey=p=>JSON.stringify([p.account,p.partition,p.model,p.host,p.requested,p.allocated]);
+
 export function requestPatterns(profiles) {
   const groups=new Map();
   for(const p of profiles) {
-    const key=JSON.stringify([p.account,p.partition,p.model,p.host,p.requested,p.allocated]);
+    const key=requestPatternKey(p);
     if(!groups.has(key)) groups.set(key,{...p,jobs:0,nodes:new Set(),max_peak_kib:null,
       memoryJobs:0,cpuSeconds:0,cpuAllocated:0,cpuJobs:0});
     const group=groups.get(key), stats=p.efficiency;

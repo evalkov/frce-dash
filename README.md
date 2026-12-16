@@ -127,6 +127,43 @@ Its command refers to this checkout and the Python interpreter used for
 installation. Remove it before moving the checkout. The daily task writes
 only a summary to the local cache. It does not store a directory listing.
 
+## Lab efficiency
+
+Choose **Efficiency** in the top navigation. The default is GPU jobs for
+the whole lab over seven Eastern calendar dates, including today. Select
+30 or 90 days, or filter to single-GPU, multi-GPU, CPU-only or all jobs.
+Select an account name to focus the totals, recommendations and trend.
+The comparison table stays lab-wide. Short vertical marks on the CPU and
+RAM bars show the weighted lab values for the same workload and dates.
+The shared CryoSPARC row requires lab directory evidence. Former members
+remain storage-only.
+
+Hover, tap or use the arrow keys on **Daily trend** to inspect one date.
+Gaps mean there was no comparable reading. A partial range shows how much
+history is available. Each attempt counts on its Eastern end date. A
+successful job contributes its full run. The planner's separate seven-day
+view uses the preceding 168 hours, and compute history splits allocations
+over the dates when they ran. Counts and hours can therefore differ.
+
+- **CPU time used** compares total measured CPU time with corresponding
+  allocated core-hours. **Peak RAM** compares summed eligible batch peaks
+  to their matching allocations. See the [measurement rules](docs/verification/queue-efficiency.md).
+- **CPU-hours to review** models a per-job allocation of 125% of mean
+  cores used, rounded up to at least one core and capped at the grant.
+  It assumes unchanged runtime. Bursts, throughput and memory needs can
+  make the modeled reduction impractical.
+- **GPU-hours** are allocations. Slurm counter coverage cannot establish
+  average activity. **Fewer fit** counts checked GPU jobs where CPU or RAM
+  would limit identical requests on the same hardware. It cannot measure
+  actual idle GPUs or queue delays.
+- **Requests to review** groups comparable requests across equivalent
+  nodes. A higher RAM peak in the available history is shown separately
+  from the selected dates. Check failed jobs and bursts before changing a
+  resource request. The panel never modifies submissions.
+- **Failure and timeout rates** divide the respective counts by successful
+  plus failed attempts. Timeouts are a subset of failures. Running,
+  cancelled and requeued attempts are excluded.
+
 ## Resource planner
 
 Choose **Resource planner** at the top of the page. The eight views keep

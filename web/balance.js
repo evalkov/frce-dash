@@ -133,6 +133,14 @@ function history(data,members,filters,hosts,ratio) {
   return collect(selected,data.available && selected.length>0,data.cached,partial,data.when,totals,profiles,unknown,gaps);
 }
 
+// Apply the same fit rules to validated daily summaries and rolling weekly requests.
+export function dailyBalance(status,data,online,now) {
+  const nodes=inventory(status,online,now);
+  const result=history(data,data.members,{},nodes.hosts,1.5);
+  result.cached ||= nodes.cached;
+  return result;
+}
+
 function requestedModel(job) {
   const types=job.requested_gpu_types;
   if(!types || typeof types!=='object' || Array.isArray(types)) return 'unknown';
