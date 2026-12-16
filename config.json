@@ -1,21 +1,8 @@
 {
-  "account": "valkove2",
-  "service_account": "ncifvalkocryosparc",
-  "lab_group": "ncif-cryoem-valkov-grp",
   "hosts": {"compute": "frce", "storage": "frce-xfer"},
   "default_partitions": ["norm", "gpu"],
   "beegfs_config": "/etc/beegfs/beegfs-client.conf",
-  "beegfs_path": "/mnt/beegfs/valkov",
   "pool_labels": {"1": "SSD · performance", "2": "Capacity", "3": "Balancing"},
   "cadence": {"compute": 60, "policy": 600, "beegfs": 120, "quotas": 300, "filesystems": 120},
-  "capacity_thresholds": {"warning_free_percent": 15, "critical_free_percent": 5},
-  "locations": [
-    {"id": "home", "label": "FRCE home", "host": "frce-xfer", "path": "/home/valkove2", "aliases": []},
-    {"id": "beegfs", "label": "BeeGFS lab", "host": "frce-xfer", "path": "/mnt/beegfs/valkov", "aliases": []},
-    {"id": "scratch", "label": "Shared scratch", "host": "frce-xfer", "path": "/scratch/cluster_scratch/valkove2", "aliases": ["~/data", "~/scratch"]},
-    {"id": "cryoem", "label": "Cryo-EM share", "host": "frce-xfer", "path": "/mnt/RBL-MRRD-CryoEM", "aliases": ["~/cryoem"]},
-    {"id": "rnabl", "label": "RNABL work", "host": "frce-xfer", "path": "/mnt/rnabl-work/Valkov", "aliases": []},
-    {"id": "grid", "label": "RNABL GRID-SPE", "host": "frce-xfer", "path": "/mnt/projects/RNABL-GRID-SPE/active/Valkov", "aliases": []},
-    {"id": "local", "label": "Transfer-host scratch", "host": "frce-xfer", "path": "/scratch/local", "aliases": [], "scope": "Local to frce-xfer"}
-  ]
+  "capacity_thresholds": {"warning_free_percent": 15, "critical_free_percent": 5}
 }

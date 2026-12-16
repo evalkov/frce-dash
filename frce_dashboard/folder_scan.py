@@ -27,12 +27,15 @@ uid=pwd.getpwnam(service_account).pw_uid if service_account else None
 scopes=[]
 gaps=[]
 def partition(path):
-    scopes.append(dict(path=path,shallow=True,service=os.stat(path).st_uid==uid))
+    if os.path.realpath(path)!=path:
+        raise ValueError('Expected a folder without symlinks')
+    scopes.append(dict(path=path,shallow=True,service=os.stat(path,follow_symlinks=False).st_uid==uid))
     try:
         with os.scandir(path) as entries:
             for entry in entries:
                 if entry.is_dir(follow_symlinks=False):
-                    if entry.path==root+'/cryoem':
+                    # For a shared account, route nested projects by their own UID.
+                    if path==root and uid is not None:
                         partition(entry.path)
                     else:
                         scopes.append(dict(path=entry.path,shallow=False,service=entry.stat(follow_symlinks=False).st_uid==uid))

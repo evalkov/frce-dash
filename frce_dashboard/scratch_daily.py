@@ -50,7 +50,9 @@ def configure(install, config=None):
             subprocess.run(['/bin/launchctl', 'bootout', target], check=True)
         PLIST.unlink()
         return
-    if not scope(config or load_config(CONFIG)):
+    if config is None:
+        config = load_config(CONFIG)
+    if not config.get('account') or not scope(config):
         raise ValueError('Missing personal scratch location')
     if PLIST.exists() and existing != agent():
         raise RuntimeError('Remove the previous scratch schedule before installing this version')

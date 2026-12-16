@@ -70,7 +70,7 @@ class AvailabilityTests(unittest.TestCase):
 
     def dashboard(self, collect):
         self.clock = 0
-        dashboard = Dashboard(load_config(ROOT/'config.json'), self.path, collect, clock=lambda: self.clock)
+        dashboard = Dashboard(load_config(ROOT / 'tests/fixtures/config.json'), self.path, collect, clock=lambda: self.clock)
         self.addCleanup(dashboard.close)
         return dashboard
 
@@ -145,7 +145,7 @@ class AvailabilityTests(unittest.TestCase):
                                     exit_code=0, timed_out=False, stderr='')
             return outputs
         ssh.side_effect = respond
-        sources = Sources(load_config(ROOT/'config.json'))
+        sources = Sources(load_config(ROOT / 'tests/fixtures/config.json'))
         dashboard = self.dashboard(sources)
         dashboard.set_sampling(True)
         self.clock += INTERVAL

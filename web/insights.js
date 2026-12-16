@@ -15,7 +15,7 @@ export function planningData(status, online=true, now=Date.now(), records=null) 
   // Do not assign a previous owner's measurements to a reused account.
   const roster=compute?.data?.lab?.members || history?.members || lab_history?.data?.members ||
     [status.account,...(hasService(status) ? [status.service_account] : [])].filter(Boolean).map(name=>({name}));
-  const members=roster.filter(m=>!m.former).map(m=>({...m,
+  const members=roster.filter(m=>!m.former && (!status.personal_only || m.name===status.account)).map(m=>({...m,
     label:hasService(status) && m.name===status.service_account && m.name!==status.account ? 'CryoSPARC' : m.label || m.name}));
   const matched=new Set();
   if(available) {
@@ -26,7 +26,7 @@ export function planningData(status, online=true, now=Date.now(), records=null) 
   const buckets=available ? (records ?? history.buckets).filter(b=>b && matched.has(b.account)) : [];
   const partial=available && (planning.collection_state==='partial' || Boolean(history.skipped) ||
     matched.size<members.length || buckets.length!==(records ?? history.buckets).length);
-  return {available,cached,partial,members,buckets,when,profile:profileKey(status)};
+  return {available,cached,partial,members,buckets,when,profile:profileKey(status),personal:status.personal_only};
 }
 
 export function filteredBuckets(data,state) {
@@ -57,7 +57,7 @@ export function planningFilters(data,state,onChange,prefix) {
   };
   const unique=key=>[...new Set(data.buckets.map(b=>b[key]).filter(v=>v!=null))];
   return el('div',{class:'planning-filters'},
-    field('account','Account','Whole lab',data.members.map(m=>[m.name,m.label])),
+    !data.personal && field('account','Account','Whole lab',data.members.map(m=>[m.name,m.label])),
     field('partition','Partition','All partitions',unique('partition').sort().map(p=>[p,p])),
     field('model','Requested hardware','All hardware',unique('model').sort().map(m=>[m,requestLabel(m)])),
     Object.hasOwn(state,'gpus') && field('gpus','GPUs per job','Any count',unique('gpus')

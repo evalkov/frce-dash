@@ -180,7 +180,7 @@ function sourceNote(source,state) {
     if(state.owner.startsWith('member-') || state.owner.startsWith('unknown-'))
       return 'Account ownership across the pool, including files outside the lab folder. Group ownership is counted separately.';
     const who=state.owner==='you' ? 'your account' : 'the CryoSPARC account';
-    return 'Files owned by '+who+' across this pool, including files outside the lab folder.';
+    return 'Files owned by '+who+' across this pool.';
   }
   const scope=source.check==='home' ? 'Usage reported at your home directory' :
     source.check==='beegfs' ? 'All BeeGFS users and pools' : 'Entire shared filesystem, including other users';
@@ -352,10 +352,10 @@ export function renderTrends(status,model,member,resetAccount=false) {
   if(!views.has(profile)) views.set(profile,{range:preferredRange(status,'storage_range','7d',['24h','7d','30d','3m']),owner:'you',id:'pool-1',pool:'pool-1',date:null});
   if(view!==views.get(profile)) {view=views.get(profile);signature=null;selected=null;}
   const rows=model.storageRows;
-  view.lab=Boolean(rows.length);
+  view.lab=!status.personal_only && Boolean(rows.length);
   view.size=rows.length;
   view.accounts=Object.fromEntries(rows.map(m=>[ownerKey(m),m]));
-  view.labels=view.lab ? {members:'Lab accounts',...Object.fromEntries(rows.map(m=>
+  view.labels=status.personal_only ? {you:'You'} : view.lab ? {members:'Lab accounts',...Object.fromEntries(rows.map(m=>
     [ownerKey(m),m.label+(m.former ? ' · former' : m.owner ? ' · you' : '')])),lab:'Lab group · GID'} : Object.fromEntries(Object.entries(owners).filter(([key])=>key!=='service' || hasService(status)));
   const scope=view.lab ? member ? ownerKey(member) : 'members' : 'you';
   if(resetAccount || view.scope!==scope || !view.labels[view.owner]) {

@@ -2,7 +2,7 @@ import {hasService,labName} from './scope.js';
 import {el, count, age, badge, dateTime, bytes} from './ui.js';
 
 export function jobOverview(data,status={}) {
-  const groups=[data?.own,...(hasService(status) ? [data?.cryosparc] : []),...(data?.lab?.accounts || [])];
+  const groups=[data?.own,...(hasService(status) ? [data?.cryosparc] : []),...(status.personal_only ? [] : data?.lab?.accounts || [])];
   const seen=new Set();
   const unique=groups.filter(group=>{
     if(!group?.account) return true;
@@ -208,7 +208,7 @@ export function renderJobs(snapshot,view,onChange,model,selected,picker) {
   const people=model.rows.filter(r=>!r.service && !r.owner &&
     (selected ? selected.name===r.name : r.jobs?.rows?.length));
   return el('div',{},el('div',{class:'job-controls'},
-    el('h2',{id:'jobs-title'},labName(snapshot)+' jobs'),
+    el('h2',{id:'jobs-title'},snapshot.personal_only ? 'My jobs' : labName(snapshot)+' jobs'),
     picker,
     el('div',{role:'group',class:'job-options','aria-label':'Filter jobs by state'},
       ['all','active','pending'].map(key=>el('button',{id:'jobs-'+key,type:'button',

@@ -8,11 +8,11 @@ from frce_dashboard.collector import load_config
 from frce_dashboard.profiles import build_profile, discover_profile, profile_values
 
 
-CONFIG = Path(__file__).resolve().parents[1] / 'config.json'
+CONFIG = Path(__file__).resolve().parents[1] / 'tests/fixtures/config.json'
 
 
 def response(**overrides):
-    identity = dict(account='alice', uid=81, home='/home/alice', groups=['team','ncif-cryoem-smith-grp'])
+    identity = dict(account='alice', uid=81, home='/home/alice', groups=['team','example-research-group'])
     return {'identity': dict(exit_code=0, stderr='', timed_out=False, stdout=json.dumps(dict(identity, **overrides)))}
 
 
@@ -24,7 +24,7 @@ class ProfileTests(unittest.TestCase):
     def test_round_trip_preserves_cache_identity_and_known_share_metadata(self):
         self.assertEqual(build_profile(self.config, self.values), self.config)
         self.assertFalse(set(self.values) & {'hosts','beegfs_config','former_members','locations'})
-        self.assertNotIn('/scratch/local', json.dumps(self.values))
+        self.assertNotIn('/scratch/example-local', json.dumps(self.values))
         self.assertEqual(set(self.values['shares'][0]), {'path','label'})
         self.values['shares'][0]['label'] = 'Shared images'
         out = build_profile(self.config, self.values)
@@ -41,8 +41,10 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(out['lab_name'],'Smith group')
         self.assertNotIn('former_members',out)
         self.assertEqual(out['hosts'],self.config['hosts'])
-        self.assertNotIn('valkov',json.dumps(out).lower())
-        self.assertEqual(out['locations'][-1],self.config['locations'][-1])
+        self.assertNotIn(self.config['account'],json.dumps(out))
+        self.assertNotIn(self.config['beegfs_path'],json.dumps(out))
+        self.assertEqual(len(out['locations']),4)
+        self.assertTrue(all(not location['aliases'] for location in out['locations']))
         self.assertEqual(out['locations'][3]['host'],self.config['hosts']['storage'])
         self.assertEqual(profile_values(out),data)
         self.assertEqual(build_profile(out,data),out)
@@ -50,7 +52,7 @@ class ProfileTests(unittest.TestCase):
     def test_reject_credentials_ssh_overrides_unsafe_paths_or_invalid_controls(self):
         bad=[dict(hosts={'compute':'untrusted'}),dict(password='sensitive'),dict(ssh_key='sensitive'),
              dict(account='-u'),dict(lab_group='team,other'),dict(service_account=self.values['account']),
-             dict(lab_name='A\nB'),dict(home='/home/another'),dict(scratch='/scratch/local'),
+             dict(lab_name='A\nB'),dict(home='/home/another'),dict(scratch='/scratch/example-local'),
              dict(beegfs_path='/mnt/beegfs'),dict(beegfs_path='/mnt/beegfs/team/../elsewhere'),
              dict(beegfs_path='/'),dict(shares=[dict(label='Other',path='/etc')]),
              dict(shares=[dict(label='A',path='/mnt/data',host='external')]),
@@ -65,7 +67,7 @@ class ProfileTests(unittest.TestCase):
                 build_profile(self.config,dict(self.values,**patch_data))
 
     @patch('frce_dashboard.profiles.collector.collect_ssh')
-    def test_discovery_uses_only_two_trusted_hosts_and_known_accessible_paths(self,ssh):
+    def test_discovery_uses_only_two_trusted_hosts_and_does_not_send_private_paths(self,ssh):
         storage = self.config['hosts']['storage']
         def request(host,tasks,timeout):
             self.assertLessEqual(timeout,20)
@@ -73,20 +75,19 @@ class ProfileTests(unittest.TestCase):
             argv=tasks[0]['argv']
             self.assertEqual(argv[:3],['python3','-I','-c'])
             compile(argv[3],'<identity>','exec')
-            for term in ('os.walk','listdir','scandir','subprocess','/home/valkove2','/scratch/cluster_scratch/valkove2'):
+            for term in ('os.walk','listdir','scandir','subprocess',*(row['path'] for row in self.config['locations'])):
                 self.assertNotIn(term,repr(argv))
             if host==storage:
-                return response(home='/users/FRCE/alice',accessible=['cryoem','unexpected'],
+                return response(home='/users/FRCE/alice',accessible=['archive','unexpected'],
                                 beegfs_path='/mnt/beegfs/smith',credential='sensitive')
-            return response(groups=['compute-only','ncif-cryoem-smith-grp'])
+            return response(groups=['compute-only','example-research-group'])
         ssh.side_effect=request
-        found=discover_profile(self.config,'ncif-cryoem-smith-grp')
+        found=discover_profile(self.config,'example-research-group')
         self.assertEqual({c.args[0] for c in ssh.call_args_list},set(self.config['hosts'].values()))
         self.assertEqual(found,dict(account='alice',home='/users/FRCE/alice',scratch='/scratch/cluster_scratch/alice',
-                                   groups=['ncif-cryoem-smith-grp'],beegfs_path='/mnt/beegfs/smith',
-                                   locations=[dict(id='cryoem',label='Cryo-EM share',path='/mnt/RBL-MRRD-CryoEM')]))
+                                   groups=['example-research-group'],beegfs_path=None,locations=[]))
         data=dict(self.values,account='alice',home=found['home'],scratch=found['scratch'],
-                  lab_group=found['groups'][0],beegfs_path=found['beegfs_path'])
+                  lab_group=found['groups'][0],beegfs_path='/mnt/beegfs/selected')
         with self.assertRaises(ValueError):
             build_profile(self.config,data)
         profile=build_profile(self.config,data,discovered=found)

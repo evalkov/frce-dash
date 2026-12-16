@@ -1,4 +1,4 @@
-import {hasService} from './scope.js';
+import {hasService,labRoot} from './scope.js';
 import {el, bytes, count, percent, fresh, badge, empty, muted, table, disclosure, observedTime, dateTime, shortDate, age} from './ui.js';
 import {renderAccountSunburst, signedBytes} from './sunburst.js';
 
@@ -60,6 +60,7 @@ export function setFolderTotal(value,ownership) {
 }
 
 export function showUsageView(accounts) {
+  if(accountSnapshot && !labRoot(accountSnapshot)) accounts=true;
   const content=document.getElementById('account-content');
   content.hidden=!accounts;
   document.getElementById('folders-content').hidden=accounts;
@@ -91,6 +92,7 @@ function ownerName(row,service,account) {
 }
 
 function usageCoverage(usage,status) {
+  if(status?.personal_only) return badge('Your account','neutral');
   return usage.source==='users_1' ? badge(hasService(status) ? 'Personal + service only' : 'Personal account only','warning') :
     badge(`${usage.rows.length} of ${usage.requested} accounts reported`,usage.rows.length<usage.requested ? 'warning' : 'neutral');
 }
@@ -107,7 +109,7 @@ function renderAccountView() {
   chartSignature=signature;
   if(usage?.used_bytes==null || !usage.rows.length) {
     content.replaceChildren(muted(!section || section.refreshing ? 'Checking account usage…' :
-      'No account readings available. Choose By folder to explore saved measurements.'));
+      'No account readings available.'));
     return;
   }
   const {used_bytes,rows,baseline_at}=usage;
@@ -123,9 +125,9 @@ function renderAccountView() {
         BigInt(used_bytes)>0n ? `${percent(row.used_bytes,used_bytes).toFixed(1)}%` : '—',
         signedBytes(row.delta)
       ]),'Pool 1 usage by reported account'),
-    ownerSummary(rows),
-    muted('Only accounts with readings contribute to the total. The group quota overlaps these accounts and is excluded.'),
-    el('p',{class:'folder-history'},'Account readings do not identify storage paths. Choose By folder to explore three levels of saved measurements.'));
+    labRoot(accountSnapshot) ? ownerSummary(rows) : null,
+    accountSnapshot.personal_only ? null : muted('Only accounts with readings contribute to the total. The group quota overlaps these accounts and is excluded.'),
+    labRoot(accountSnapshot) ? el('p',{class:'folder-history'},'Choose By folder to explore three levels of saved measurements.') : null);
   const chart=BigInt(used_bytes)>0n ? renderAccountSunburst(owners,used_bytes) : muted('Reported usage is zero.');
   content.replaceChildren(el('div',{class:'folder-explorer'},chart,ranking));
 }
@@ -145,6 +147,15 @@ export function renderUsage(snapshot) {
   const accounts=document.getElementById('usage-accounts');
   const stamp=document.getElementById('usage-stamp');
   accountSnapshot=snapshot;
+  const folders=Boolean(labRoot(snapshot));
+  document.getElementById('usage-title').textContent=snapshot.personal_only ? 'Pool 1 · My account' : 'Pool 1 · Lab accounts';
+  document.getElementById('view-folders').hidden=!folders;
+  document.getElementById('usage-root').closest('p').hidden=!folders;
+  if(!folders) {
+    showUsageView(true);
+    document.getElementById('project-content').replaceChildren(el('h2',{},'Folder sizes'),
+      muted('Add a BeeGFS folder in Settings → Profile & lab to explore storage by folder.'));
+  }
   compareUsage();
   const time=document.getElementById('account-time');
   if(usage) {
@@ -156,7 +167,7 @@ export function renderUsage(snapshot) {
   stamp.replaceChildren();
   if(!usage) {
     accounts.replaceChildren(muted(section.refreshing ? 'Checking BeeGFS account usage…' :
-      'Lab account readings unavailable. See collection details for the latest checks.'));
+      'Account readings unavailable. See collection details for the latest checks.'));
     return;
   }
   stamp.replaceChildren(el('span',{id:'usage-cached',class:'warning-text'}),observedTime(usage.observed_at,{id:'usage-time'}));
@@ -174,9 +185,9 @@ export function renderUsage(snapshot) {
     el('span',{class:BigInt(row.delta || 0)>0n ? 'usage-increase' : '',title:row.delta==null ? 'No comparable reading' : dateTime(baseline_at)},signedBytes(row.delta))]);
   accounts.replaceChildren(totals,change,
     ...(view.length ? [table(['Account','Used',since],view,'Pool 1 account usage')] : []),
-    muted((rows.length>view.length ? 'Top six shown. ' : '')+'Subtotal by owner across Pool 1. Files can be outside the lab folder. Missing readings are unknown.'),
+    muted((rows.length>view.length ? 'Top six shown. ' : '')+'Usage by owner across Pool 1. Missing readings are unknown.'),
     el('p',{class:'help usage-source-note'},el('a',{href:'#account-sunburst'},'View account sunburst'),
-      ' · Refresh checks accounts. ',el('a',{href:'#folders-panel',id:'manual-scan-link'},'Scan 3 levels'),' updates the folder map.'));
+      folders ? [' · Refresh checks accounts. ',el('a',{href:'#folders-panel',id:'manual-scan-link'},'Scan 3 levels'),' updates the folder map.'] : null));
 }
 
 export function poolSummary(snapshot) {
@@ -270,7 +281,7 @@ export function renderPool(snapshot) {
     el('p', {class:'help'}, 'Quota · ', observedTime(quotas.data?.checks?.users_1?.last_success_at, {id:'quota-observed'}),
       el('span', {id:'quota-age-qualifier'}, fresh(quotas) ? '' : ' · incomplete or cached check'))));
 
-  content.append(el('div', {class:'context-heading'},
+  if(!snapshot.personal_only) content.append(el('div', {class:'context-heading'},
     table(['Pool 1 owner','Used','Quota'], [ownerRow('Lab group', owners?.lab), ...(hasService(snapshot) ? [ownerRow('CryoSPARC', owners?.service)] : [])], 'Separate Pool 1 ownership scopes'),
     muted('Account and group totals overlap across Pool 1.')));
   const others = section.data?.pools.filter(p => p.id !== 1) || [];
@@ -279,7 +290,8 @@ export function renderPool(snapshot) {
     el('strong', {}, p.state === 'empty' ? 'No targets' : p.free_bytes==null ? 'Capacity unknown' :
       `≈ ${bytes(p.free_bytes)} ${poolCapacityLabel(p)}`)))));
 
-  const quotaRows = Object.entries(quotas.data?.pools || {}).flatMap(([identifier, scopes]) => Object.entries(scopes).filter(([scope])=>scope!=='service' || hasService(snapshot)).map(([scope, quota]) => [
+  const quotaRows = Object.entries(quotas.data?.pools || {}).flatMap(([identifier, scopes]) => Object.entries(scopes).filter(([scope])=>
+    scope==='you' || (scope==='lab' && !snapshot.personal_only) || (scope==='service' && hasService(snapshot))).map(([scope, quota]) => [
     el('span',{},`Pool ${identifier} · ${scope === 'you' ? 'You' : scope === 'lab' ? 'Lab group' : 'CryoSPARC'}`,
       quota?.name ? el('small',{class:'block mono'},quota.name) : null),
     bytes(quota?.used_bytes), quotaDetails(quota)]));

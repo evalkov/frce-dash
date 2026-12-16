@@ -27,7 +27,7 @@ class HistorySourceTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.cache = Path(folder.name)/'status.json'
-        self.config = dict(load_config(Path(__file__).resolve().parents[1]/'config.json'), account='alice')
+        self.config = dict(load_config(Path(__file__).resolve().parents[1] / 'tests/fixtures/config.json'), account='alice')
         self.sources = Sources(self.config)
         self.clock = 10000
 

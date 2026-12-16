@@ -6,8 +6,11 @@ import os from 'node:os';
 import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 
-const url = process.env.FRCE_TEST_URL || 'http://127.0.0.1:8765';
-assert(['127.0.0.1','localhost'].includes(new URL(url).hostname), 'Browser checks are limited to the local dashboard');
+import {once} from 'node:events';
+import {fileURLToPath} from 'node:url';
+
+const results=await fs.mkdtemp(path.join(os.tmpdir(),'frce-browser-results-'));
+console.log('Browser test artifacts',results);
 let browser, browserLog, ownedDirectory;
 let info;
 if (process.env.FRCE_CHROME_INFO) {
@@ -44,35 +47,35 @@ let folderEstimatedFixture=false, folderRunningFixture=false;
 let folderResumeFixture=null;
 let holdNextFolderRead=false, heldFolderResponse=null;
 const folderFixtureTime=Date.now();
-const rootPath='/mnt/beegfs/valkov';
+const rootPath='/mnt/beegfs/example';
 const projectFixture={root:rootPath,partial:true,estimated:false,baseline_at:null,
   finished_at:new Date(folderFixtureTime).toISOString(),recent_since:new Date(folderFixtureTime-7*86400000).toISOString(),
   root_bytes:'3298534883328',above_bytes:'1024',
   ownership:{owner_bytes:{'101':'1099511627776','999':'1099511627776'},unknown_owner_bytes:'1099511627776'},
-  rows:[{path:rootPath+'/cryoem/CS-not7-binders/J1',bytes:'2199023255552',recent_bytes:'1073741824',delta:null}]};
+  rows:[{path:rootPath+'/projects/alpha/J1',bytes:'2199023255552',recent_bytes:'1073741824',delta:null}]};
 function projectResponse(url) {
   if(folderEmptyFixture) return null;
   const query=new URL(url).searchParams;
   const level=Number(query.get('level')), offset=Number(query.get('offset'));
   const row=projectFixture.rows[0];
   const rows=Array.from({length:level===3 ? 6 : 1},(_,i)=>({...row,path:rootPath+
-    ['/cryoem','/cryoem/CS-not7-binders','/cryoem/CS-not7-binders/J'+(i+1)][level-1]}));
+    ['/projects','/projects/alpha','/projects/alpha/J'+(i+1)][level-1]}));
   return {...projectFixture,level,offset,order:query.get('order'),total:rows.length,rows:rows.slice(offset,offset+5)};
 }
 function folderFixture(requestUrl) {
-  const root='/mnt/beegfs/valkov', unit=1024n**4n;
+  const root=rootPath, unit=1024n**4n;
   const leaf=(parent,name,size)=>({path:parent+'/'+name,name,level:parent.slice(root.length).split('/').filter(Boolean).length+1,
     bytes:String(BigInt(size)*unit),direct_bytes:String(BigInt(size)*unit),recent_bytes:String(unit),files:12,complete:true,children:[]});
-  const cryo=leaf(root,'cryoem',65);
-  cryo.direct_bytes='0';
-  cryo.children=[leaf(cryo.path,'CS-not7-binders',35),leaf(cryo.path,'CS-drosha-dgcr8-sy',30)];
-  const binders=cryo.children[0];
-  binders.direct_bytes='0';
-  binders.children=[leaf(binders.path,'J1',35)];
-  const tree={path:root,name:'valkov',level:0,bytes:String(102n*unit),direct_bytes:String(2n*unit),files:300,complete:false,
-    children:[cryo,leaf(root,'protein_design',20),leaf(root,'lea-collaborations',15)]};
+  const projects=leaf(root,'projects',65);
+  projects.direct_bytes='0';
+  projects.children=[leaf(projects.path,'alpha',35),leaf(projects.path,'beta',30)];
+  const alpha=projects.children[0];
+  alpha.direct_bytes='0';
+  alpha.children=[leaf(alpha.path,'J1',35)];
+  const tree={path:root,name:'example',level:0,bytes:String(102n*unit),direct_bytes:String(2n*unit),files:300,complete:false,
+    children:[projects,leaf(root,'analysis',20),leaf(root,'archive',15)]};
   const selected=new URL(requestUrl).searchParams.get('path') || root;
-  const nodes=[tree,...tree.children,...cryo.children,...binders.children];
+  const nodes=[tree,...tree.children,...projects.children,...alpha.children];
   const node=nodes.find(n=>n.path===selected) || tree;
   node.estimated=folderEstimatedFixture;
   const now=new Date(folderFixtureTime).toISOString(), before=new Date(folderFixtureTime-7*86400000).toISOString();
@@ -87,17 +90,17 @@ function folderFixture(requestUrl) {
       delta:folderHistoryFixture ? String(unit) : null,recent_bytes:node.recent_bytes,complete:node.complete,files:node.files} : null,
     observation:folderEmptyFixture ? null : {id:1,started_at:now,finished_at:now,state:'partial'},
     baseline:folderHistoryFixture ? {started_at:before,finished_at:before,measurement:{last_full_at:before,
-      scope_dates:[{path:root+'/cryoem',oldest_check:before,newest_check:before,oldest_full_check:before,unindexed:0}]}} : null,
+      scope_dates:[{path:root+'/projects',oldest_check:before,newest_check:before,oldest_full_check:before,unindexed:0}]}} : null,
     first_observed_at:before,history_state:folderHistoryFixture ? 'ready' : 'building',
     background:backgroundFixture,
     scan:{state:folderRunningFixture ? 'running' : folderResumeFixture==='cancelled' ? 'cancelled' : folderResumeFixture ? 'partial' : 'complete',running:folderRunningFixture,started:Date.now()/1000,
       background:folderBackgroundFixture,batch_checked:7,error:backgroundErrorFixture,
       resume_at:folderResumeFixture==='ready' ? Date.now()/1000-1 : folderResumeFixture==='waiting' ? Date.now()/1000+60 : null,
-      mode:'incremental',unit:'directories',completed:12,total:24,files:500,reused_files:480,placement_files:3,path:root+'/cryoem'},
+      mode:'incremental',unit:'directories',completed:12,total:24,files:500,reused_files:480,placement_files:3,path:root+'/projects'},
     index:{ready:true,last_full_at:before,next_full_at:now,last_full_complete:false,unfinished:folderRunningFixture || Boolean(folderResumeFixture),pending:12},
     measurement:{mode:folderBackgroundFixture ? 'background' : folderEstimatedFixture ? 'incremental' : 'full',estimated:folderEstimatedFixture,cached_files:folderEstimatedFixture ? 480 : 0,last_full_at:before,last_full_complete:false,
       verified_bytes:'1099511627776',cached_bytes:'2199023255552',cached_from:before,cached_until:now,check_gaps:2,
-      scope_dates:[{path:root+'/cryoem',oldest_check:before,newest_check:now,oldest_full_check:before,unindexed:0}]},
+      scope_dates:[{path:root+'/projects',oldest_check:before,newest_check:now,oldest_full_check:before,unindexed:0}]},
     comparison_estimated:folderEstimatedFixture,
     offset:0,child_count:node.children.length,
     gap_count:1,gaps:[{path:root+'/private',message:'Fixture: permission denied'}],
@@ -173,7 +176,8 @@ async function evaluate(expression) {
 async function until(expression, timeout=15000) {
   const deadline=Date.now()+timeout;
   while(Date.now()<deadline) {if(await evaluate(expression)) return;await delay(150);}
-  throw new Error(`Browser condition timed out: ${expression}`);
+  const note=await evaluate("document.getElementById('settings-message')?.textContent || document.getElementById('notice')?.textContent");
+  throw new Error('Browser condition timed out: '+expression+' '+(note || '')+' '+errors.join(', '));
 }
 async function viewport(width,height) {
   await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
@@ -244,10 +248,10 @@ async function screenshot(name,full=false) {
     options.clip={x:0,y:0,width:metrics.cssContentSize.width,height:metrics.cssContentSize.height,scale:1};
   }
   const result=await send('Page.captureScreenshot',options);
-  await fs.writeFile(`docs/verification/${name}.png`,Buffer.from(result.data,'base64'));
+  await fs.writeFile(path.join(results,name+'.png'),Buffer.from(result.data,'base64'));
 }
 const unsafeJobName='<img src=x onerror="window.__frceJobInjection=true">';
-const unsafeJobPath=rootPath+'/cryoem/<img src=x onerror="window.__frceJobPathInjection=true">/J18';
+const unsafeJobPath=rootPath+'/projects/<img src=x onerror="window.__frceJobPathInjection=true">/J18';
 function jobReadings(account,service) {
   const started=Math.floor(Date.now()/1000)-3600;
   const row=(id,name,overrides={})=>({id,name,state:'RUNNING',pending:false,partition:'gpu',cpus:2,gpus:1,
@@ -260,7 +264,7 @@ function jobReadings(account,service) {
         gpu_types:{a100:2},devices:[],nodes:null,folder:null,folder_source:null,workdir:'/home/fixture',reason:'Resources',start_time:null})]},
     cryosparc:{account:service,cpus:8,gpus:1,running_records:1,pending_records:1,excluded_records:0,rows:[
       row(200,'CryoSPARC refinement',{cpus:8,gpu_types:{a100:1},devices:[{node:'cn002',model:'a100',indices:[1]}],nodes:'cn002',
-        folder:rootPath+'/cryoem/CS-test/J17',folder_source:'output',workdir:'/home/fixture-cryosparc'}),
+        folder:rootPath+'/projects/example-run/J17',folder_source:'output',workdir:'/home/fixture-cryosparc'}),
       row(201,'CryoSPARC queued job',{state:'PENDING',pending:true,cpus:16,gpus:4,gpu_types:{a100:4},devices:[],nodes:null,
         folder:unsafeJobPath,folder_source:'output',workdir:'/home/fixture-cryosparc',reason:'Resources',start_time:null})]}
   };
@@ -299,11 +303,12 @@ function freshFixture(snapshot) {
     jobs:{state:'ok',last_success_at:now,last_attempt_at:now,error:null},
     cryosparc_jobs:{state:'ok',last_success_at:now,last_attempt_at:now,error:null}};
   const quotas=copy.sections.quotas.data;
+  Object.assign(quotas.checks,{members_1:{},members_2:{},project_hints:{}});
   quotas.usage_1={observed_at:now,requested:3,source:'members_1',used_bytes:'3298534883328',
     baseline_at:new Date(Date.now()-5*86400000).toISOString(),matched:1,delta:'1073741824',
     rows:[{id:101,name:copy.account,used_bytes:'2199023255552',delta:'1073741824'},
           {id:'202',name:quotas.pools['1'].service.name,used_bytes:'1099511627776',delta:null}]};
-  quotas.project_hints={root:rootPath,partial:true,rows:[{path:rootPath+'/cryoem/<img onerror=alert()>',modified_at:now}]};
+  quotas.project_hints={root:rootPath,partial:true,rows:[{path:rootPath+'/projects/<img onerror=alert()>',modified_at:now}]};
   for(const section of Object.values(copy.sections)) {
     Object.assign(section,{collection_state:'ok',refreshing:false,last_success_at:now,last_attempt_at:now,diagnostics:[]});
     for(const check of Object.values(section.data?.checks || {})) Object.assign(check,{state:'ok',last_success_at:now,last_attempt_at:now,error:null});
@@ -311,11 +316,74 @@ function freshFixture(snapshot) {
   return copy;
 }
 
+// This server has a temporary cache. It cannot access local profiles or run SSH.
+const server=spawn('python3',[fileURLToPath(new URL('./browser_server.py',import.meta.url))],
+  {stdio:['pipe','pipe','inherit']});
 const {targetId}=await send('Target.createTarget',{url:'about:blank'},null);
 ({sessionId}=await send('Target.attachToTarget',{targetId,flatten:true},null));
 try {
   for(const method of ['Page.enable','Runtime.enable','Log.enable','Network.enable','Performance.enable','Accessibility.enable']) await send(method);
   await viewport(1440,900);
+  const url=await Promise.race([
+    once(server.stdout,'data').then(([data])=>data.toString().trim()),
+    once(server,'exit').then(()=>{throw new Error('Browser fixture server did not start');})
+  ]);
+  assert.equal(new URL(url).hostname,'127.0.0.1');
+  const field=async(id,value)=>evaluate(`(()=>{const input=document.getElementById(${JSON.stringify(id)});input.value=${JSON.stringify(value)};input.dispatchEvent(new Event(input.tagName==="SELECT"?"change":"input",{bubbles:true}));})()`);
+
+  // Use the actual profile API until both first launch and a lab setup work.
+  await send('Page.navigate',{url});
+  await until("document.getElementById('pref-lab_group') && !document.getElementById('settings-save').disabled");
+  assert.equal(await evaluate("document.getElementById('pref-lab_group').value"),'');
+  assert.equal(await evaluate("document.getElementById('pref-beegfs_path').value"),'');
+  assert.equal(await evaluate("document.getElementById('pref-service_account')"),null);
+  await screenshot('first-launch');
+  await click('#settings-save');
+  await until("document.querySelector('#add-share')");
+  assert.equal(await evaluate("document.querySelectorAll('.settings-row.share').length"),0);
+  await click('#settings-save');
+  await until("document.getElementById('pref-gpu')");
+  assert.equal(await evaluate("document.getElementById('pref-scope')"),null);
+  await click('#settings-save');
+  await until("document.querySelector('#jobs-title')?.textContent==='My jobs' && document.querySelector('#view-folders').hidden");
+  assert.equal(await evaluate("document.querySelectorAll('#lab-table tbody tr').length"),1);
+  assert.equal(await evaluate("document.querySelector('#folders-content').hidden"),true);
+  assert.equal(await evaluate("document.querySelector('#view-folders').getClientRects().length"),0,'An unconfigured folder has no visible tab');
+  assert.equal(await evaluate("document.querySelector('#usage-accounts .badge.warning')"),null,'Personal mode has full coverage with just the owner');
+  assert.equal(await evaluate("document.querySelector('#account-content').hidden"),false);
+  assert.equal(await evaluate("document.querySelector('#jobs-cryosparc, #manual-scan-link, #lab-all, #history-account')"),null);
+  assert(!requests.some(r=>/\/api\/(folders|project-activity)/.test(r.url)),'Personal mode requested a folder');
+  await screenshot('personal-dashboard',true);
+  for(const page of ['queue','efficiency','failures','reports']) {
+    await click('#plan-'+page);
+    assert.doesNotMatch(await evaluate("document.querySelector('#planner-panel').innerText"),/Whole lab|Lab accounts|Lab queue|Lab job|Monthly lab|CryoSPARC/);
+  }
+  await click('#plan-fit');
+  await click('#open-settings');
+  await until("document.querySelector('#settings-profile')");
+  await click('#settings-profile');
+  await click('#detect-profile');
+  await until("!document.getElementById('pref-lab_group').disabled");
+  await field('pref-lab_group','example_team');
+  await field('pref-lab_name','Example lab');
+  await field('pref-service_account','example_worker');
+  await click('#settings-save');
+  await until("document.querySelector('#settings-message')?.textContent.includes('BeeGFS folder')");
+  await field('pref-beegfs_path',rootPath);
+  await click('#settings-storage');
+  for(const [index,name] of ['Archive','Shared'].entries()) {
+    await click('#add-share');
+    await field('pref-share-'+index+'-label',name);
+    await field('pref-share-'+index+'-path','/mnt/example-'+name.toLowerCase());
+  }
+  await click('#settings-save');
+  await until("document.getElementById('lab-name')?.textContent==='Example lab'");
+  const baseline=await (await fetch(url+'/api/status')).json();
+  assert.equal(baseline.personal_only,false);
+  assert.equal(baseline.beegfs_path,rootPath);
+  assert.equal(baseline.storage_locations.length,5);
+  fixture=freshFixture(baseline);
+  await send('Fetch.enable',{patterns:[{urlPattern:url+'/api/*',requestStage:'Request'}]});
   const navigationStarted=performance.now();
   await send('Page.navigate',{url});
   await until("document.querySelector('#metric-cpus-available .metric-value')?.textContent && !document.querySelector('#metric-cpus-available .metric-value').textContent.includes('—')");
@@ -336,18 +404,16 @@ try {
     'Current jobs must precede availability');
   assert.equal(await evaluate("document.querySelectorAll('#storage-content tbody:first-of-type tr').length >= 5"),true);
   assert.equal(await evaluate("document.querySelector('#beegfs-health-status').textContent"),'Healthy checks');
-  await fs.mkdir('docs/verification',{recursive:true});
   await screenshot('dashboard-desktop');
   await screenshot('dashboard-full',true);
   await checkContrast();
-  const overview=await evaluate("[...document.querySelectorAll('.metric')].map(e=>e.innerText)");
-  console.log(JSON.stringify({overview,bodyWidth:await evaluate('document.body.scrollWidth'),errors,requests:requests.length}));
+  console.log(JSON.stringify({bodyWidth:await evaluate('document.body.scrollWidth'),errors,requests:requests.length}));
   for(const width of [1024,768,320]) {
     await viewport(width,900);
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'),true,`Page overflows at ${width}px`);
   }
   const mobile=await send('Page.captureScreenshot',{format:'png'});
-  await fs.writeFile('docs/verification/dashboard-mobile.png',Buffer.from(mobile.data,'base64'));
+  await fs.writeFile(path.join(results,'dashboard-mobile.png'),Buffer.from(mobile.data,'base64'));
   await viewport(1440,900);
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});
   await checkContrast();
@@ -400,7 +466,6 @@ try {
   assert.deepEqual(errors,[],'Browser console must be clean');
 
   // API fixtures exercise failures without changing a cluster service or the user's browser.
-  const baseline=await (await fetch(`${url}/api/status`)).json();
   fixture=freshFixture(baseline);
   fixture.sections.policy.data={account:fixture.account,partitions:[{name:'gpu',state:['UP'],
     access:'visible ACL permits',qos:'gpu-current'}],
@@ -412,7 +477,6 @@ try {
   fixture.scratch={running:false,error:null,last_attempt_at:new Date().toISOString(),
     reading:{account:fixture.account,path:scratchPath,owner_uid:123,bytes:'50000000000',owned_bytes:'40000000000',
       gaps:3,entries:50,job_id:'7788',node:'cn127',observed_at:new Date().toISOString()}};
-  await send('Fetch.enable',{patterns:[{urlPattern:`${url}/api/*`,requestStage:'Request'}]});
   await send('Page.reload');
   await until("document.querySelector('#account-label')?.textContent.includes('Browser test fixture')");
   await until("document.querySelector('#gpu-combined')?.textContent.includes('22 GPUs per user')");
@@ -463,7 +527,7 @@ try {
     assert.match(personal,/Pending/i);
     assert.match(personal,/Requested/i);
     assert.match(personal,/Resources/);
-    assert(cryosparc.includes('CS-test/J17'));
+    assert(cryosparc.includes('example-run/J17'));
     assert(cryosparc.includes(unsafeJobPath),'Output-derived paths must remain literal text');
     assert.match(cryosparc,/cn002/);
     assert.match(cryosparc,/A100/i);
@@ -475,7 +539,7 @@ try {
     const toggle='#jobs-cryosparc .job-row:first-child summary';
     await click(toggle);
     await until("document.querySelector('#jobs-cryosparc').innerText.includes('/home/fixture-cryosparc')");
-    assert((await jobText('#jobs-cryosparc')).includes('CS-test/J17'),'Opening the launch directory keeps the lab output path visible');
+    assert((await jobText('#jobs-cryosparc')).includes('example-run/J17'),'Opening the launch directory keeps the lab output path visible');
     await click(toggle);
     await until("!document.querySelector('#jobs-cryosparc').innerText.includes('/home/fixture-cryosparc')");
     await click('#node-inventory-summary');
@@ -1257,15 +1321,15 @@ try {
   assert.match(await evaluate("document.querySelector('#usage-accounts').innerText"),/3.0 TiB[\s\S]*2 of 3[\s\S]*\+1.0 GiB[\s\S]*CryoSPARC[\s\S]*—/);
   assert.match(await evaluate("document.querySelector('#project-content').innerText"),/Partial[\s\S]*1.0 GiB/);
   assert.equal(await evaluate("document.querySelector('#project-content').innerText.includes('+1.0 GiB')"),false);
-  assert.equal(await evaluate("document.querySelector('#project-content .folder-link').textContent"),'cryoem/CS-not7-binders/J1');
+  assert.equal(await evaluate("document.querySelector('#project-content .folder-link').textContent"),'projects/alpha/J1');
   assert.equal(await evaluate("document.querySelector('#project-content .usage-totals strong').textContent"),'3.0 TiB');
   assert.match(await evaluate("document.querySelector('#project-content').innerText"),/7-day net/);
   await click('#project-next');
   await until("document.querySelector('#project-content .folder-link')?.textContent.endsWith('/J6')");
   await click('#project-level-1');
-  await until("document.querySelector('#project-content .folder-link')?.textContent==='cryoem'");
+  await until("document.querySelector('#project-content .folder-link')?.textContent==='projects'");
   await click('#project-level-2');
-  await until("document.querySelector('#project-content .folder-link')?.textContent==='cryoem/CS-not7-binders'");
+  await until("document.querySelector('#project-content .folder-link')?.textContent==='projects/alpha'");
   assert.equal(requests.some(r=>r.url.endsWith('/api/folders/scan')),false);
   assert.equal(await showAccountView(),'3.0 TiB');
   assert.match(await evaluate("document.querySelector('#account-owner-reconciliation').textContent"),
@@ -1277,9 +1341,9 @@ try {
   await send('Page.reload');
   await until("document.querySelector('#account-content .account-sector') && Math.abs(document.querySelector('#folders-panel').getBoundingClientRect().top)<12");
   await click('#project-level-2');
-  await until("document.querySelector('#project-content .folder-link')?.textContent==='cryoem/CS-not7-binders'");
+  await until("document.querySelector('#project-content .folder-link')?.textContent==='projects/alpha'");
   await click('#project-content .folder-link');
-  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov/cryoem/CS-not7-binders'");
+  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/example/projects/alpha'");
   await until(folderViewVisible);
   assert.equal(scanRequested(),false,'Selecting a project from the account view must only read saved data');
   await until("document.querySelectorAll('.sunburst-sector').length>0");
@@ -1288,21 +1352,21 @@ try {
   await send('DOM.enable');
   const {root:levelDomRoot}=await send('DOM.getDocument');
   const {nodeId:levelJobNode}=await send('DOM.querySelector',{nodeId:levelDomRoot.nodeId,
-    selector:'path[data-folder-path="/mnt/beegfs/valkov/cryoem/CS-not7-binders/J1"]'});
+    selector:'path[data-folder-path="/mnt/beegfs/example/projects/alpha/J1"]'});
   assert(levelJobNode,'The terminal job sector must remain keyboard selectable');
   await send('DOM.focus',{nodeId:levelJobNode});
   await key('Enter');
-  await until("document.querySelector('#folder-level-summary') && document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov/cryoem/CS-not7-binders/J1'");
+  await until("document.querySelector('#folder-level-summary') && document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/example/projects/alpha/J1'");
   assert.equal(await evaluate("document.querySelectorAll('.sunburst-sector').length"),0,'Level three must not display deeper or synthetic arcs');
   assert.equal(await evaluate("document.querySelector('#folder-level-summary').textContent.includes('35.0 TiB')"),true);
   await click('#folder-up');
-  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov/cryoem/CS-not7-binders' && document.querySelector('.sunburst-sector')");
+  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/example/projects/alpha' && document.querySelector('.sunburst-sector')");
   assert.equal(await evaluate("[...document.querySelectorAll('.sunburst-sector')].every(node=>node.dataset.level==='3')"),true);
-  await click('#folders-content button.folder-link[title="/mnt/beegfs/valkov/cryoem/CS-not7-binders/J1"]');
+  await click('#folders-content button.folder-link[title="/mnt/beegfs/example/projects/alpha/J1"]');
   await until("document.querySelector('#folder-level-summary')");
   assert.equal(await evaluate("document.querySelectorAll('.sunburst-sector').length"),0,'Clicking a terminal table row must respect the same cap');
   await click('.folder-breadcrumbs button:nth-of-type(2)');
-  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov'");
+  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/example'");
   assert.equal(await evaluate("[...document.querySelectorAll('.sunburst-sector')].every(node=>Number(node.dataset.level)>=1 && Number(node.dataset.level)<=3)"),true);
   assert.equal(await evaluate("document.querySelector('#folders-content').textContent.includes('−1.0 TiB')"),true);
   // Fetch interception is enabled above: this button must never reach a real scan endpoint.
@@ -1322,13 +1386,13 @@ try {
   assert.match(await evaluate("document.querySelector('#project-content').innerText"),/7-day net/);
   await send('DOM.enable');
   const {root:domRoot}=await send('DOM.getDocument');
-  const {nodeId:cryoNode}=await send('DOM.querySelector',{nodeId:domRoot.nodeId,selector:'path[data-folder-path="/mnt/beegfs/valkov/cryoem"]'});
-  await send('DOM.focus',{nodeId:cryoNode});
+  const {nodeId:projectNode}=await send('DOM.querySelector',{nodeId:domRoot.nodeId,selector:'path[data-folder-path="/mnt/beegfs/example/projects"]'});
+  await send('DOM.focus',{nodeId:projectNode});
   await key('Enter');
-  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov/cryoem'");
-  assert.equal(await evaluate("document.querySelector('#table-pool-1-folders').textContent.includes('CS-not7-binders')"),true);
+  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/example/projects'");
+  assert.equal(await evaluate("document.querySelector('#table-pool-1-folders').textContent.includes('alpha')"),true);
   await click('#folder-up');
-  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/valkov'");
+  await until("document.querySelector('.folder-full-path').textContent==='/mnt/beegfs/example'");
   holdNextFolderRead=true;
   await click('.folder-breadcrumbs button:nth-of-type(2)');
   for(let i=0;i<40 && !heldFolderResponse;i++) await delay(50);
@@ -1340,7 +1404,7 @@ try {
   assert.equal(await evaluate("document.querySelector('#folder-rank').value"),'changes');
   await send('Fetch.fulfillRequest',{requestId:heldFolderResponse.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(heldFolderResponse.body)).toString('base64')});
   heldFolderResponse=null;
-  await until("document.querySelector('#table-pool-1-folders tbody tr button')?.textContent.startsWith('protein_design')");
+  await until("document.querySelector('#table-pool-1-folders tbody tr button')?.textContent.startsWith('analysis')");
   assert.equal(await evaluate("document.querySelector('#table-pool-1-folders thead').textContent.includes('Previous')"),true);
   folderEstimatedFixture=true;
   await click('.folder-breadcrumbs button:nth-of-type(2)');
@@ -1495,7 +1559,7 @@ try {
   folderEmptyFixture=true;
   await send('Page.reload');
   await until("document.querySelector('#folder-results')?.textContent.includes('starts with an inventory')");
-  await until("document.querySelector('#project-hints')?.textContent.includes('cryoem/<img onerror=alert()>')");
+  await until("document.querySelector('#project-hints')?.textContent.includes('projects/<img onerror=alert()>')");
   assert.equal(await evaluate("document.querySelectorAll('#project-hints img, #project-content .folder-link').length"),0);
   folderEmptyFixture=false;
   folderHistoryFixture=true;
@@ -1674,7 +1738,7 @@ try {
   const unexpectedErrors=errors.filter(error=>!error.includes('net::ERR_CONNECTION_REFUSED'));
   assert.deepEqual(unexpectedErrors,[],'Only the deliberate offline fixture may produce network errors');
   const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,usageRenderMs,folderSummaryMs,
-    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return','background opt-in and due continuation','background stop while waiting and running','hidden-tab authentication race','stop during continuation authentication','verified and cached background measurements','saved owner reconciliation','personal and CryoSPARC job rows','job GPU devices and folder provenance','literal unsafe job names and paths','keyboard job state filters','empty versus unavailable job readings','job readings without node availability','cached and legacy job readings','responsive jobs layout'],
+    fixtures:['first launch','personal profile','optional team, folder and shares','policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return','background opt-in and due continuation','background stop while waiting and running','hidden-tab authentication race','stop during continuation authentication','verified and cached background measurements','saved owner reconciliation','personal and CryoSPARC job rows','job GPU devices and folder provenance','literal unsafe job names and paths','keyboard job state filters','empty versus unavailable job readings','job readings without node availability','cached and legacy job readings','responsive jobs layout'],
     historyFixtures:['92 consecutive personal days','three-month and shorter-range hour totals','weekly and daily buckets','one accessible shared date cursor','keyboard date and synchronized resource detail','cached history after failed refresh','unavailable history remains unknown','successful zero-hour reading','narrow weekly and daily graphics'],
     storageHistoryFixtures:['seven Eastern calendar dates and older reading','range-specific first-to-last growth','independent owner and pool scopes','decreasing service usage','network shares','calendar cursor through missing day','cached source retains measured values','missing series stays unknown','320px storage history'],
     labFixtures:['isolated membership','nonduplicated lab compute and quota totals','independent lab history ranges','keyboard member selection','member jobs and history and storage','zero history versus missing member quota','former storage included without stale compute history','former UID selects its reported pool','all-member reset','responsive recovery'],
@@ -1684,9 +1748,10 @@ try {
     alertReportFixtures:['opt-in and disable','keyboard activation','threshold and banner','deduplication after clearing','legacy daily gaps','CSV download','monthly totals','storage-only former accounts','month selection'],
     requestFixtures:['per-account capacity','RAM limits below a share threshold','threshold changes','full CPU request','running vs completed','stale node inventory'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
-  await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
+  await fs.writeFile(path.join(results,'browser-results.json'),JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));
 } finally {
+  server.stdin.end();
   await send('Target.closeTarget',{targetId},null);
   socket.close();
   if(browser) {

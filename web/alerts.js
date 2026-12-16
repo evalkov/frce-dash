@@ -136,7 +136,7 @@ function controls(settings,options) {
     group('pool','BeeGFS capacity','Alerts at or above this percentage of shared pool space used by all users.',
       select('pool-id','Shared pool',pool.pool,['1','2','3'].map(v=>[v,'Pool '+v])),
       input('percent','Used · %',pool.percent,number(100,0.01))),
-    group('failures','New lab failures','The first complete check sets a baseline. Hourly accounting can detect new failed attempts from the past 24 hours.'),
+    group('failures','New failures','The first complete check sets a baseline. Hourly accounting can detect new failed attempts from the past 24 hours.'),
     group('quiet','Quiet hours','Eastern time, including overnight. Alerts wait until the next fresh check after quiet hours and must still qualify.',
       input('start','From',quiet.start,{type:'time'}),input('end','Until',quiet.end,{type:'time'})),
     el('div',{class:'alert-actions'},

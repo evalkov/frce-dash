@@ -20,7 +20,7 @@ function snapshot(nodes=[node()]) {
 }
 const analyze=(status,changes={},online=true)=>fitAnalysis(status,{...request,...changes},online,NOW);
 
-test('CryoSPARC presets define editable whole-node resource requests',()=>{
+test('GPU presets define editable whole-node resource requests',()=>{
   assert.deepEqual(Object.values(fitPresets).map(({gpus,cpus,memory})=>[gpus,cpus,memory]),
     [[1,8,64],[2,16,128],[4,32,256],[8,64,512]]);
 });

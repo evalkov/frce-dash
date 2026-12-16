@@ -26,7 +26,7 @@ def job(job_id, account, folder):
 
 class SourceTests(unittest.TestCase):
     def setUp(self):
-        self.config = load_config(ROOT / 'config.json')
+        self.config = load_config(ROOT / 'tests/fixtures/config.json')
         self.sources = Sources(self.config)
 
     @patch('frce_dashboard.sources.collect_ssh')
@@ -102,7 +102,7 @@ class SourceTests(unittest.TestCase):
         ssh.return_value = dict(
             nodes=response('', stderr='Nodes unavailable'),
             jobs=response(json.dumps({'jobs':[job(1,'alice','/home/alice'), job(2,'bob','/home/other')]})),
-            cryosparc_jobs=response(json.dumps({'jobs':[job(3,'labsvc','/lab/cryoem/P1/J1'),
+            cryosparc_jobs=response(json.dumps({'jobs':[job(3,'labsvc','/lab/projects/P1/J1'),
                                                        job(4,'labsvc','/lab-private/secret-project')]})))
         with tempfile.TemporaryDirectory() as folder:
             cache = Path(folder)/'cache.json'
@@ -144,7 +144,7 @@ class SourceTests(unittest.TestCase):
         first = '2026-12-09T19:00:00+00:00'
         second = '2026-12-09T19:01:00+00:00'
         third = '2026-12-09T19:02:00+00:00'
-        service = job(3, self.config['service_account'], self.config['beegfs_path']+'/cryoem/P1/J1')
+        service = job(3, self.config['service_account'], self.config['beegfs_path']+'/projects/P1/J1')
         personal = job(1, self.config['account'], '/home/me')
         ssh.return_value = dict(nodes=response('', first, stderr='Unavailable'),
                                 jobs=response('', first, stderr='Queue unavailable'),
@@ -189,7 +189,7 @@ class SourceTests(unittest.TestCase):
         batch['storage_targets'] = response('', at='2026-12-09T20:00:00+00:00', stderr='Management timeout')
         result = restarted('beegfs')
         self.assertEqual(result['data']['pools'][0]['free_bytes'], previous['data']['pools'][0]['free_bytes'])
-        self.assertEqual(len(result['data']['targets']), 165)
+        self.assertEqual(len(result['data']['targets']), 10)
         self.assertEqual(result['data']['health'], 'unknown')
         self.assertEqual(result['data']['checks']['storage_targets']['last_success_at'], '2026-12-09T19:00:00+00:00')
 

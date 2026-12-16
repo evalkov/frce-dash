@@ -11,7 +11,7 @@ from frce_dashboard.service import Dashboard, configuration_id
 from frce_dashboard.sources import Sources
 
 
-CONFIG = dict(load_config(Path(__file__).parents[1]/'config.json'), account='alice',
+CONFIG = dict(load_config(Path(__file__).parents[1] / 'tests/fixtures/config.json'), account='alice',
               service_account='service', lab_group='team', beegfs_path='/lab')
 MEMBERS = [dict(name=name, id=i, label=name) for i, name in enumerate(['alice', 'service'], 1)]
 AT = '2026-03-15T17:00:00+00:00'

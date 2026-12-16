@@ -1,10 +1,10 @@
 import {el} from './ui.js';
 
 const byId=id=>document.getElementById(id);
-const sections={lab:'Usage by account',jobs:'Lab jobs',cluster:'Cluster usage by user',
-  compute:'CPU & GPU availability',history:'Compute history',efficiency:'Lab efficiency',planner:'Resource planner',
+const sections={lab:'Usage by account',jobs:'Jobs',cluster:'Cluster usage by user',
+  compute:'CPU & GPU availability',history:'Compute history',efficiency:'Efficiency',planner:'Resource planner',
   trends:'Storage history',usage:'Pool 1 accounts & folders',pool:'Pool 1 capacity',
-  folders:'Folder explorer',storage:'Network storage',health:'BeeGFS health'};
+  folders:'Pool 1 explorer',storage:'Network storage',health:'BeeGFS health'};
 const pages={layout:'Dashboard',look:'Appearance',defaults:'Defaults',profile:'Profile & lab',
   storage:'Storage',monitor:'Monitoring'};
 const wizard=['profile','storage','defaults'];
@@ -178,14 +178,15 @@ export function initSettings(getToken,getStatus) {
       data.profile.default_partitions=e.target.value.split(/[,\s]+/).filter(Boolean);
     };
     return [title('Opening view'),help('Choose the initial filters. You can still change them while using the dashboard.'),
-      group(choose(prefs,'scope','Jobs and history',{lab:'Whole lab',personal:'My account'}),
+      group(data.profile.lab_group ? choose(prefs,'scope','Jobs and history',{lab:'Whole lab',personal:'My account'}) : null,
         choose(prefs,'gpu','Preferred GPU',Object.fromEntries([...models].map(m=>[m,m==='all'?'All models':m.toUpperCase()])))),
       group(choose(prefs,'range','Compute & account history',ranges),
         choose(prefs,'storage_range','Storage history',{'24h':'24 hours',...ranges})),
       partitions,help('Separate partition names with commas. These select the availability view.'),
       check('pref-auto','Start with auto-refresh on',prefs.auto_refresh,on=>{prefs.auto_refresh=on;}),
       first ? el('div',{class:'settings-note'},'Ready to connect as ',el('strong',{},data.profile.account),
-        ' · ',data.profile.lab_name,el('br'),data.profile.beegfs_path) : null];
+        data.profile.lab_group ? ' · '+data.profile.lab_name : '',
+        data.profile.beegfs_path ? [el('br'),data.profile.beegfs_path] : null) : null];
   }
   async function detect() {
     lock(true);
@@ -195,64 +196,62 @@ export function initSettings(getToken,getStatus) {
       const same=found.profile.account===data.profile.account;
       if(!same) {
         Object.assign(data,found);
-        data.originalGroup=found.profile.lab_group;
         applyAppearance(data.preferences);
       } else {
         data.groups=found.groups;
-        data.locations=found.locations;
         data.profile.home=found.profile.home;
         data.profile.scratch=found.profile.scratch;
       }
-      if(!data.profile.lab_group && found.groups.length===1) data.profile.lab_group=found.groups[0];
-      if(!data.profile.lab_name && data.profile.beegfs_path) {
-        const name=data.profile.beegfs_path.split('/').pop();
-        data.profile.lab_name=name.charAt(0).toUpperCase()+name.slice(1)+' lab';
-      }
+      if(data.profile.lab_group && !found.groups.includes(data.profile.lab_group)) changeGroup('');
       detected=true;
       show('profile');
     } catch(error) {
       message.textContent=error.message+' Check your VPN and SSH aliases, then try again.';
     } finally {lock(false);}
   }
+  function changeGroup(name) {
+    Object.assign(data.profile,{lab_group:name,lab_name:name,service_account:'',beegfs_path:''});
+    data.former_members=[];
+  }
   function profile() {
     const p=data.profile;
-    const groups=data.groups || [];
-    const groupInput=groups.length ? choose(p,'lab_group','FRCE group',
-      Object.fromEntries([['','Choose a group'],...groups.map(name=>[name,name])])) :
-      field(p,'lab_group','FRCE group',{placeholder:'Detect your groups'});
-    groupInput.querySelector('input,select').addEventListener('change',()=>{
-      if(p.lab_group!==data.originalGroup && data.former_members.length) {
-        data.former_members=[];
-        show('profile');
-        message.textContent='Review former members for the new group. The previous list was removed from this draft.';
-      }
+    const groups=data.groups || (p.lab_group ? [p.lab_group] : []);
+    const groupInput=choose(p,'lab_group','FRCE group (optional)',
+      Object.fromEntries([['','My account only'],...groups.map(name=>[name,name])]));
+    const select=groupInput.querySelector('select');
+    select.disabled=!detected || !groups.length;
+    select.addEventListener('change',()=>{
+      changeGroup(select.value);
+      show('profile');
+      byId('pref-lab_group').focus();
     });
     const login=el('div',{class:'login-card'},
       el('div',{},el('strong',{},p.account || 'FRCE login'),
         help((detected ? 'Verified on ' : 'SSH hosts · ')+data.hosts.compute+' and '+data.hosts.storage)),
       button('detect-profile',detected?'Detect again':'Detect account',detect));
-    if(!p.account) return [title('Connect to FRCE'),help('Use your existing SSH setup to find your account, groups and directories. No passwords are stored.'),login];
+    if(!p.account) return [title('Connect to FRCE'),help('Use your SSH setup to verify your login on both hosts. No passwords are stored.'),login];
     return [title('Profile & lab'),login,
-      help(first ? 'Confirm your lab group and folder before continuing.' :
-        'To switch users, connect both SSH aliases to the new account, then detect it here.'),
-      group(field(p,'lab_name','Lab display name',{placeholder:'Lab name'}),groupInput),
-      field(p,'service_account','CryoSPARC service account',{placeholder:'Leave blank if your lab has none'}),
-      help('If your lab shares an account, enter it here to limit its jobs to the lab folder.'),
-      field(p,'beegfs_path','Lab folder on BeeGFS',{placeholder:'/mnt/beegfs/lab'}),
-      el('details',{class:'settings-former'},el('summary',{},'Former members · storage only'),
-        help('Enter the FRCE login and, if available, the verified numeric UID.'),
-        rows(data.former_members,'member',[['name','Login'],['id','UID',{type:'number',min:1}],['label','Name']],64))];
+      help(detected ? 'Continue with your account, or choose a group to include lab jobs and storage.' :
+        'Use Detect account to change groups. To switch logins, update both SSH aliases first.'),
+      group(groupInput,p.lab_group ? field(p,'lab_name','Lab display name') : null),
+      field(p,'beegfs_path','BeeGFS folder (optional)',{placeholder:'/mnt/beegfs/your-folder'}),
+      help('Add a folder to enable the folder explorer. You can come back to this later.'),
+      p.lab_group ? [
+        field(p,'service_account','CryoSPARC service account (optional)'),
+        help('A service account needs a BeeGFS folder so only jobs linked to that folder are included.'),
+        el('details',{class:'settings-former'},el('summary',{},'Former members · storage only'),
+          help('Enter the FRCE login and, if available, the verified numeric UID.'),
+          rows(data.former_members,'member',[['name','Login'],['id','UID',{type:'number',min:1}],['label','Name']],64))
+      ] : null];
   }
   function storage() {
     const p=data.profile;
-    const addable=(data.locations || []).filter(r=>!p.shares.some(m=>m.path===r.path));
+    const paths=[['Home',p.home],['Scratch',p.scratch],['BeeGFS',p.beegfs_path]];
     return [title('Storage locations'),help('Personal directories follow the verified login.'),
-      el('dl',{class:'profile-paths'},[['Home',p.home],['Scratch',p.scratch],['BeeGFS',p.beegfs_path]].map(([label,path])=>
+      el('dl',{class:'profile-paths'},paths.filter(([,path])=>path).map(([label,path])=>
         [el('dt',{},label),el('dd',{},path)])),
-      title('Other network shares'),help('Add a display name and an absolute path under /mnt.'),
-      rows(p.shares,'share',[['label','Name'],['path','Path']],12),
-      addable.length ? el('details',{},el('summary',{},'Detected shares'),addable.map(r=>
-        button(null,'Add '+r.label,()=>{p.shares.push({label:r.label,path:r.path});show('storage');}))) : null];
+      title('Network shares (optional)'),help('Add a display name and a path under /mnt for each share you use.'),
+      rows(p.shares,'share',[['label','Name'],['path','Path']],12)];
   }
   function monitor() {
     const p=data.profile, c=p.cadence, t=p.capacity_thresholds;
@@ -316,7 +315,6 @@ export function initSettings(getToken,getStatus) {
     lock(true);
     try {
       data=await api();
-      data.originalGroup=data.profile.lab_group;
       first=data.setup;
       show(first?'profile':'layout');
       if(first) await detect();
@@ -327,9 +325,12 @@ export function initSettings(getToken,getStatus) {
   }
   apply.onclick=async()=>{
     const p=data.profile;
-    if(!p.account || !p.lab_name || !p.lab_group || !p.beegfs_path || (data.groups && !data.groups.includes(p.lab_group))) {
+    if(!p.account || (p.lab_group && (!p.lab_name || (data.groups && !data.groups.includes(p.lab_group)))) ||
+       (p.service_account && (!p.lab_group || !p.beegfs_path))) {
       show('profile');
-      message.textContent='Choose a verified group and enter a lab name and BeeGFS folder.';
+      message.textContent=!p.account ? 'Detect your FRCE login.' :
+        p.service_account && !p.beegfs_path ? 'Enter a BeeGFS folder or remove the service account.' :
+        'Choose a verified group and enter a display name.';
       return;
     }
     if(first && selected!==wizard.at(-1)) {

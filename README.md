@@ -1,6 +1,6 @@
 # FRCE dashboard
 
-Check your lab’s jobs, find free GPUs, and see how much storage is left.
+Check your jobs, find available GPUs, and see how much storage is left.
 The dashboard runs on your Mac using your FRCE login.
 
 > **GPU utilization statistics are unavailable.** If a job is allocated two
@@ -11,8 +11,7 @@ The dashboard runs on your Mac using your FRCE login.
 
 ## Install on macOS
 
-You’ll need Git, Python 3.11 or newer, and SSH access to this GitHub repository.
-Your FRCE login is separate.
+You’ll need Git, Python 3.11 or newer, and an FRCE account.
 
 ### Check your FRCE login
 
@@ -85,19 +84,27 @@ see [FRCE’s SSH key guide](https://ncifrederick.cancer.gov/staff/FRCE/Document
 
 ### Download and open
 
+On GitHub, click **Code** and copy the repository URL. In Terminal, go to
+the folder where you want to install the dashboard and replace
+`REPOSITORY_URL` below with the URL you copied.
+
 ```sh
-git clone git@github.com:evalkov/frce-dash.git ~/Developer/frce-dash
-cd ~/Developer/frce-dash
+git clone REPOSITORY_URL frce-dash
+cd frce-dash
 ./"Open FRCE Dashboard.command"
 ```
 
 ## First launch
 
-1. In **Profile & lab**, confirm your lab name, FRCE group, and folder under
-   `/mnt/beegfs/`. Leave **CryoSPARC service account** blank unless your lab shares one.
-2. In **Storage**, check your home and scratch folders. Add any network shares
-   you use under `/mnt/`.
-3. In **Defaults**, choose **Whole lab** or **My account**, then click **Open dashboard**.
+1. Check the login shown in **Profile & lab**. Keep **My account only** to
+   get started. To see lab jobs, choose your FRCE group.
+2. In **Storage**, check your home and scratch folders. Add any network
+   shares you use, or leave the list empty.
+3. Review **Defaults** and click **Open dashboard**.
+
+To explore folder sizes, add your folder under `/mnt/beegfs/` in
+**Profile & lab**. If your lab uses a shared CryoSPARC account, enter it
+there too. The dashboard uses the folder to identify your lab’s jobs.
 
 ## Settings
 
@@ -113,6 +120,6 @@ Click the gear next to **Refresh**, make your changes, then click **Save changes
 | Monitoring | Refresh intervals, low-space warnings, and [daily scratch checks](docs/guide.md#daily-personal-scratch-estimate) |
 
 Your settings stay on your Mac in `~/Library/Application Support/FRCE Dashboard/`.
-You can leave `config.json` alone.
+The repository contains only shared FRCE defaults. Leave `config.json` as it is.
 
 [Full dashboard guide](docs/guide.md) · [Troubleshooting](docs/guide.md#configuration-and-troubleshooting)

@@ -282,7 +282,7 @@ export function renderCluster(status,refreshStamps) {
       el('p',{class:'help cluster-explanation'},
         'Running allocations across all users, including all service account jobs. Pending arrays can share a queue record. ',
         data?.cluster?.other_records ? count(data.cluster.other_records)+' other job states excluded cluster-wide. ' : '',
-        'Each node is counted once. Changing the partition here leaves lab jobs and availability filters unchanged.'),
+        'Each node is counted once. Changing the partition here leaves jobs and availability filters unchanged.'),
       partitions(model)));
   if(opened && panel.querySelector('#cluster-breakdown')) panel.querySelector('#cluster-breakdown').open=true;
   inspect('');

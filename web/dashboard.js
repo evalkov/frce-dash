@@ -27,14 +27,15 @@ function render(resetAccount=false) {
   if (!view) {
     const prefs=status.preferences || {};
     view={partitions:new Set(status.default_partitions), model:preferredGpu(status), jobs:'all', focus:'',
-      period:prefs.range || '3m', personal:prefs.scope==='personal'};
+      period:prefs.range || '3m', personal:status.personal_only || prefs.scope==='personal'};
     byId('auto-refresh').checked=prefs.auto_refresh!==false;
     applyLayout(prefs);
   }
   byId('lab-name').textContent=labName(status);
   byId('usage-root').textContent=labRoot(status);
   byId('usage-service').textContent=hasService(status) ? ', including CryoSPARC' : '';
-  setFolderScope(status);
+  if(labRoot(status)) setFolderScope(status);
+  byId('lab-efficiency-title').textContent=status.personal_only ? 'My efficiency' : 'Lab efficiency';
   const opened = [...document.querySelectorAll('details[open]')].map(d => d.id);
   const focused = document.activeElement?.id;
   const scroll = window.scrollY;
@@ -53,7 +54,7 @@ function render(resetAccount=false) {
   const {pool, own} = poolSummary(status);
   const secondary = text => el('span',{class:'metric-unit'},text);
   byId('overview').replaceChildren(
-    metric('Lab jobs', jobs ? [count(jobs.active),secondary(' active')] : '—',
+    metric(status.personal_only ? 'My jobs' : 'Lab jobs', jobs ? [count(jobs.active),secondary(' active')] : '—',
       jobs ? `${count(jobs.pending)} pending · ${count(jobs.cpus)} CPUs · ${count(jobs.gpus)} GPUs` : 'Check each account below', '#jobs-panel', 'jobs'),
     ...['cpu','gpu'].map(key=>{
       const resource=summary?.[key];
@@ -75,7 +76,7 @@ function render(resetAccount=false) {
   const account=member?.name || (model.rows.length ? 'Whole lab' : status.account);
   byId('history-title').textContent=member?.owner || !model.rows.length ? 'My compute history' :
     member ? member.label+' · compute history' : 'Lab compute history';
-  byId('history-picker').replaceChildren(...(model.rows.length ? [accountPicker('history-account',model,member,select)] : []));
+  byId('history-picker').replaceChildren(...(!status.personal_only && model.rows.length ? [accountPicker('history-account',model,member,select)] : []));
   renderHistory(displayedHistory,account,status);
   renderLabEfficiency(status,serviceOnline);
   renderPlanner(status,serviceOnline);
@@ -269,7 +270,7 @@ const initialHash=location.hash;
 // Cached panels and the folder controls should work even if the SSH refresh
 // session is still connecting. Fresh installations start only the setup wizard.
 const cached=document.documentElement.hasAttribute('data-setup') ? null :
-  readStatus().then(startFolders).catch(disconnected);
+  readStatus().then(()=>{if(labRoot(status)) return startFolders();}).catch(disconnected);
 const firstRender=Promise.all([cached,refresh(true,true)]);
 if(['#account-sunburst','#folders-panel','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
   // The initial readings expand the panels above the browser's fragment target.

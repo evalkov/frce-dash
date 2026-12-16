@@ -13,6 +13,11 @@ const sum=values=>values.length && values.every(v=>v!=null) ? values.reduce((a,b
 function roster(status) {
   const {compute,quotas,lab_history}=status.sections;
   const live=compute.data?.lab?.members;
+  if(status.personal_only) {
+    const owner=live?.find(m=>m.name===status.account);
+    const quota=pools.map(n=>quotas.data?.pools?.[n]?.you).find(q=>q?.name===status.account);
+    return [{name:status.account,label:status.account,id:owner?.id ?? quota?.id,owner:true,service:false}];
+  }
   const history=(lab_history?.data?.members || []).filter(m=>!m.former);
   const reports=pools.flatMap(n=>quotas.data?.['members_'+n]?.members || []);
   // The queue roster wins over older snapshots. Only quota reports can add
@@ -35,9 +40,10 @@ function roster(status) {
 
 function storage(status,member,pool,dates) {
   const report=status.sections.quotas.data?.['members_'+pool];
-  const row=report?.rows?.find(r=>same(member,r));
+  const own=status.sections.quotas.data?.pools?.[pool]?.you;
+  const row=status.personal_only ? (same(member,own) ? own : null) : report?.rows?.find(r=>same(member,r));
   const series=storageSeries(poolSamples(status,status.storage_history,pool,member),dates);
-  const used=row ? BigInt(row.used_bytes) : null;
+  const used=row?.used_bytes!=null ? BigInt(row.used_bytes) : null;
   // A retained chart may predate an omitted or changed quota reading.
   const change=row && series.last?.used_bytes===row.used_bytes ? series.change : null;
   return {used,change,from:series.first?.first_at};
@@ -84,12 +90,12 @@ export function labModel(status,range='3m') {
       return {used,change,from:series.first?.first_at,reported:known.length};
     })
   };
-  return {rows,storageRows,totals,measured:measured.length,range,first};
+  return {rows,storageRows,totals,personalOnly:status.personal_only,measured:measured.length,range,first};
 }
 
 export function chartHistory(status,model,member) {
   const {history,lab_history:lab}=status.sections;
-  if(!model.rows.length || member?.owner) return history;
+  if(model.personalOnly || !model.rows.length || member?.owner) return history;
   if(member) return {...lab,data:member.reading};
   const inputs=model.rows.flatMap(row=>row.reading ? [row.reading] : []);
   if(!inputs.length) return {...lab,data:null};
@@ -123,7 +129,7 @@ export function chartHistory(status,model,member) {
 }
 
 export function accountPicker(id,model,member,onSelect) {
-  if(!model.rows.length) return null;
+  if(model.personalOnly || !model.rows.length) return null;
   const select=el('select',{id,'aria-label':'Account for jobs and history',onchange:e=>onSelect(e.target.value)},
     el('option',{value:''},'Whole lab'),model.rows.map(r=>
       el('option',{value:r.name},r.label+(r.owner ? ' · you' : ''))));
@@ -163,18 +169,18 @@ function memberTable(model,view,select) {
       all ? null : item.owner ? el('small',{},'You') :
         item.service ? el('small',{},'Service') : null);
     return el('tr',{class:(all ? 'lab-total ' : '')+(active ? 'lab-selected' : '')},
-      el('th',{scope:'row'},button),
+      el('th',{scope:'row'},model.personalOnly ? item.label : button),
       fields.map(k=>el('td',{class:item.jobs?.[k] ? 'lab-busy' : 'lab-idle'},count(item.jobs?.[k]))),
       hourCell(item,'gpu',gpuPeak,all),hourCell(item,'cpu',cpuPeak,all),
       item.pools.map((v,i)=>poolCell(v,i,all)));
   }
   const headings=['Account','Active','Pending','GPUs','CPUs','GPU-hours','CPU-hours','Pool 1 · SSD','Pool 2 · Capacity'];
-  return el('div',{id:'lab-table',class:'table-scroll',tabindex:0,role:'region','aria-label':'Lab usage by account'},
+  return el('div',{id:'lab-table',class:'table-scroll',tabindex:0,role:'region','aria-label':'Usage by account'},
     el('table',{},el('thead',{},
       el('tr',{},el('th',{}),el('th',{colSpan:4,scope:'colgroup'},'Live jobs'),
         el('th',{colSpan:2,scope:'colgroup'},'Compute hours'),el('th',{colSpan:2,scope:'colgroup'},'BeeGFS usage & change')),
       el('tr',{},headings.map(title=>el('th',{scope:'col'},title)))),
-      el('tbody',{},row(totals,true),rows.map(item=>row(item)))));
+      el('tbody',{},model.personalOnly ? null : row(totals,true),rows.map(item=>row(item)))));
 }
 
 export function renderLab(status,model,view,rerender,select) {
@@ -186,13 +192,13 @@ export function renderLab(status,model,view,rerender,select) {
     [['jobs','Live jobs'],['hours','Hours'],['storage','Storage']].map(([key,title])=>
       el('button',{type:'button',id:'lab-columns-'+key,'aria-controls':'lab-table','aria-pressed':String(columns===key),
         onclick:()=>{view.labColumns=key;rerender();}},title)));
-  const controls=el('div',{class:'job-options',role:'group','aria-label':'Lab summary period'},
+  const controls=el('div',{class:'job-options',role:'group','aria-label':'Account summary period'},
     [['7d','7 days'],['30d','30 days'],['3m','3 months']].map(([key,title])=>
       el('button',{type:'button',id:'lab-'+key,'aria-pressed':String(view.period===key),
         onclick:()=>{view.period=key;rerender();}},title)));
   const heading=el('div',{class:'panel-heading'},
     el('div',{},el('h2',{id:'lab-title'},'Usage by account'),
-      !n ? el('p',{class:'help'},'Waiting for the FRCE group roster.') :
+      model.personalOnly ? null : !n ? el('p',{class:'help'},'Waiting for the FRCE group roster.') :
         focused ? el('nav',{class:'lab-selection','aria-label':'Selected account details'},el('strong',{},focused.label),
           el('a',{href:'#jobs-panel'},'Jobs'),el('a',{href:'#history-panel'},'Compute history'),el('a',{href:'#trends-panel'},'Storage history')) :
           el('p',{class:'help'},'Select an account to filter jobs and history.')),
@@ -202,7 +208,7 @@ export function renderLab(status,model,view,rerender,select) {
     (p.change!=null ? ' · change since '+startDate(p.from) : ''));
   const excluded=hasService(status) && status.sections.lab_history?.data?.excluded_records;
   const reported=model.rows.filter(r=>r.reading?.allocations>0).length;
-  const historyCoverage=model.measured<n ? `Partial history · ${model.measured} of ${n} accounts checked for this period. ` :
+  const historyCoverage=model.personalOnly ? 'Compute history is unavailable for this period.' : model.measured<n ? `Partial history · ${model.measured} of ${n} accounts checked for this period. ` :
     `Slurm returned allocations for ${reported} of ${n} accounts over three months. `;
   return el('div',{'data-columns':columns},heading,
     memberTable(model,view,select),
@@ -212,9 +218,10 @@ export function renderLab(status,model,view,rerender,select) {
       model.measured<n ? el('span',{class:'warning-text'},historyCoverage) : null,
       el('details',{id:'lab-notes'},el('summary',{id:'lab-notes-summary'},'Coverage & check times'),
         el('div',{id:'lab-stamp'}),
+        model.personalOnly ? el('p',{},'Your jobs across all partitions. Pool usage counts files you own across each pool.') :
         el('p',{},`${n-model.rows.filter(r=>r.service).length} current members${model.rows.some(r=>r.service) ? ' and 1 service account' : ''} across all partitions. `,
           'Bars compare accounts with the highest hours in each column. A dash means data is unavailable.'),
-        el('p',{},model.measured<n ? '' : historyCoverage,
+        model.personalOnly ? null : el('p',{},model.measured<n ? '' : historyCoverage,
           excluded ? `Excluded ${count(excluded)} CryoSPARC records without a verified lab folder. ` : '',
           'Pool totals count all files owned by reporting accounts. Changes compare the same accounts. Individual histories may start earlier.'))));
 }
@@ -225,7 +232,7 @@ export function updateLabAge(status,online) {
   const {compute,quotas,lab_history,history}=status.sections;
   const members=roster(status).filter(m=>!m.former);
   const reads=[['Jobs',compute,['jobs',...(hasService(status) ? ['cryosparc_jobs'] : []),...(members.some(m=>!m.owner && !m.service) ? ['lab_jobs'] : [])]],
-    ['Storage',quotas,['members_1','members_2']],['Personal history',history],
+    ['Storage',quotas,status.personal_only ? ['users_1','users_2'] : ['members_1','members_2']],['Personal history',history],
     ...(members.some(m=>!m.owner) ? [['Lab history',lab_history]] : [])];
   const tags=reads.map(([title,section,keys])=>{
     const checks=keys?.map(k=>section?.data?.checks?.[k]);

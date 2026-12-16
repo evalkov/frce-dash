@@ -122,7 +122,7 @@ def atomic_json(path: Path, data: dict) -> None:
 def with_former_members(config, path):
     """Apply a private, group-specific list without changing storage cache identity."""
     local = path.with_name('former-members.local.json')
-    if not local.is_file():
+    if not config.get('account') or not local.is_file():
         return config
     payload = json.loads(local.read_text())
     if payload.get('group') != config['lab_group'] or payload.get('account') != config['account']:
@@ -137,20 +137,34 @@ def load_config(path: Path) -> dict:
 
 
 def validate_config(config: dict) -> dict:
-    hosts = [*config['hosts'].values(), *(row['host'] for row in config['locations'])]
+    # The shared file contains site settings only. A configured installation
+    # also has an explicit account and a set of private storage locations.
+    template = 'account' not in config
+    if template and set(config) != {'hosts', 'default_partitions', 'beegfs_config', 'pool_labels',
+                                    'cadence', 'capacity_thresholds'}:
+        raise ValueError('Use only site settings until a profile is configured')
+    if set(config['hosts']) != {'compute', 'storage'}:
+        raise ValueError('Configure the compute and storage SSH aliases')
+    locations = [] if template else config['locations']
+    hosts = [*config['hosts'].values(), *(row['host'] for row in locations)]
     if any(not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.@-]{0,199}', host) for host in hosts):
         raise ValueError('SSH hosts must be plain configured aliases, not options or commands')
-    for key in ('account', 'service_account', 'lab_group'):
-        if key == 'service_account' and config[key] == '':
-            continue
-        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]*', config[key]):
-            raise ValueError(f'Invalid {key}')
-    if config['service_account'] == config['account']:
-        raise ValueError('Use a distinct service account or leave it empty')
-    paths = [config['beegfs_config'], config['beegfs_path'], *(r['path'] for r in config['locations'])]
+    paths = [config['beegfs_config'], *(r['path'] for r in locations)]
+    if not template:
+        for key in ('account', 'service_account', 'lab_group'):
+            if key != 'account' and config[key] == '':
+                continue
+            if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]*', config[key]):
+                raise ValueError(f'Invalid {key}')
+        if config['service_account'] == config['account']:
+            raise ValueError('Use a distinct service account or leave it empty')
+        if config['service_account'] and (not config['lab_group'] or not config['beegfs_path']):
+            raise ValueError('A shared service account needs a lab group and BeeGFS folder')
+        if config['beegfs_path'] != '':
+            paths.append(config['beegfs_path'])
     if any(not path.startswith('/') or any(c in path for c in '\n\r\0') for path in paths):
         raise ValueError('Locations must be absolute paths without control characters')
-    ids = [r['id'] for r in config['locations']]
+    ids = [r['id'] for r in locations]
     if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-z0-9_-]+', key) for key in ids):
         raise ValueError('Location IDs must be unique simple identifiers')
     if set(config['cadence']) != {'compute', 'policy', 'beegfs', 'quotas', 'filesystems'}:

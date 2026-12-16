@@ -8,3 +8,13 @@ __pycache__/
 docs/verification-raw/
 node_modules/
 former-members.local.json
+
+# Local profiles, collected data, and browser captures
+config.local.json
+profiles-*.json
+frce-status*.json
+latest*.json
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+docs/verification/

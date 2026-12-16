@@ -5,7 +5,7 @@ from pathlib import Path
 from frce_dashboard.folder_index import FolderIndex, file_uid
 
 
-ROOT='/mnt/beegfs/valkov'
+ROOT='/mnt/beegfs/example'
 
 
 def entry(name, size=100, identity=None):

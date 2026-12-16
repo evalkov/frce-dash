@@ -101,16 +101,19 @@ class Sources:
                              management=['--listnodes', '--nodetype=management', '--reachable', '--reachretries=1', '--reachtimeout=500'],
                              mirrors=['--listmirrorgroups', '--nodetype=storage'])
             return [(key, base + args) for key, args in arguments.items()] + [
-                ('mount', probe_argv(self.config['beegfs_path'], account, quota=False))]
+                ('mount', probe_argv(self.config['beegfs_path'] or '/mnt/beegfs', account, quota=False))]
         if group == 'quotas':
             commands = []
             users = ','.join(configured_users(self.config))
             for pool in (1, 2):
                 prefix = base + ['--getquota', f'--storagepoolid={pool}']
-                commands.extend([(f'users_{pool}', prefix + ['--uid', '--list', users, '--csv']),
-                                 (f'group_{pool}', prefix + ['--gid', self.config['lab_group'], '--csv'])])
-            commands.extend((f'members_{pool}', member_probe_argv(self.config, base, pool)) for pool in (1, 2))
-            commands.append(('project_hints', project_hints_argv(self.config['beegfs_path'])))
+                commands.append((f'users_{pool}', prefix + ['--uid', '--list', users, '--csv']))
+                if self.config['lab_group']:
+                    commands.append((f'group_{pool}', prefix + ['--gid', self.config['lab_group'], '--csv']))
+            if self.config['lab_group']:
+                commands.extend((f'members_{pool}', member_probe_argv(self.config, base, pool)) for pool in (1, 2))
+            if self.config['beegfs_path']:
+                commands.append(('project_hints', project_hints_argv(self.config['beegfs_path'])))
             return commands
         raise ValueError('Unknown collector')
 

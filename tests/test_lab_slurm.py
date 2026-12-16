@@ -17,7 +17,7 @@ MEMBERS = [dict(name=name, id=i, label=name) for i, name in enumerate(['alice', 
 FORMER = dict(CONFIG, former_members=[dict(name='past', id=27, label='Former Member'),
                                     dict(name='old', id=28, slurm_account='old'),
                                     dict(name='missing', id=None, label='missing'),
-                                    dict(name='bob', id=11, label='Nora Gibes')])
+                                    dict(name='bob', id=11, label='Alex Example')])
 
 
 def payload(stdout, members=MEMBERS):
@@ -25,7 +25,7 @@ def payload(stdout, members=MEMBERS):
 
 
 def line(db, name, elapsed=370, work='/home/other', output='', error=''):
-    return (f'{db}|56021268|{name}|COMPLETED|1797438990|1797439360|{elapsed}|48|'
+    return (f'{db}|12345|{name}|COMPLETED|1797438990|1797439360|{elapsed}|48|'
             f'cpu=48,gres/gpu:l40s=4,gres/gpu=4|{work}|{output}|{error}')
 
 
@@ -35,7 +35,7 @@ class LabSlurmTests(unittest.TestCase):
             if name == 'carol':
                 raise KeyError(name)
             return SimpleNamespace(pw_name=name, pw_uid={'alice':10, 'bob':11, 'service':13}[name],
-                                   pw_gecos='Gibes, Nora (Institution) [C],Room 003,private@example.org' if name=='bob'
+                                   pw_gecos='Example, Alex (Institution) [C],Room 003,private@example.org' if name=='bob'
                                    else 'Private <private@example.org>')
         with patch('sys.argv', ['-c', *argv[4:]]), \
                 patch('grp.getgrnam', return_value=SimpleNamespace(gr_mem=names)) as group, \
@@ -55,7 +55,7 @@ class LabSlurmTests(unittest.TestCase):
         self.assertNotIn('private', text)
         self.assertNotIn('Room', text)
         result = normalize_lab_queue(text, CONFIG)
-        self.assertEqual(result['members'][1], dict(name='bob', id=11, label='Nora Gibes'))
+        self.assertEqual(result['members'][1], dict(name='bob', id=11, label='Alex Example'))
         self.assertEqual(result['members'][2], dict(name='carol', id=None, label='carol'))
         self.assertEqual([(r['account'],r['id'],r['rows']) for r in result['accounts']],
                          [('bob',11,[]), ('carol',None,[])])
@@ -92,7 +92,7 @@ class LabSlurmTests(unittest.TestCase):
         self.assertEqual((idle['allocations'],idle['records']), (0,1))
         self.assertEqual((service['allocations'],service['records']), (3,3))
         self.assertEqual(service['days'][-1]['gpu_seconds'], 370*4*3)
-        for private in ('/lab', '/home', '56021268'):
+        for private in ('/lab', '/home', '12345'):
             self.assertNotIn(private, repr(result))
 
     def test_empty_history_retains_each_member_including_service(self):
@@ -118,7 +118,7 @@ class LabSlurmTests(unittest.TestCase):
                 normalize_lab_history(payload(text),CONFIG,AT)
 
     def test_raw_count_excludes_steps_and_out_of_window_jobs_but_counts_zero_duration(self):
-        raw = [line(1,'bob',elapsed=0), line(2,'bob').replace('56021268','56021268.batch'),
+        raw = [line(1,'bob',elapsed=0), line(2,'bob').replace('12345','12345.batch'),
                line(3,'bob').replace('1797438990|1797439360', '1000|1370')]
         result = normalize_lab_history(payload('\n'.join(raw)),CONFIG,AT)
         self.assertEqual(result['accounts'][0]['records'], 1)

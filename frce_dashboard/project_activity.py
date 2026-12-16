@@ -18,18 +18,10 @@ def _checkpoint(db, scan_id):
     return scan, json.loads(scan['details'] or '{}')
 
 
-def _projects(db, scan, root):
-    # Use dirs_children(scan,parent) to read exactly two levels. The cryoem
-    # parent would duplicate its projects, so omit it and its direct files.
-    cryo = root + '/cryoem'
-    return {row['path']: row for row in db.execute(
-        'SELECT path,bytes,recent FROM dirs WHERE scan=? AND parent IN (?,?) AND path!=?',
-        (scan, root, cryo, cryo))}
-
-
 def _folders(db, scan, root, level):
     if level is None:
-        return _projects(db, scan, root), {}
+        return {row['path']: row for row in db.execute(
+            'SELECT path,bytes,recent FROM dirs WHERE scan=? AND parent=?', (scan, root))}, {}
     # CROSS JOIN keeps SQLite probing dirs_children by (scan,parent) for
     # each parent. Deeper files are already included in each folder's bytes.
     levels = db.execute("""
@@ -66,7 +58,7 @@ def _blocked(scan, evidence, root, level):
         if path == root:
             return {root}
         parts = path[len(root)+1:].split('/', 3)
-        depth = level or (2 if parts[0] == 'cryoem' else 1)
+        depth = level or 1
         blocked.add(root + '/' + '/'.join(parts[:depth]))
     return blocked
 

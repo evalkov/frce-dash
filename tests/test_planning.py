@@ -14,7 +14,7 @@ from frce_dashboard.service import Dashboard
 from frce_dashboard.sources import Sources
 
 
-CONFIG = dict(load_config(Path(__file__).parents[1]/'config.json'), account='alice',
+CONFIG = dict(load_config(Path(__file__).parents[1] / 'tests/fixtures/config.json'), account='alice',
               service_account='service', lab_group='team', beegfs_path='/lab',
               former_members=[dict(name='former', id=888)])
 MEMBERS = [dict(name=name, id=i, label=name) for i, name in enumerate(['alice', 'bob', 'service'], 1)]

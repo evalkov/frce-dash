@@ -89,6 +89,6 @@ export function renderFailures(status,online) {
     el('button',{type:'button',id:'failures-'+key,onclick:()=>show(key)},label));
   show(period);
   return el('section',{id:'failures-panel','aria-labelledby':'failures-title'},
-    el('div',{class:'failures-heading'},el('h3',{id:'failures-title'},'Lab job failures'),
+    el('div',{class:'failures-heading'},el('h3',{id:'failures-title'},status.personal_only ? 'My job failures' : 'Lab job failures'),
       el('div',{class:'job-options',role:'group','aria-label':'Failure period'},buttons)),body);
 }

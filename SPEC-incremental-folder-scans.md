@@ -1,13 +1,8 @@
-# Spec Delta: Daily incremental folder updates
-
-Status: implemented and verified; the existing legacy scan is allowed to finish
-before the next scheduled update initializes the production index.
-
-Date: 14 December 2026
+# Incremental folder updates
 
 ## Objective
 
-Reduce repeated BeeGFS scanning for the whole Valkov lab, including CryoSPARC,
+Reduce repeated BeeGFS scanning under the configured root
 by retaining a reusable index. Perform incremental daily updates and a full
 verification approximately weekly. Preserve a clear distinction between fresh
 measurements and estimates that reuse previously verified file placement.
@@ -17,20 +12,10 @@ This changes the collection and retention behavior in
 Python standard-library implementation, frontend conventions, account routing,
 read-only access, and testing commands are inherited.
 
-## Current behavior and evidence
+## Why the index is local
 
-- Each daily scan reruns the recursive native Pool 1 finder. The installed
-  finder supports placement, owner, and size filters; its help exposes no
-  changed-since filter. Filtering output alone would not avoid traversal.
-- The current SQLite history retains directory aggregates for 30 days and
-  deletes temporary per-file records after each scan. Those aggregates cannot
-  support an incremental file index or identify all existing directories.
-- At 16:04 UTC the first scan had processed 42 of 107 groups in 43 minutes.
-  It remained active in `cryoem/CS-not7-binders` during this investigation.
-- The transfer account's PATH exposes no `bee-index`, `bee-update`, `bee-query`,
-  or BeeGFS event-listener command. Its client configuration has no explicit
-  `sysFileEventLogMask` entry. This does not establish the configuration of
-  other nodes or rule out an administrator-operated index elsewhere.
+- Directory aggregates cannot identify which files need to be rechecked.
+  Keep per-entry metadata in a private, resumable local index.
 - BeeGFS 7.4.7 provides modification events, but complete coverage requires
   configuration across clients and metadata servers, listeners, and handling
   dropped/missed events. No such feed is configured for this dashboard.
@@ -40,7 +25,7 @@ read-only access, and testing commands are inherited.
   contents are unchanged. Existing Pool 1 files need individual metadata checks.
   [Linux inode timestamps](https://man7.org/linux/man-pages/man7/inode.7.html).
 
-## Approved behavior
+## Behavior
 
 1. Keep a private, versioned local index of directory identities, hierarchy,
    timestamps, and observed entries, plus Pool 1 file identities, paths,
@@ -71,7 +56,7 @@ read-only access, and testing commands are inherited.
    unfinished bootstrap/reconciliation can continue without repeatedly scanning
    only the first groups. Distinguish each scope's actual observation interval;
    observations made on different days are not a single fresh snapshot.
-   Approved extension, 15 December 2026: a time-limited unfinished index resumes
+   A time-limited unfinished index resumes
    in another two-hour batch after a one-minute pause while the dashboard is
    visible with both automatic controls enabled. The backend enforces that
    delay; the visible page initiates continuation. Explicit cancellation,
@@ -110,21 +95,10 @@ speedup is promised before a representative benchmark.
   `node --test tests/ui.test.mjs tests/folders.test.mjs`, and the existing Chrome
   harness pointed at the updated local service.
 
-Implemented in the folder collector/history modules in `frce_dashboard/`,
-`web/folders.js`, related tests, and the README. See the
-[verification record](docs/verification/incremental-folders.md) for test results,
-bounded live benchmarks, and limits on runtime conclusions.
+See [storage and folder checks](docs/verification.md#storage-and-folders).
 
-## Boundaries and open choice
+## Boundaries
 
-The proposed change is local indexing and read-only collection. It does not
-enable cluster event logging, install a daemon, submit Slurm jobs, alter remote
-permissions, or broaden the lab root. Integrating an administrator-provided
-event feed or index would be a separate approach once access and coverage are
-verified.
-
-The user approved the accuracy/performance tradeoff: **daily incremental
-estimates plus weekly full verification**, rather than a freshly traversed,
-placement-verified inventory on every day. If every daily result must be fully
-verified, an available complete change feed or continued full verification is
-required instead.
+Indexing uses read-only queries under the configured root. It requires no
+cluster event logging, remote agents, or changes to permissions. An
+incremental result is an estimate until placement has been verified again.

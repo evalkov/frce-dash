@@ -1,8 +1,7 @@
-# Spec: FRCE compute and storage dashboard — V1
+# FRCE compute and storage dashboard
 
-Status: **Approved by the user on 9 December 2026; implemented. Final verification is recorded in [docs/verification.md](docs/verification.md).**
-
-This spec and the accompanying [plan](tasks/plan.md) are one review package, as requested. [Research and verified observations](docs/research.md) support the choices below. Numeric research readings are examples from 9 December 2026, not configured dashboard values.
+See [source notes](docs/research.md), the [implementation plan](tasks/plan.md)
+and [verification guide](docs/verification.md).
 
 ## Objective
 
@@ -14,14 +13,19 @@ Build a personal HTML dashboard that answers, within a few seconds of opening it
 4. What is my Pool 1 SSD usage and quota state, and how much Pool 1 space is free across all users?
 5. Are BeeGFS targets and metadata reporting healthy states, and how recent are these observations?
 
-## Proposed defaults and scope
+## Defaults and scope
 
-- Open on this Mac using a launcher and a local web page. A small Python service obtains current readings over the existing `frce` and `frce-xfer` SSH aliases. The user approved this delivery default.
-- Treat `valkove2` as “you.” Show CryoSPARC ownership and the lab group separately, with clear labels. Resolve account IDs dynamically.
-- Start compute at `norm` and `gpu`, matching the supplied script. Offer discovered partitions in a filter, with access restrictions visible. Totals always state their selected scope.
-- “Usage” in V1 means **Slurm resource allocation**. CPU execution percentages and GPU hardware utilization require a telemetry source and are not inferred from allocations.
-- Monitor the verified storage locations below. Configuration can add other host/path pairs without changing presentation code.
-- Keep collection read-only. One page, no database or mandatory frontend framework, and no cluster-side daemon.
+- Open a loopback web page on the user's Mac. Use the local SSH aliases
+  `frce` and `frce-xfer` for read-only status queries.
+- Verify the same login and UID on both hosts. Start with that account.
+  Only a group returned by both hosts can enable the lab views.
+- Store account settings, optional folders, network mounts, and former
+  members in private local profiles. Keep the shared configuration free of
+  identities, aliases for personal folders, and site-specific project data.
+- Start compute at `norm` and `gpu`. Offer discovered partitions and label
+  the selected scope. GPU figures measure Slurm allocation. GPU utilization
+  statistics are unavailable.
+- Keep the frontend build-free. Use local SQLite databases for history.
 
 ## Design contract
 
@@ -40,7 +44,7 @@ The screen's job is daily capacity assessment. Its primary action is **Refresh**
 Proposed desktop arrangement:
 
 ```text
-FRCE / valkove2                         Checked …  Auto: on  [Refresh]
+FRCE / <login>                          Checked …  Auto: on  [Refresh]
 CPU allocation | GPU allocation | Maintenance CPU / GPU | SSD overview
 Attention: meaningful issues, or a compact last-check status
 ┌──────────────────────────────────┬────────────────────────────────┐
@@ -61,7 +65,7 @@ Follow the system light/dark preference. Keep normal text at least 14–16 px, u
 
 ### F1. Compute allocation and maintenance
 
-- Collect nodes once using the observed Slurm 24.11.1 JSON interface. Key records by unique node name, preserving partition membership, raw state flags, reason, configured/effective CPUs, allocated CPUs/memory, GPU resources, and observation time.
+- Collect nodes once using the Slurm JSON interface. Key records by unique node name, preserving partition membership, raw state flags, reason, configured/effective CPUs, allocated CPUs/memory, GPU resources, and observation time.
 - Split the maintenance headline into GPU-capable nodes and CPU-only nodes within the selected unique-node inventory. A node with a positive configured GPU count belongs to the former; do not count it again in the latter. Partition rows retain their own clearly labeled scopes and are not summed into a cluster total.
 - Show total, idle, mixed, fully allocated, maintenance, other drained, down/failing, reserved/planned, other unavailable, and unknown node counts as applicable. Preserve raw flags in detail. Use one primary category per node for a reconciling count; show overlapping properties as labeled badges.
 - A maintenance classification requires a `MAINT` flag or an unavailable/drained state with an explicit maintenance reason. Initially recognize `maint` and reasons beginning with `maintenance`; retain/configure additional site conventions. Do not classify all drains as maintenance. Maintenance can coexist with running jobs.
@@ -75,15 +79,10 @@ Follow the system light/dark preference. Keep normal text at least 14–16 px, u
 
 ### F2. Storage at configured locations
 
-Initial inventory:
-
-| Label | SSH alias | Path | Display scope |
-| --- | --- | --- | --- |
-| FRCE home | `frce-xfer` | `/home/valkove2` | Server-reported filesystem/export and available quota |
-| BeeGFS lab | `frce-xfer` | `/mnt/beegfs/valkov` | Whole mount plus separate Pool 1/2 views |
-| Shared scratch | `frce-xfer` | `/scratch/cluster_scratch/valkove2` | NFS export; aliases `~/data` and `~/scratch` |
-| Cryo-EM share | `frce-xfer` | `/mnt/RBL-MRRD-CryoEM` | NFS export; alias `~/cryoem`; root write access not granted when checked |
-| Transfer-host local scratch | `frce-xfer` | `/scratch/local` | This host's local filesystem only |
+A new profile includes the home directory reported by FRCE and shared
+scratch derived from the verified login. Users can add a BeeGFS folder
+and individual network shares using Settings. Read each location through
+the storage SSH alias. Skip unconfigured paths and group probes.
 
 - For each location show access host, backing server/export, mount, total/used/available bytes as reported, usage bar, available inode information, quota status, access observation, and timestamp.
 - Keep **reported filesystem free**, **your quota headroom**, and **your usage** distinct. Missing quota reporting yields “Quota unavailable”; it never turns the filesystem's free space into a guaranteed personal allowance.
@@ -98,7 +97,7 @@ Make this a first-class panel, visible without opening details:
 
 - **Shared Pool 1:** target-derived total, used, available space, percent used, count of reporting/expected targets, and least-free target. “All users” means shared aggregate capacity; no per-user leaderboard is required.
 - **You:** UID-owned Pool 1 usage, reported byte/chunk limits, and finite quota headroom when available. If unlimited is reported, display “No finite quota reported; free space is shared” next to shared capacity.
-- **Lab and CryoSPARC:** show separate GID/UID measurements under explicit labels. They overlap; no sum of these scopes is permitted.
+- **Optional lab and CryoSPARC scopes** show separate GID/UID measurements under explicit labels. They overlap; no sum of these scopes is permitted.
 - Query Pool 2 by the same method for context. An empty Pool 3 is “No targets,” not a failure or an invented zero-capacity percentage.
 - Discover target membership from BeeGFS. `df /mnt/beegfs` and directory stripe defaults cannot measure Pool 1 occupancy.
 - When finite applicable limits are known, display their remaining space separately. Any calculated “available under known limits” is at most the minimum of shared usable capacity and applicable quota headrooms, with a bounded estimate label. Incomplete limit coverage must be disclosed; do not advertise an exact writable allowance.
@@ -133,7 +132,8 @@ Browser HTML/CSS/JS  →  local Python service on 127.0.0.1
                         latest local snapshot
 ```
 
-Use Python 3.11+ standard library and plain HTML/CSS/JavaScript. Remote helpers run in Python isolated mode to avoid the documented `PYTHONPATH` contamination. Feed a fixed, reviewed probe helper over SSH; no remote installation is needed. Keep original `cluster_status_v2.py` as a reference and retain its existing behavior.
+Use Python 3.11+ standard library and plain HTML/CSS/JavaScript. Run fixed
+remote helpers over SSH. No remote software installation is required.
 
 The local service serves only dashboard assets and fixed status/refresh endpoints. It accepts predefined collector IDs, never a browser-supplied shell command or arbitrary remote path. Use subprocess argument arrays, configured/validated SSH aliases and paths, strict host-key checking, and noninteractive SSH. Bind only to loopback; restrict Host/Origin and use a session token for refresh. Render remote labels/reasons as text. No SSH credentials enter HTML, JSON snapshots, or source control.
 
@@ -142,7 +142,7 @@ A proposed section contract:
 ```json
 {
   "schema_version": 1,
-  "account": "valkove2",
+  "account": "example_user",
   "sections": {
     "compute": {
       "collection_state": "ok | partial | error | unavailable",
@@ -164,7 +164,7 @@ The strings above describe field choices, not literal production readings. Keep 
 ```text
 frce_dashboard/         Python CLI, collector runner, domain adapters, local server
 web/                   index.html, dashboard.css, dashboard.js
-config.json            Account, hosts, locations, cadence and display thresholds
+config.json            Shared SSH aliases, cadence, partitions and thresholds
 Open FRCE Dashboard.command
 tests/                 Parser, arithmetic, timeout/cache and server tests; fixtures
 docs/                  Research, setup and verification notes
@@ -176,9 +176,8 @@ tasks/todo.md          Acceptance checklist
 Implemented command-line interfaces (the double-click launcher is the normal entry point):
 
 ```sh
-cd /Users/valkove2/Developer/frce-dash
-python3 -m frce_dashboard collect --config config.json --output /tmp/frce-status.json
-python3 -m frce_dashboard serve --config config.json --host 127.0.0.1 --port 8765 --open
+python3 -m frce_dashboard collect --config config.json --output "$HOME/frce-status.json"
+python3 -m frce_dashboard serve --config config.json --port 8765 --open
 python3 -m unittest discover -s tests -v
 python3 -m compileall -q frce_dashboard
 ```
@@ -187,7 +186,7 @@ No frontend build step or runtime package installation is planned. Use typed, sm
 
 ## Verification and acceptance
 
-Use standard-library unit tests with captured, sanitized command fixtures and purpose-built fault fixtures. Focus on behavior that can mislead the user:
+Use standard-library unit tests with synthetic command fixtures and purpose-built fault fixtures. Focus on behavior that can mislead the user:
 
 1. The default page shows CPU/GPU allocation, maintenance, Pool 1 personal/shared capacity, storage locations, and BeeGFS health without changing tabs.
 2. CPU/GPU inventory reconciles to unique nodes in the selected scope. Composite maintenance states retain their running allocations and never contribute unused candidate resources.
@@ -197,21 +196,13 @@ Use standard-library unit tests with captured, sanitized command fixtures and pu
 6. A failed remote command or malformed response cannot produce false zero usage or a healthy badge. Successful-but-diagnostic quota responses are tested.
 7. Independent timeouts, repeated refresh coalescing, stale-cache preservation, and reconnection are verified without submitting jobs or changing storage.
 8. A read-only live comparison matches Slurm counts and quota bytes at their recorded sample times, and rounded target capacities within source precision.
-9. Browser verification covers load, refreshing, cached/offline, partial failure, empty and permission states; keyboard navigation; 320/768/1024/1440 px; and no console errors. Save representative screenshots during implementation.
+9. Browser verification covers load, refreshing, cached/offline, partial failure, empty and permission states; keyboard navigation; 320/768/1024/1440 px; and no console errors. Keep screenshots and reports outside the checkout.
 10. Cached status content renders promptly (target under one second locally); a failed status collector is reported within its 30-second deadline without holding other panels. The separate folder inventory has its own controls and budget. No commands on every compute node occur.
 
-## Boundaries and deferred scope
+## Boundaries
 
-- **Always:** preserve source timestamps, raw state meaning, ownership scope, units, and partial failures; verify against installed versions and keep the cluster integration read-only.
-- **Ask first:** review this package before implementation; resolve later changes to public/shared hosting, persistent remote services, or monitoring software installation as scope changes. V1 needs none of those deployment changes.
-- **Never:** modify jobs, migrate data, change quotas or permissions, expose SSH credentials, run directory scans beyond the approved bounded lab inventory, or overwrite the original script or unrelated files.
-
-Deferred: hardware CPU/GPU utilization, I/O performance history, storage forecasts, notifications, arbitrary per-directory size scans, job submission/cancellation, migrations, and an all-user ownership leaderboard. Each requires additional data, cost, or behavior beyond the requested current overview.
-
-## Approved defaults and future configuration
-
-1. **Where to open it:** approved Mac launcher/local service. A cluster-hosted service through an SSH tunnel or a regenerated portable snapshot would change delivery, but not the metric definitions.
-2. **Additional locations:** the verified FRCE inventory is above. Add any other requested hosts or paths, such as quietbox or leave01d, once their intended scope is known.
-3. **Meaning of “me”:** approved personal account as the headline, with lab and CryoSPARC scopes visibly separate.
-
-The user's explicit approval authorized implementation of these defaults. Additional hosts or a public/shared deployment remain separate scope decisions.
+Status checks leave cluster jobs, quotas, permissions, and files unchanged.
+The optional daily scratch estimate submits a bounded measurement through
+Slurm only after the user enables it. Folder inventory stays inside the
+configured root and requires a separate action. If access fails, show the
+gap and preserve the original observation date.

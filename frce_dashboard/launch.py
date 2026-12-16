@@ -10,7 +10,7 @@ import time
 import webbrowser
 
 from .settings import Profiles
-from .service import APP_ID, configuration_id, project_build
+from .service import APP_ID, project_build
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,8 +69,8 @@ def ensure_service(config_path: Path, first_port: int = 8765, open_browser: bool
     if not 1024 <= first_port <= 65535:
         raise ValueError('Launcher port must be between 1024 and 65535')
     config_path = config_path.resolve()
-    config = Profiles(config_path, cache_path or CACHE_DIR/'latest.json').config
-    config_id, build_id = configuration_id(config), project_build()
+    profiles = Profiles(config_path, cache_path or CACHE_DIR/'latest.json')
+    config_id, build_id = profiles.launch_id, project_build()
     url, port = find_service(config_id, build_id, first_port)
     if not url:
         if port is None:

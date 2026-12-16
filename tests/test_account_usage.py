@@ -23,7 +23,7 @@ class AccountSummaryTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.config = load_config(Path(__file__).resolve().parents[1] / 'config.json')
+        self.config = load_config(Path(__file__).resolve().parents[1] / 'tests/fixtures/config.json')
         self.path = Path(self.tmp.name) / 'latest.json'
 
     def refresh(self, result):

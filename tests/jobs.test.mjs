@@ -9,9 +9,11 @@ const pending={id:7,state:'PENDING',cpus:40,gpus:4,gpu_types:{a100:4},pending:tr
 const group={cpus:6,gpus:2,running_records:1,pending_records:1,rows:[pending,active]};
 
 test('summary keeps requests separate from assigned resources and preserves incomplete data',()=>{
-  assert.deepEqual(jobOverview({own:group,cryosparc:group}),{active:2,pending:2,cpus:12,gpus:4});
-  assert.equal(jobOverview({own:group}),null);
-  assert.equal(jobOverview({own:group,cryosparc:{...group,cpus:null}}).cpus,null);
+  const shared={account:'owner',service_account:'worker'};
+  assert.deepEqual(jobOverview({own:group,cryosparc:group},shared),{active:2,pending:2,cpus:12,gpus:4});
+  assert.equal(jobOverview({own:group},shared),null);
+  assert.deepEqual(jobOverview({own:group}),{active:1,pending:1,cpus:6,gpus:2});
+  assert.equal(jobOverview({own:group,cryosparc:{...group,cpus:null}},shared).cpus,null);
   assert.deepEqual(jobRows(group,'all'),[active,pending]);
   assert.deepEqual(jobRows(group,'pending'),[pending]);
   assert.deepEqual(jobRows(group,'active'),[active]);

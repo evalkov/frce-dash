@@ -56,7 +56,7 @@ def _remote(include_owner=False):
 
     try:
         direct = accounts.split(',')
-        names = sorted(set(grp.getgrnam(group).gr_mem) | set(direct))
+        names = direct if group == '-' else sorted(set(grp.getgrnam(group).gr_mem) | set(direct))
         validate_names(names)
         members = [_member(name) for name in names]
         # Queues already cover direct accounts. Accounting only has a separate owner query.
@@ -80,10 +80,14 @@ def _remote(include_owner=False):
 def _argv(config, accounting=(), *, include_owner=False):
     accounts = configured_users(config)
     validate_names(accounts)
-    validate_names([config['lab_group']])
+    group = config['lab_group']
+    if group != '':
+        validate_names([group])
+    elif config['service_account']:
+        raise ValueError('A shared service account needs a lab group')
     code = 'import json, re\n' + '\n'.join(inspect.getsource(fn) for fn in
                                             (validate_names, _safe_label, _member, _remote)) + f'\n_remote({include_owner!r})'
-    return ['python3', '-I', '-c', code, config['lab_group'], ','.join(accounts), *accounting]
+    return ['python3', '-I', '-c', code, group or '-', ','.join(accounts), *accounting]
 
 
 def lab_queue_argv(config):
@@ -108,6 +112,8 @@ def _response(text, config, history):
     validate_names(names)
     direct = configured_users(config)
     validate_names(direct)
+    if not config['lab_group'] and names != [config['account']]:
+        raise ValueError('Unexpected account in personal report')
     if not set(direct).issubset(names):
         raise ValueError('Missing configured accounts')
     excluded = direct[:1] if history else direct
@@ -141,11 +147,19 @@ def normalize_lab_queue(text, config):
     return dict(members=members, accounts=accounts)
 
 
-def normalize_lab_history(text, config, observed_at):
-    members, selected, stdout = _response(text, config, history=True)
+def service_root(config):
+    # Only shared-account jobs need evidence of a particular project directory.
+    if config['beegfs_path'] == '' and not config['service_account']:
+        return None
     root = _absolute_path(config['beegfs_path'])
     if not root or root == '/':
         raise ValueError('Expected a lab directory')
+    return root
+
+
+def normalize_lab_history(text, config, observed_at):
+    members, selected, stdout = _response(text, config, history=True)
+    root = service_root(config)
     groups = {name: [] for name in selected}
     now = datetime.fromisoformat(observed_at.replace('Z', '+00:00'))
     beginning = _midnight(_window(config['account'], now)[0]).timestamp()

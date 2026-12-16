@@ -87,10 +87,10 @@ class PriorityTests(unittest.TestCase):
         self.files('eligible',[90])
         self.assertEqual(self.paths(self.queue()),['/lab/eligible'])
 
-    def test_oldest_work_recent_descendants_cryoem_and_large_branches_share_each_batch(self):
+    def test_oldest_work_recent_descendants_nested_projects_and_large_branches_share_each_batch(self):
         self.add(['old'+str(i) for i in range(50)])
-        self.add(['hot','cryoem','cryoem/one','cryoem/two','z','y','x','w'], pending=False)
-        for branch in ('hot','cryoem/one','cryoem/two','z','y','x','w'):
+        self.add(['hot','projects','projects/one','projects/two','z','y','x','w'], pending=False)
+        for branch in ('hot','projects/one','projects/two','z','y','x','w'):
             self.add([branch+'/file'+str(i) for i in range(80 if len(branch)==1 else 25)])
         queue = self.queue(['/lab/hot'])
         paths = self.paths(queue)
@@ -98,7 +98,7 @@ class PriorityTests(unittest.TestCase):
         self.assertEqual(len(set(paths)), 32)
         self.assertTrue({'/lab/old'+str(i) for i in range(8)} <= set(paths))
         self.assertIn('/lab/hot', paths)
-        for branch in ('hot','cryoem/one','cryoem/two','z','y','x','w'):
+        for branch in ('hot','projects/one','projects/two','z','y','x','w'):
             self.assertTrue(any(path.startswith('/lab/'+branch+'/') for path in paths), branch)
         for path in paths:
             self.index.fail(path, 'Unavailable')
@@ -121,11 +121,11 @@ class PriorityTests(unittest.TestCase):
         self.assertNotIn('/lab/a%_x/wrong',paths)
         self.assertNotIn('/lab/abc/wrong',paths)
 
-    def test_unexplored_cryoem_project_roots_are_scheduled_before_their_children_exist(self):
+    def test_unexplored_nested_project_roots_are_scheduled_before_their_children_exist(self):
         self.add(['old'+str(i) for i in range(60)])
-        self.add(['cryoem'], pending=False)
-        self.add(['cryoem/project'])
-        self.assertIn('/lab/cryoem/project', self.paths(self.queue()))
+        self.add(['projects'], pending=False)
+        self.add(['projects/project'])
+        self.assertIn('/lab/projects/project', self.paths(self.queue()))
 
     def test_slow_head_is_still_included_but_cannot_always_block_a_restarted_worker(self):
         self.add(['item'+str(i) for i in range(40)])

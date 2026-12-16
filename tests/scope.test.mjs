@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {labName,labRoot,hasService,profileKey,preferredGpu,preferredRange} from '../web/scope.js';
 
-test('legacy defaults are centralized and explicit profiles supply their own scope',()=>{
-  assert.equal(labName(),'Valkov lab');
-  assert.equal(labRoot(),'/mnt/beegfs/valkov');
-  assert.equal(hasService(),true);
+test('missing profiles expose no folder or service and explicit profiles supply their own scope',()=>{
+  assert.equal(labName(),'My account');
+  assert.equal(labRoot(),'');
+  assert.equal(hasService(),false);
   const status={lab_name:'Example lab',beegfs_path:'/mnt/beegfs/example/',account:'me',service_account:'',profile_id:'one',config_id:'config'};
   assert.equal(labName(status),'Example lab');
   assert.equal(labRoot(status),'/mnt/beegfs/example');

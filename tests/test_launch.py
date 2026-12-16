@@ -12,12 +12,30 @@ from frce_dashboard.launch import ensure_service, find_service, service_identity
 from frce_dashboard.collector import load_config, with_former_members
 from frce_dashboard.server import create_server, run_server
 from frce_dashboard.service import Dashboard
+from frce_dashboard.settings import LocalDashboard, Profiles
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class LaunchTests(unittest.TestCase):
+    def test_setup_cannot_reuse_a_different_installations_private_profile(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        cache = root / 'latest.json'
+        first, second = root/'a.json', root/'b.json'
+        for location in (first, second):
+            location.write_bytes((ROOT/'config.json').read_bytes())
+
+        def identity(path, cache_path=cache):
+            dashboard = LocalDashboard(Profiles(path, cache_path))
+            self.addCleanup(dashboard.close)
+            self.assertTrue(dashboard.profiles.setup)
+            return dashboard.identity['config_id']
+
+        self.assertEqual(identity(first), identity(first))
+        self.assertNotEqual(identity(first), identity(second))
+        self.assertNotEqual(identity(first), identity(first, root/'alternate.json'))
+
     @patch('frce_dashboard.launch.service_identity')
     def test_spillover_after_ten_old_builds_and_reuse_at_end_of_range(self, identify):
         old = dict(app_id='frce-dashboard-v1', config_id='lab', build_id='old')
@@ -37,7 +55,7 @@ class LaunchTests(unittest.TestCase):
     def test_identity_discovery_does_not_count_as_activity_or_copy_the_status(self):
         with tempfile.TemporaryDirectory() as directory:
             clock = Mock(return_value=10)
-            dashboard = Dashboard(load_config(ROOT / 'config.json'), Path(directory) / 'cache.json', clock=clock)
+            dashboard = Dashboard(load_config(ROOT / 'tests/fixtures/config.json'), Path(directory) / 'cache.json', clock=clock)
             self.addCleanup(dashboard.close)
             status = dashboard.snapshot()
             expected = {key:status[key] for key in ('app_id', 'config_id', 'build_id')}
@@ -59,7 +77,7 @@ class LaunchTests(unittest.TestCase):
     def test_existing_matching_service_is_reused_without_spawning(self):
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / 'config.json'
-            config_path.write_bytes((ROOT / 'config.json').read_bytes())
+            config_path.write_bytes((ROOT / 'tests/fixtures/config.json').read_bytes())
             config = load_config(config_path)
             local = config_path.with_name('former-members.local.json')
             local.write_text(json.dumps(dict(account=config['account'], group=config['lab_group'],
@@ -95,7 +113,7 @@ class LaunchTests(unittest.TestCase):
 
     def test_idle_service_exits_but_recent_browser_reads_keep_it_alive(self):
         with tempfile.TemporaryDirectory() as directory:
-            dashboard = Dashboard(load_config(ROOT / 'config.json'), Path(directory) / 'cache.json')
+            dashboard = Dashboard(load_config(ROOT / 'tests/fixtures/config.json'), Path(directory) / 'cache.json')
             server = create_server(dashboard, 0)
             thread = threading.Thread(target=run_server, args=(server, dashboard, 0.35), daemon=True)
             thread.start()

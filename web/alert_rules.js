@@ -119,10 +119,10 @@ function failureReading(status,online,now) {
   const compute=status.sections?.compute;
   const roster=sources(compute,['lab_jobs'],online,now);
   if(!roster || !Array.isArray(compute.data?.lab?.members) || !compute.data.lab.members.length)
-    return unavailable('Failure alert paused until the current lab roster is verified.');
+    return unavailable('Failure alert paused until the current accounts are verified.');
   let model;
-  try {model=labModel(status);} catch {return unavailable('Lab failure readings are incomplete.');}
-  if(!model.rows.length) return unavailable('Current lab failure readings are unavailable.');
+  try {model=labModel(status);} catch {return unavailable('Failure readings are incomplete.');}
+  if(!model.rows.length) return unavailable('Current failure readings are unavailable.');
   const accounts=[], marks={roster:roster.lab_jobs};
   for(const member of model.rows) {
     const section=status.sections[member.owner ? 'history' : 'lab_history'];
@@ -170,9 +170,9 @@ function publicReading(reading) {
 }
 function event(rule,state,reading,now,deferred,count) {
   state.sequence++;
-  const title={gpu:'Matching GPU resources',pool:'Shared pool threshold reached',failures:'New lab failures'}[rule];
+  const title={gpu:'Matching GPU resources',pool:'Shared pool threshold reached',failures:'New failures'}[rule];
   return {id:`${rule}-${opaque(state.spec)}-${now}-${state.sequence}`,rule,at:new Date(now).toISOString(),observed_at:reading.observed_at,
-    title,message:rule==='failures' ? `${count} newly observed failed lab attempt${count===1 ? '' : 's'} in the last 24 hours.` : reading.message,
+    title,message:rule==='failures' ? `${count} newly observed failed attempt${count===1 ? '' : 's'} in the last 24 hours.` : reading.message,
     deferred,...(rule==='failures' ? {count} : {})};
 }
 

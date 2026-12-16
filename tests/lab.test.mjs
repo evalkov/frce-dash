@@ -36,7 +36,7 @@ test('even cached former account records stay out of jobs, compute totals and hi
   assert.deepEqual(model.rows.map(r=>r.name),['me','service','current']);
   assert.equal(model.measured,3);
   assert.deepEqual(model.totals.jobs,{running_records:6,pending_records:3,gpus:6,cpus:12});
-  assert.deepEqual(jobOverview(status.sections.compute.data),{active:6,pending:3,gpus:6,cpus:12});
+  assert.deepEqual(jobOverview(status.sections.compute.data,status),{active:6,pending:3,gpus:6,cpus:12});
   assert.equal(model.totals.cpu,84);
   assert.equal(model.totals.gpu,42);
   const chart=chartHistory(status,model);
@@ -130,4 +130,25 @@ test('owner-only profiles do not need service or lab-history readings for comple
   assert.equal(model.totals.jobs.gpus,1);
   assert.equal(chartHistory(status,model).collection_state,'ok');
   assert.equal(chartHistory(status,model).data.coverage,'');
+});
+
+test('personal dashboards show only the verified owner, even before the queue loads',()=>{
+  const status=fixture();
+  status.personal_only=true;
+  status.service_account='';
+  const quotas=status.sections.quotas.data;
+  quotas.pools[1]={you:quotas.members_1.rows[0]};
+  delete quotas.members_1;
+  delete quotas.members_2;
+  const model=labModel(status);
+  assert.deepEqual(model.rows.map(r=>r.name),['me']);
+  assert.equal(model.rows[0].pools[0].used,size);
+  assert.equal(chartHistory(status,model),status.sections.history);
+  assert.equal(jobOverview(status.sections.compute.data,status).active,1);
+  status.sections.compute.data=null;
+  const [owner]=labModel(status).storageRows;
+  assert.equal(owner.pools[0].used,size);
+  assert.equal(owner.pools[1].change,4n);
+  quotas.pools[2].you={name:'someone-else',id:5,used_bytes:'123'};
+  assert.equal(labModel(status).storageRows[0].pools[1].used,null);
 });

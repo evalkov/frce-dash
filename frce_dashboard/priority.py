@@ -32,7 +32,6 @@ class PriorityQueue:
 
     def __init__(self, index, hints=()):
         self.index = index
-        self.cryo = index.root + '/cryoem'
         self.hints = []
         self.seeds = {}
         for path in hints:
@@ -70,18 +69,17 @@ class PriorityQueue:
                 SELECT path FROM directories d WHERE path=? AND checked_at<?
                 AND NOT EXISTS (SELECT 1 FROM errors WHERE path=d.path)""",
                 ((path, cutoff) for path in [*self.seeds, *self.owners]))
-            # Partition by lab branch, splitting cryoem into projects. Counts
-            # use disjoint ranges of the pending(path) covering index once.
-            for row in db.execute('SELECT path,parent FROM directories WHERE parent IN (?,?)',
-                                  (index.root, self.cryo)):
+            # Rank both top-level branches and their immediate children. These
+            # counts may overlap, but the final batch selects each path once.
+            for row in db.execute('''SELECT path,parent FROM directories WHERE parent=?
+                                     OR parent IN (SELECT path FROM directories WHERE parent=?)''',
+                                  (index.root, index.root)):
                 path = row['path']
-                if path == self.cryo:
-                    continue
                 count = db.execute("""
                     SELECT COUNT(*) + EXISTS(SELECT 1 FROM pending WHERE path=?)
                     FROM pending WHERE path>=? AND path<?""", (path, path+'/', path+'0')).fetchone()[0]
                 if count:
-                    target = self.projects if row['parent'] == self.cryo else self.branches
+                    target = self.branches if row['parent'] == index.root else self.projects
                     target[path] = count
             self.last_id = db.execute('SELECT IFNULL(MAX(id),0) FROM pending').fetchone()[0]
             # A very large directory can exhaust an entire worker budget. Keep
@@ -102,10 +100,9 @@ class PriorityQueue:
         if path == self.index.root:
             return
         parts = path[len(self.index.root)+1:].split('/', 2)
-        cryo = parts[0] == 'cryoem'
-        level = 2 if cryo else 1
-        if len(parts) >= level:
-            counts = self.projects if cryo else self.branches
+        for level, counts in enumerate((self.branches, self.projects), start=1):
+            if len(parts) < level:
+                break
             key = self.index.root + '/' + '/'.join(parts[:level])
             counts[key] += change
             if counts[key] <= 0:
@@ -147,9 +144,9 @@ class PriorityQueue:
             recent = (path for path in self.seeds if path in live)
             owners = (path for path in self.owners if path in live)
             active = self._groups(db, self.hints)
-            cryo = self._groups(db, [p for p, _ in self.projects.most_common(4)], self.projects)
+            nested = self._groups(db, [p for p, _ in self.projects.most_common(4)], self.projects)
             large = self._groups(db, [p for p, _ in self.branches.most_common(4)], self.branches)
-            groups = (recent, active, cryo, large, owners)
+            groups = (recent, active, nested, large, owners)
             for group, quota in zip(groups, (4, 4, 4, 4, OWNERS)):
                 target = len(chosen) + quota
                 for path in group:

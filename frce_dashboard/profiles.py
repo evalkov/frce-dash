@@ -19,17 +19,20 @@ _LIMITS = {'critical_free_percent', 'warning_free_percent'}
 
 
 def _lab_name(path):
+    if not path:
+        return ''
     name = path.rstrip('/').split('/')[-1]
     return name[:1].upper() + name[1:] + ' lab'
 
 
 def profile_values(config):
     """Return the form fields only. SSH aliases and the fixed local mount stay server-side."""
-    locations = {r['id']: r for r in config['locations']}
-    return dict({k: deepcopy(config[k]) for k in _EDITABLE},
-                lab_name=config.get('lab_name') or _lab_name(config['beegfs_path']),
-                home=locations['home']['path'], scratch=locations['scratch']['path'],
-                shares=[dict(label=r['label'], path=r['path']) for r in config['locations']
+    locations = {r['id']: r for r in config.get('locations', [])}
+    return dict({key: deepcopy(config.get(key, '')) for key in _EDITABLE},
+                lab_name=config.get('lab_name') or _lab_name(config.get('beegfs_path')),
+                home=locations.get('home', {}).get('path', ''),
+                scratch=locations.get('scratch', {}).get('path', ''),
+                shares=[dict(label=r['label'], path=r['path']) for r in locations.values()
                         if r['id'] not in _FIXED])
 
 
@@ -51,7 +54,7 @@ def _path(value):
 def _shares(config, shares):
     if not isinstance(shares, list) or len(shares)>12:
         raise ValueError('Specify up to 12 additional network shares')
-    known = {r['path']: r for r in config['locations'] if r['id'] not in _FIXED}
+    known = {r['path']: r for r in config.get('locations', []) if r['id'] not in _FIXED}
     seen = set()
     for item in shares:
         if not isinstance(item, dict) or set(item) != {'label','path'}:
@@ -76,19 +79,25 @@ def build_profile(config, values, *, discovered=None):
         raise ValueError('Unexpected or missing profile fields')
     account, group, service = (values[k] for k in ('account','lab_group','service_account'))
     validate_names([account] if service=='' else [account,service])
-    validate_names([group])
-    home, scratch, root = (_path(values[k]) for k in ('home','scratch','beegfs_path'))
-    fixed = {r['id']: deepcopy(r) for r in config['locations'] if r['id'] in _FIXED}
+    if group != '':
+        validate_names([group])
+    home, scratch = _path(values['home']), _path(values['scratch'])
+    root = '' if values['beegfs_path'] == '' else _path(values['beegfs_path'])
+    # A legacy installation may have private aliases, mount labels and local
+    # paths. Reuse this metadata only for the account that configured it.
+    if account != config.get('account'):
+        config = dict(config, locations=[])
+    fixed = {r['id']: deepcopy(r) for r in config.get('locations', []) if r['id'] in _FIXED}
     homes = {'/home/'+account}
-    if account==config['account']:
+    if account == config.get('account') and 'home' in fixed:
         homes.add(fixed['home']['path'])
     if discovered is not None:
-        if discovered['account']!=account or group not in discovered['groups']:
+        if discovered['account'] != account or (group and group not in discovered['groups']):
             raise ValueError('Account and lab group must match the discovered FRCE identity')
         homes.add(discovered['home'])
     if home not in homes or scratch!='/scratch/cluster_scratch/'+account:
         raise ValueError('Home and shared scratch must belong to the configured account')
-    if not root.startswith('/mnt/beegfs/'):
+    if root and not root.startswith('/mnt/beegfs/'):
         raise ValueError('Choose a lab folder under /mnt/beegfs')
     partitions, cadence, limits = (values[k] for k in ('default_partitions','cadence','capacity_thresholds'))
     if (not isinstance(partitions,list) or not 1<=len(partitions)<=32 or
@@ -102,26 +111,22 @@ def build_profile(config, values, *, discovered=None):
         raise ValueError('Expected warning and critical free percentages')
     result = {key:deepcopy(config[key]) for key in ('hosts','pool_labels','beegfs_config')}
     result.update({k:deepcopy(values[k]) for k in _EDITABLE}, beegfs_path=root)
-    name = _label(values['lab_name'])
-    # Preserve the exact configuration identity when saving the shipped defaults.
-    if 'lab_name' in config or name!=_lab_name(root):
+    name = _label(values['lab_name']) if group else 'My account'
+    if 'lab_name' in config or name != _lab_name(root):
         result['lab_name'] = name
-    for key, path in (('home',home),('beegfs',root),('scratch',scratch)):
-        fixed[key]['path'] = path
-    result['locations'] = [fixed['home'],fixed['beegfs'],fixed['scratch'],*_shares(config,values['shares'])]
+
+    def location(key, label, path):
+        row = fixed.get(key, dict(id=key, label=label, host=config['hosts']['storage'], aliases=[]))
+        return dict(row, path=path)
+
+    result['locations'] = [location('home', 'FRCE home', home)]
+    if root:
+        result['locations'].append(location('beegfs', 'BeeGFS folder', root))
+    result['locations'].append(location('scratch', 'Shared scratch', scratch))
+    result['locations'].extend(_shares(config, values['shares']))
     if 'local' in fixed:
         result['locations'].append(fixed['local'])
     return collector.validate_config(result)
-
-
-def _candidates(groups, group, root):
-    # Group-derived suggestions are a few exact paths, never a mount listing.
-    candidates = [root] if group in groups else []
-    for name in groups:
-        match = re.fullmatch(r'ncif-cryoem-([A-Za-z0-9_-]+)-grp', name)
-        if match:
-            candidates.append('/mnt/beegfs/'+match[1])
-    return list(dict.fromkeys(candidates))[:4]
 
 
 def _remote():
@@ -129,9 +134,6 @@ def _remote():
     import os
     import pwd
     import sys
-
-    def accessible(path):
-        return os.path.isdir(path) and os.access(path, os.R_OK | os.X_OK)
 
     me = pwd.getpwuid(os.geteuid())
     names = set()
@@ -143,20 +145,15 @@ def _remote():
         if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,127}', name):
             names.add(name)
     result = dict(account=me.pw_name, uid=me.pw_uid, home=me.pw_dir, groups=sorted(names))
-    spec = json.loads(sys.argv[1])
-    if spec:
-        result['accessible'] = [key for key,path in spec['shares'] if accessible(path)]
-        roots = _candidates(result['groups'], spec['group'], spec['root'])
-        result['beegfs_path'] = next((path for path in roots if accessible(path)), None)
     text = json.dumps(result)
     if len(text)>32768:
         sys.exit('FRCE identity report too large')
     print(text)
 
 
-def _identity(host, spec):
-    code = 'import json, re\n' + inspect.getsource(_candidates) + '\n' + inspect.getsource(_remote) + '\n_remote()'
-    task = dict(key='identity', argv=['python3','-I','-c',code,json.dumps(spec)])
+def _identity(host):
+    code = 'import json, re\n' + inspect.getsource(_remote) + '\n_remote()'
+    task = dict(key='identity', argv=['python3', '-I', '-c', code])
     try:
         response = collector.collect_ssh(host, [task], timeout=15)['identity']
         if (response['timed_out'] or response['exit_code'] or response['stderr'].strip()
@@ -176,31 +173,18 @@ def _identity(host, spec):
 
 
 def discover_profile(config, lab_group=None):
-    """Match both SSH identities and expose only bounded, verified suggestions."""
+    """Match both SSH identities without guessing lab folders or probing shares."""
     collector.validate_config(config)
     if lab_group is not None:
         validate_names([lab_group])
-    shares = [r for r in config['locations'] if r['id'] not in _FIXED
-              and r['host']==config['hosts']['storage'] and _path(r['path']).startswith('/mnt/')][:12]
-    root = _path(config['beegfs_path'])
-    if not root.startswith('/mnt/beegfs/'):
-        raise ValueError('Invalid configured BeeGFS lab path')
-    spec = dict(root=root,group=config['lab_group'],shares=[(r['id'],r['path']) for r in shares])
     with ThreadPoolExecutor(max_workers=2) as workers:
-        compute = workers.submit(_identity,config['hosts']['compute'],{})
-        storage = workers.submit(_identity,config['hosts']['storage'],spec)
+        compute = workers.submit(_identity,config['hosts']['compute'])
+        storage = workers.submit(_identity,config['hosts']['storage'])
         a,b = compute.result(),storage.result()
     if (a['account'],a['uid'])!=(b['account'],b['uid']):
         raise ValueError('Compute and storage SSH aliases must use the same FRCE account')
     groups = sorted(set(a['groups']) & set(b['groups']))
     if lab_group is not None and lab_group not in groups:
         raise ValueError('Lab group membership could not be verified on both hosts')
-    accessible = b.get('accessible',[])
-    if not isinstance(accessible,list) or len(accessible)>12:
-        raise ValueError('Invalid FRCE storage report')
-    locations = [dict(id=r['id'],label=r['label'],path=r['path']) for r in shares if r['id'] in accessible]
-    suggested = b.get('beegfs_path')
-    if suggested not in _candidates(groups,spec['group'],root):
-        suggested = None
-    return dict(account=b['account'],home=b['home'],scratch='/scratch/cluster_scratch/'+b['account'],
-                groups=groups,locations=locations,beegfs_path=suggested)
+    return dict(account=b['account'], home=b['home'], scratch='/scratch/cluster_scratch/'+b['account'],
+                groups=groups, locations=[], beegfs_path=None)

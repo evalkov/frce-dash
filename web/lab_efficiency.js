@@ -11,7 +11,7 @@ const period=r=>dateFmt.formatRange(new Date(r.start),new Date(r.end))+' ET';
 const sample=(part,total)=>count(part)+' of '+count(total);
 const label=n=>n===1 ? ' job' : ' jobs';
 
-function filters(report,update) {
+function filters(report,update,personal) {
   function select(key,title,choices) {
     return el('select',{id:'le-'+key,'aria-label':title,title,onchange:e=>update(key,e.target.value)},
       choices.map(([value,text])=>el('option',{value,selected:state[key]===value},text)));
@@ -19,7 +19,7 @@ function filters(report,update) {
   const accounts=[['','Whole lab'],...report.members.map(m=>[m.name,m.label || m.name])];
   if(state.account && !accounts.some(([name])=>name===state.account)) accounts.push([state.account,'Unavailable account']);
   return [
-    select('account','Efficiency account',accounts),
+    ...(!personal ? [select('account','Efficiency account',accounts)] : []),
     select('workload','Workload type',Object.entries(workloads)),
     el('div',{class:'job-options',role:'group','aria-label':'Efficiency date range'},
       [7,30,90].map(n=>el('button',{type:'button',id:'le-days-'+n,'aria-pressed':String(state.days===n),
@@ -105,7 +105,7 @@ export function renderLabEfficiency(status,online) {
   const heading=byId('lab-efficiency-stamp');
   const controls=byId('lab-efficiency-filters');
   stamp=report.available ? {when:report.when} : null;
-  controls.replaceChildren(...filters(report,update));
+  controls.replaceChildren(...filters(report,update,status.personal_only));
   if(!report.available) {
     const pending=source.refreshing || source.collection_state==='unavailable';
     heading.textContent=pending ? 'Checking Slurm accounting…' : 'Daily measurements unavailable';
@@ -126,7 +126,7 @@ export function renderLabEfficiency(status,online) {
   content.replaceChildren(populated ? metrics(row) :
       empty(state.account ? 'No recorded attempts for this account and workload. Choose Whole lab or another workload.' :
         'No completed or failed jobs for this workload in the available period.'),
-    report.rows.length ? comparison(report,update) : null,
+    !status.personal_only && report.rows.length ? comparison(report,update) : null,
     populated ? el('div',{class:'le-analysis'},
       efficiencyTrend(report.points,state.metric,value=>update('metric',value),state.workload==='cpu'),
       efficiencyReview(report)) : null,

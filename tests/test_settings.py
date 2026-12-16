@@ -12,7 +12,7 @@ from frce_dashboard.service import configuration_id
 from frce_dashboard.settings import LocalDashboard, PANELS, Profiles, preferences
 
 
-TEMPLATE = Path(__file__).resolve().parents[1] / 'config.json'
+TEMPLATE = Path(__file__).resolve().parents[1] / 'tests/fixtures/config.json'
 
 
 class SettingsTests(unittest.TestCase):
@@ -69,7 +69,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(restored.file.stat().st_mode & 0o777,0o600)
         self.assertEqual(json.loads(self.path.read_text()),self.base)
 
-    def test_first_run_hides_template_identity_and_requires_verified_lab_before_saving(self):
+    def test_first_run_hides_template_identity_and_requires_verified_login_before_saving(self):
         self.cache.unlink()
         profiles = self.profiles()
         description = profiles.describe()
@@ -84,7 +84,7 @@ class SettingsTests(unittest.TestCase):
         values = request['profile']
         self.assertEqual(values['service_account'],'')
         self.assertEqual(values['shares'],[])
-        self.assertEqual(values['beegfs_path'],'/mnt/beegfs/other')
+        self.assertEqual(values['beegfs_path'],'')
         values.update(lab_name='Other lab',lab_group='other-team')
         profiles.commit(*profiles.prepare(request))
         restored = self.profiles()

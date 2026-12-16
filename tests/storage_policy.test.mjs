@@ -201,7 +201,7 @@ test('shared scratch default never becomes measured usage or quota headroom',t=>
 });
 
 test('node-local, BeeGFS and network shares retain their own scopes',t=>{
-  const local=view(t,{...home,id:'local',path:'/scratch/local',filesystem_type:'xfs',host:'transfer'}).find('table');
+  const local=view(t,{...home,id:'local',path:'/tmp',filesystem_type:'xfs',host:'transfer'}).find('table');
   assert.match(local.textContent,/\/tmp/);
   assert.match(local.textContent,/no quota beyond disk capacity/i);
   assert.match(local.textContent,/no data protection/i);
@@ -209,7 +209,7 @@ test('node-local, BeeGFS and network shares retain their own scopes',t=>{
   const pool=view(t,{...home,id:'beegfs',filesystem_type:'beegfs',quota:{state:'pool_quotas'}}).find('table');
   assert.equal(pool.find('a').href,'#pool-panel');
   assert.match(pool.textContent,/all pools/i);
-  const lab=view(t,{...home,id:'rnabl',path:'/mnt/work/lab',quota:{state:'unlimited',used_bytes:'0'}}).find('table');
+  const lab=view(t,{...home,id:'example-network',path:'/mnt/work/lab',quota:{state:'unlimited',used_bytes:'0'}}).find('table');
   assert.match(lab.textContent,/Shared export/);
   assert.match(lab.textContent,/No finite quota reported/);
   assert.doesNotMatch(lab.textContent,/5 TB|256 GB/);

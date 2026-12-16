@@ -8,7 +8,7 @@ from unittest.mock import patch
 from frce_dashboard.folders import FolderMonitor
 
 
-ROOT = '/mnt/beegfs/valkov'
+ROOT = '/mnt/beegfs/example'
 CONFIG = dict(beegfs_path=ROOT, hosts={'storage': 'frce-xfer'}, service_account='cryosparc')
 SCOPE = dict(path=ROOT, shallow=False, service=False)
 

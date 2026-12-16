@@ -91,7 +91,7 @@ export function efficiencyReport(status,selection={},online=true,now=Date.now())
   const rows=members.map(({name,label})=>({name,label:label || name,...summarize(known.get(name)),
     balance:byAccount.get(name)})).filter(r=>r.attempts>0)
     .sort((a,b)=>b.cpu.allocated-a.cpu.allocated || b.attempts-a.attempts || a.label.localeCompare(b.label));
-  const lab={name:'',label:'Whole lab',...summarize(buckets),balance:comparison};
+  const lab={name:'',label:status.personal_only ? 'My account' : 'Whole lab',...summarize(buckets),balance:comparison};
   const selected=account ? known.get(account) || [] : buckets;
   const focus=account ? rows.find(row=>row.name===account) : lab;
   const prior=earlier.length && focus?.balance.fit_limited_jobs ?

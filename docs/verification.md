@@ -1,59 +1,81 @@
-# Verification record
+# Checking the dashboard
 
-Verified on 9 December 2026 on the user's Mac, using its existing SSH access. Readings in the artifacts are timestamped samples; the live dashboard continues to update.
+Run the following commands from the repository root with Python 3.11 or
+newer and Node.js 22 or newer.
 
-## Automated checks
+```sh
+python3 -m unittest discover -s tests -q
+python3 -m compileall -q frce_dashboard
+node --test tests/*.test.mjs
+node tests/browser.mjs
+```
 
-[Recorded test results](verification/test-results.json) identify the verified code ref and application build.
+The tests use fictitious accounts and temporary profiles. The browser
+suite needs Chrome or Chromium. Set `FRCE_CHROME_BINARY` if it is installed
+in a nonstandard location. Screenshots and reports stay in a temporary
+directory outside the repository.
 
-- **60 Python tests:** Slurm/GRES/TRES arithmetic, maintenance and resource exclusion, missing/inconsistent counters, allocated multi-GPU jobs, ACL/QoS context, BeeGFS tables and quota CSV, target coverage, mirroring, finite/unlimited/unknown limits, large integers, filesystem scope and permissions, timeouts, cached component restoration, source date preservation, HTTP origin/token restrictions, concurrent refresh coalescing, launcher reuse and idle shutdown.
-- **5 JavaScript tests:** exact-byte formatting, unknown resource aggregation, quota messages, freshness-sensitive health, and raw versus usable capacity labels.
-- Python compilation and JavaScript syntax checks pass.
-- An isolated mutation changed maintenance classification from OR to AND. The maintenance test failed as intended; production files were never mutated. See [mutation evidence](verification/mutation-check.txt).
+## First launch and privacy
 
-## Live comparison
+- With the distributed configuration and an empty cache, the page should
+  open setup. The server must not open a folder inventory or collect
+  dashboard readings before setup completes.
+- Verify that mismatched logins and unverified groups cannot be saved.
+  A user with no groups should be able to continue with just home and
+  scratch. A user with several groups should still start in personal mode.
+- Add a group, then a folder and an optional service account. Reopen the
+  profile. Verify that another login with the same group starts with no
+  inherited shares, service account, project folder or former members.
+- Saving settings should leave `config.json` unchanged. Verify that each
+  account sees its own cache and that display changes preserve its history.
 
-[The recorded comparison](verification/live-comparison.json) independently recomputed selected Slurm totals from raw JSON/TRES, summed Pool 1 target capacities with decimal arithmetic, compared personal UID quota CSV bytes, and compared all five statfs byte counters. All matched the normalized dashboard values in the same collection window.
+## Compute and jobs
 
-The 20:43 UTC comparison observed 110 unique selected nodes, 5,724 configured logical CPUs and 244 GPUs. Pool 1 had 39 reporting/expected targets. All five source groups succeeded in approximately 0.5–2.6 seconds, including time spent waiting for the shared SSH concurrency limit. These are verification readings, not hardcoded dashboard values.
+Use synthetic jobs with known allocations to reconcile the overview, queue
+and history. Include pending arrays, job steps, multi-GPU jobs, overlapping
+partitions, drained nodes, stale readings, missing days and a daylight
+saving transition. Count only allocated time for GPU-hours. The dashboard
+cannot infer GPU utilization from an allocation.
 
-Available source versions were Slurm 24.11.1 and BeeGFS 7.4.7. The current personal and lab Pool 1 byte quotas reported `unlimited`; NFS personal quota reporting was unavailable and transfer-local quota reporting was unsupported. The UI preserves those distinct meanings.
+For service jobs, test output, error and working paths at the root, inside
+a child folder, and under a sibling with a similar name. Only evidence
+inside the configured folder should count. Former members contribute to
+storage alone. The cluster view remains independent of the selected group.
 
-## Browser verification
+For efficiency, match CPU time to the same allocation and memory peaks to
+a comparable batch step. Check sample coverage with missing counters,
+failed attempts and uneven job sizes. For job fit, check the requested
+CPU, memory and GPU combination on a single node and verify policy limits.
 
-The Chrome DevTools connector was not installed in this session. Verification used Chrome's local DevTools Protocol directly, through Node's built-in WebSocket, in a separate temporary profile. No daily-browser cookies, tabs or credentials were used.
+## Storage and folders
 
-[Machine-readable results](verification/browser-results.json) record the measured run. Checks include:
+- Compare exact byte counts using fixtures that include zero, a missing
+  owner, a changed UID and values larger than JavaScript's safe integers.
+  A missing reading should leave a gap. A changed roster should interrupt
+  a comparison that requires the same accounts on both dates.
+- Check shared free space independently of personal usage. Exercise
+  inaccessible paths, duplicate exports, incomplete target counts,
+  mirroring, quota diagnostics and an unavailable transfer host.
+- Without a folder, verify that only the account view is available and no
+  directory probe runs. With a folder, test nested projects under arbitrary
+  names, skipped symlinks, hard links, sparse files and mixed placement.
+- Compare a synthetic full inventory and an incremental update. Include
+  in-place changes, renames, deletions, changed pool membership and access
+  failures. Check that a failed update preserves the previous observation.
+  A missing weekly baseline should leave growth unknown.
+- Pause and resume a scan. Check that completed work survives a restart,
+  tabs cannot duplicate a scan, and background updates require opt-in.
 
-- 1440, 1024, 768 and 320 px widths with no page-level horizontal overflow; wide diagnostic tables scroll within named regions.
-- Light/dark appearance, readable numeric alignment, accessible names for interactive controls, and WCAG AA contrast for the text/status palette.
-- Native keyboard operation for the GPU selector, Refresh and Auto-refresh; disclosure/filter state, focus and scroll survive data updates.
-- Cached overview rendering below the one-second target; the final measured run rendered in 179 ms.
-- Unavailable policy, offline targets, management failure, missing pool inventory, raw capacity, finite/exceeded quotas, missing data, local-service failure and recovery.
-- HTML-like remote reasons remain literal text and execute no code.
-- Relative observation ages continue advancing while remote refresh is paused.
-- Hidden tabs issue no polling or refresh requests across a full refresh timer interval; returning to a visible tab checks due sources.
-- No browser console errors during normal use. Only deliberately injected connection failures produce the expected network error messages in the offline fixture.
+## Alerts and reports
 
-Representative screenshots:
+Check quiet hours across midnight, alert deduplication across tabs, stale
+readings, and simultaneous failures. Compare the selected month's totals
+with the daily series for the same Eastern dates. Test CSV quoting and
+formula-like labels. The printed summary should describe coverage and
+leave missing data blank.
 
-- [Desktop overview](verification/dashboard-desktop.png)
-- [Full dashboard](verification/dashboard-full.png)
-- [Narrow viewport](verification/dashboard-mobile.png)
-- [Dark appearance](verification/dashboard-dark.png)
-- [Partial failure fixture](verification/dashboard-failure.png)
-- [No-data fixture](verification/dashboard-no-data.png)
+## Sharing a result
 
-Failure screenshots are clearly labeled “Browser test fixture” in the page header and are not live cluster incidents.
-
-## Review and corrections
-
-A second model reviewed committed refs `dfce265` and `152f1b4` in isolated checkouts using the code-review skill. Confirmed findings were addressed: inconsistent typed GPU allocations, unknown CPU memory/effective capacity, missing policy qualifications, raw-capacity labels, missing inventory denominators, queued collection deadlines, bounded local-service identity probes, and restart cache behavior. A final regression test ensures retained policy values cannot acquire newer command-success dates when a partial refresh cannot replace the displayed policy snapshot.
-
-Chrome's macOS native select required CDP type-ahead for its keyboard test; arrow-event simulation was independently reproduced as ineffective on a plain native select. This was a test-driver issue. The actual selector's input/change behavior passed.
-
-## Practical limits
-
-This dashboard measures allocation and observed capacity/state. It does not measure hardware CPU/GPU activity, guarantee a job start, reserve shared free space, establish every account/group/global policy, or perform filesystem integrity/performance tests. NFS quota records remain unavailable through the tested commands. Permission results describe the displayed paths, not every descendant.
-
-No jobs, files, quotas, permissions or services were changed on FRCE. No directory-size walks, dataset inventories, synthetic writes, per-compute-node telemetry sessions or cluster-side installations were used.
+Keep real snapshots, logs, reports, screenshots and profile files private.
+They may contain names, identifiers, paths or measurements. Reproduce a
+problem with made-up values in a test fixture before sharing it.

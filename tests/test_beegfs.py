@@ -23,16 +23,16 @@ def sample_inputs():
 class BeeGFSTests(unittest.TestCase):
     def test_wrapped_pool_membership_and_empty_pool(self):
         pools = parse_pools((FIXTURES / 'beegfs-pools.txt').read_text())
-        self.assertEqual(len(pools[0]['target_ids']), 39)
-        self.assertEqual(len(pools[1]['target_ids']), 126)
+        self.assertEqual(len(pools[0]['target_ids']), 6)
+        self.assertEqual(len(pools[1]['target_ids']), 4)
         self.assertEqual(pools[2]['target_ids'], [])
 
-    def test_captured_target_rows_preserve_units_and_free_percent(self):
+    def test_synthetic_target_rows_preserve_units_and_free_percent(self):
         targets = parse_targets((FIXTURES / 'beegfs-storage_targets.txt').read_text())
-        self.assertEqual(len(targets), 165)
-        self.assertEqual(targets[0]['total_bytes'], str(round(84988.6 * 1024**3)))
+        self.assertEqual(len(targets), 10)
+        self.assertEqual(targets[0]['total_bytes'], str(round(1024.5 * 1024**3)))
         self.assertEqual(targets[0]['reported_free_percent'], 33)
-        self.assertEqual(targets[0]['inodes_total_reported'], '57991.9M')
+        self.assertEqual(targets[0]['inodes_total_reported'], '100.5M')
 
     def test_duplicate_and_malformed_targets_are_rejected(self):
         raw = (FIXTURES / 'beegfs-storage_targets.txt').read_text()
@@ -46,8 +46,8 @@ class BeeGFSTests(unittest.TestCase):
         data = normalize_beegfs(texts, checks, THRESHOLDS)
         self.assertEqual(data['health'], 'healthy')
         self.assertEqual(data['diagnostics'], [])
-        self.assertEqual(data['storage_online_good'], 165)
-        self.assertEqual(data['metadata_online_good'], 22)
+        self.assertEqual(data['storage_online_good'], 10)
+        self.assertEqual(data['metadata_online_good'], 3)
         empty = data['pools'][2]
         self.assertEqual(empty['state'], 'empty')
         self.assertIsNone(empty['free_percent'])
@@ -55,11 +55,11 @@ class BeeGFSTests(unittest.TestCase):
     def test_missing_target_hides_full_pool_totals(self):
         texts, checks = sample_inputs()
         lines = texts['storage_targets'].splitlines()
-        texts['storage_targets'] = '\n'.join(line for line in lines if not line.lstrip().startswith('820 '))
+        texts['storage_targets'] = '\n'.join(line for line in lines if not line.lstrip().startswith('101 '))
         data = normalize_beegfs(texts, checks, THRESHOLDS)
         self.assertEqual(data['health'], 'unknown')
         self.assertIsNone(data['pools'][0]['free_bytes'])
-        self.assertEqual(data['pools'][0]['missing_target_ids'], [820])
+        self.assertEqual(data['pools'][0]['missing_target_ids'], [101])
         self.assertIsNotNone(data['pools'][0]['reported_free_bytes'])
 
     def test_failed_check_cannot_be_healthy_and_does_not_hide_detected_fault(self):
@@ -81,7 +81,7 @@ class BeeGFSTests(unittest.TestCase):
 
     def test_mirroring_never_silently_halves_raw_pool_free(self):
         texts, checks = sample_inputs()
-        texts['mirrors'] = 'BuddyGroupID PrimaryTargetID SecondaryTargetID\n============ =============== =================\n1 820 821\n'
+        texts['mirrors'] = 'BuddyGroupID PrimaryTargetID SecondaryTargetID\n============ =============== =================\n1 101 102\n'
         data = normalize_beegfs(texts, checks, THRESHOLDS)
         pool = data['pools'][0]
         self.assertEqual(pool['capacity_scope'], 'raw targets; mirroring present')

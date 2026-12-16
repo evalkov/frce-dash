@@ -11,7 +11,7 @@ import time
 from .collector import atomic_json, load_config, with_former_members
 from .member_quota import validate_former_members
 from .profiles import build_profile, discover_profile, profile_values
-from .service import configuration_id, Dashboard
+from .service import APP_ID, configuration_id, Dashboard, project_build
 
 ROOT = Path(__file__).resolve().parents[1]
 PANELS = ['lab', 'jobs', 'cluster', 'compute', 'history', 'efficiency', 'planner', 'trends', 'usage',
@@ -51,6 +51,8 @@ def preferences(values):
 
 def former_members(rows, config):
     validate_former_members(rows)
+    if rows and not config['lab_group']:
+        raise ValueError('Choose a lab group before adding former members')
     for row in rows:
         label = row.get('label', '')
         if (set(row) - {'name','id','label'} or not isinstance(label, str) or len(label)>100
@@ -62,7 +64,7 @@ def former_members(rows, config):
 
 
 def scope(config):
-    return {k:config[k] for k in ('account','lab_group','service_account','beegfs_path','hosts')}
+    return {k:config.get(k, '') for k in ('account','lab_group','service_account','beegfs_path','hosts')}
 
 
 def settings_path(config_path, cache):
@@ -80,8 +82,13 @@ class Profiles:
         self.path, self.cache = path.resolve(), cache.resolve()
         self.file = settings_path(path, cache)
         self.template = load_config(self.path)
-        self.original = with_former_members(self.template, self.path)
         self.saved = self._read()
+        # An upgraded installation may have a private copy of its old site
+        # template. Keep the original location IDs and history keys there.
+        legacy = self.file.with_suffix('.template.json')
+        if self.saved and not self.template.get('account') and legacy.is_file():
+            self.template = load_config(legacy)
+        self.original = with_former_members(self.template, self.path)
         self.config = self.original
         self.prefs = preferences({})
         self.discovery = None
@@ -89,7 +96,8 @@ class Profiles:
             row = self.saved['users'][self.saved['active']]
             self.config = self._config(row, self._trusted(row['profile']))
             self.prefs = preferences(row['preferences'])
-        self.setup = not self.saved and self.path == ROOT/'config.json' and not self._has_previous_install()
+        self.setup = not self.saved and (not self.template.get('account') or
+                                         (self.path == ROOT/'config.json' and not self._has_previous_install()))
 
     def _has_previous_install(self):
         try:
@@ -105,6 +113,14 @@ class Profiles:
         if not isinstance(saved, dict) or saved.get('version') != 1:
             raise ValueError('Unsupported dashboard settings file')
         return saved
+
+    @property
+    def launch_id(self):
+        # Every fresh install has identical site defaults. Match its own
+        # settings file so setup in one checkout cannot configure another.
+        if self.setup:
+            return configuration_id(dict(setup=str(self.file), defaults=self.template))
+        return configuration_id(self.config)
 
     @property
     def revision(self):
@@ -152,14 +168,9 @@ class Profiles:
             row = self._record()
         if not row:
             values = profile_values(self.template)
-            same_lab = values['lab_group'] in found['groups']
-            if not same_lab:
-                root = found.get('beegfs_path') or ''
-                suggested = 'ncif-cryoem-'+root.split('/')[-1]+'-grp'
-                values.update(lab_name='', lab_group=suggested if suggested in found['groups'] else '',
-                              service_account='', beegfs_path=root, shares=[])
-            else:
-                values['shares'] = [dict(path=m['path'],label=m['label']) for m in found['locations']]
+            # A group in common does not authorize copying another user's
+            # chosen shares, service account, roster or folder into a new profile.
+            values.update(lab_name='', lab_group='', service_account='', shares=[], beegfs_path='')
             row = dict(profile=values, preferences=preferences({}), former_members=[])
         row = deepcopy(row)
         row['profile'].update({k:found[k] for k in ('account','home','scratch')})
@@ -177,7 +188,7 @@ class Profiles:
         if self.setup or any(values[k]!=profile_values(self.config)[k] for k in ('account','home','lab_group')):
             if not verified or values['account'] != verified['account'] or values['home'] != verified['home']:
                 raise ValueError('Detect your FRCE account before changing the login or lab group')
-            if values['lab_group'] not in verified['groups']:
+            if values['lab_group'] and values['lab_group'] not in verified['groups']:
                 raise ValueError('Choose a group listed for your FRCE login')
         else:
             verified = self._trusted(profile_values(self.config))
@@ -197,8 +208,10 @@ class Profiles:
         self.saved, self.config, self.prefs, self.setup = saved, config, prefs, False
 
     def schedule_enabled(self):
+        if self.setup:
+            return False
         return self.saved.get('schedules', {}).get(self.config['account'],
-                                                 self.config['account']==self.template['account'])
+                                                 self.config['account'] == self.template.get('account'))
 
     def set_schedule(self, enabled):
         from . import scratch_daily
@@ -220,12 +233,29 @@ class Profiles:
             raise
 
 
+class _SetupDashboard:
+    """Serve only the setup form and the launcher handshake until a login is verified."""
+    folders = None
+    clock = staticmethod(time.monotonic)
+
+    def __init__(self, config_id):
+        self.config_id = config_id
+        self.identity = dict(app_id=APP_ID, config_id=self.config_id, build_id=project_build())
+        self.touch()
+
+    def touch(self):
+        self.last_seen = self.clock()
+
+    def sampling_tick(self):
+        return False
+
+
 class LocalDashboard:
     """Keep one loopback URL while switching the active, validated data sources."""
     def __init__(self, profiles):
         self.profiles = profiles
         self.changes = threading.RLock()
-        self.current = self._open(profiles.config)
+        self.current = _SetupDashboard(profiles.launch_id) if profiles.setup else self._open(profiles.config)
 
     def _open(self, config, monitor=None):
         from .folders import FolderMonitor
@@ -235,7 +265,9 @@ class LocalDashboard:
         dashboard = Dashboard(config, cache, collect=sources, storage_id=storage_id)
         try:
             sources.seed(dashboard.snapshot()['sections'])
-            dashboard.folders = monitor if monitor is not None else FolderMonitor(config, cache.parent)
+            dashboard.folders = monitor
+            if config['beegfs_path'] and monitor is None:
+                dashboard.folders = FolderMonitor(config, cache.parent)
         except Exception:
             dashboard.close()
             raise
@@ -250,6 +282,7 @@ class LocalDashboard:
             return dict(data, preferences=self.profiles.prefs, settings_revision=self.profiles.revision,
                         profile_id=(configuration_id(self.profiles.original)
                                     if self.current.cache_path==self.profiles.cache else self.current.storage_id),
+                        personal_only=not self.current.config['lab_group'],
                         lab_name=profile_values(self.current.config)['lab_name'],
                         beegfs_path=self.current.config['beegfs_path'])
 
@@ -276,9 +309,10 @@ class LocalDashboard:
         with self.changes:
             config, prefs, saved = self.profiles.prepare(data)
             previous = self.current
-            change = config != previous.config
-            same_lab = scope(config) == scope(previous.config)
-            if not same_lab and previous.folders.running:
+            initializing = self.profiles.setup
+            change = initializing or config != previous.config
+            same_lab = not initializing and scope(config) == scope(previous.config)
+            if not same_lab and previous.folders and previous.folders.running:
                 raise ValueError('A folder scan is running. Wait for it to finish before changing sources.')
             # Changes like a different cadence do not affect an in-progress folder inventory.
             candidate = self._open(config, previous.folders if same_lab else None) if change else previous
@@ -286,22 +320,26 @@ class LocalDashboard:
                 self.profiles.commit(config, prefs, saved)
             except Exception:
                 if change:
-                    if not same_lab:
+                    if not same_lab and candidate.folders:
                         candidate.folders.close()
                     candidate.close()
                 raise
-            if change:
+            if initializing:
+                self.current = candidate
+            elif change:
                 with previous.lock:
                     previous.retired = True
                 self.current = candidate
                 if previous.storage_id == candidate.storage_id and previous.sampling['enabled']:
                     candidate.set_sampling(True)
-                if not same_lab:
+                if not same_lab and previous.folders:
                     previous.folders.close()
                 # Old collectors have bounded timeouts. Drain outside the HTTP request.
                 threading.Thread(target=previous.close, daemon=True).start()
             return dict(revision=self.profiles.revision, changed=change)
 
     def close(self):
-        self.current.folders.close()
-        self.current.close()
+        if self.current.folders:
+            self.current.folders.close()
+        if not self.profiles.setup:
+            self.current.close()

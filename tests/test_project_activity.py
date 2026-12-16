@@ -49,15 +49,15 @@ class ProjectActivityTests(unittest.TestCase):
         self.assertEqual(project_activity(self.history)['rows'][0]['path'], '/lab/one')
 
     def test_ranks_nonoverlapping_projects_by_recent_allocation_with_true_dates(self):
-        self.save(NOW, {'cryoem/A/job1': 73, 'cryoem/A/job2': 51, 'cryoem/B': 98,
+        self.save(NOW, {'projects/A/job1': 73, 'projects/A/job2': 51, 'projects/B': 98,
                         'large/archive': 1000, 'lab_user/files': 6}, old={'large/archive'},
-                  missing=['cryoem/B/denied'], metadata={'estimated': True, 'scope_dates': [
+                  missing=['projects/B/denied'], metadata={'estimated': True, 'scope_dates': [
                       {'path': ROOT+'/large', 'oldest_check': iso(NOW)},
-                      {'path': ROOT+'/cryoem/B', 'oldest_check': iso(NOW-1800)}]})
+                      {'path': ROOT+'/projects/B', 'oldest_check': iso(NOW-1800)}]})
         view = project_activity(self.history)
         self.assertEqual([r['path'] for r in view['rows']],
-                         ['/lab/cryoem/A', '/lab/cryoem/B', '/lab/lab_user', '/lab/large'])
-        self.assertEqual(view['rows'][0]['recent_bytes'], '124')
+                         ['/lab/projects', '/lab/lab_user', '/lab/large'])
+        self.assertEqual(view['rows'][0]['recent_bytes'], '222')
         self.assertEqual(view['rows'][-1]['recent_bytes'], '0')
         self.assertTrue(all(r['delta'] is None for r in view['rows']))
         self.assertEqual(view['recent_since'], iso(NOW-WEEK))
@@ -114,11 +114,11 @@ class ProjectActivityTests(unittest.TestCase):
         self.assertEqual(view['baseline_at'], iso(NOW-WEEK-3600+60))
 
     def test_gaps_on_either_side_suppress_affected_deltas_and_false_deletions(self):
-        self.save(NOW-WEEK, {'gone': 150, 'ok': 1}, missing=['cryoem', 'unreadable'])
-        self.save(NOW, {'cryoem/A': 20, 'ok': 11, 'unreadable': 24}, missing=['gone/sub'])
+        self.save(NOW-WEEK, {'gone': 150, 'ok': 1}, missing=['projects', 'unreadable'])
+        self.save(NOW, {'projects/A': 20, 'ok': 11, 'unreadable': 24}, missing=['gone/sub'])
         rows = project_activity(self.history)['rows']
         self.assertEqual({r['path']: r['delta'] for r in rows},
-                         {'/lab/ok': '10', '/lab/cryoem/A': None, '/lab/unreadable': None})
+                         {'/lab/ok': '10', '/lab/projects': None, '/lab/unreadable': None})
 
     def test_unfinished_bootstrap_on_either_side_never_counts_discovery_as_growth(self):
         self.save(NOW-WEEK, {'project': 10}, metadata={'unfinished': True})
@@ -132,11 +132,11 @@ class ProjectActivityTests(unittest.TestCase):
 
     def test_depth_limits_display_only_and_accounts_for_files_above_each_level(self):
         self.save(NOW, {'': 2, 'a': 5, 'a/b': 7, 'a/b/c': 11, 'a/b/c/sub/sub': 31,
-                        'a/b/d': 19, 'cryoem/P2/J8/maps/data': 2**54})
+                        'a/b/d': 19, 'projects/P2/J8/maps/data': 2**54})
         for depth, above, expected in (
-            (1, 2, {'a': 73, 'cryoem': 2**54}),
-            (2, 7, {'a/b': 68, 'cryoem/P2': 2**54}),
-            (3, 14, {'a/b/c': 42, 'a/b/d': 19, 'cryoem/P2/J8': 2**54}),
+            (1, 2, {'a': 73, 'projects': 2**54}),
+            (2, 7, {'a/b': 68, 'projects/P2': 2**54}),
+            (3, 14, {'a/b/c': 42, 'a/b/d': 19, 'projects/P2/J8': 2**54}),
         ):
             with self.subTest(level=depth):
                 view = project_activity(self.history, level=depth)

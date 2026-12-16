@@ -216,10 +216,10 @@ class SlurmTests(unittest.TestCase):
         self.assertNotIn('private', repr(report))
 
     def test_service_jobs_prefer_lab_output_and_exclude_lookalikes_traversal_and_missing_paths(self):
-        root = '/mnt/beegfs/valkov'
+        root = '/mnt/beegfs/example'
         job = dict(user_name='service', job_state=['RUNNING'], tres_alloc_str='cpu=4',
                    current_working_directory='/home/service/cryosparc_master')
-        project = root+'/cryoem/CS-test/J864'
+        project = root+'/projects/trial/run1'
         records = [dict(job, job_id=1, standard_output=project+'/output.txt', standard_error=root+'/log'),
                    dict(job, job_id=2, standard_error=project+'/error.txt'),
                    dict(job, job_id=3, current_working_directory=project),
@@ -317,7 +317,7 @@ class SlurmTests(unittest.TestCase):
                       dict(name='private', accounts={'allowed': 'another', 'deny': ''}, groups={'allowed':''},
                            qos={'assigned':'private'}, partition={'state':['UP']})]}
         policy = normalize_policy(partitions, 'gpu|cpu=1200,gres/gpu:l40s=26,gres/gpu=22||\n',
-                                  'fnlcr|valkove2||normal|||\n', 'valkove2')
+                                  'fnlcr|example_owner||normal|||\n', 'example_owner')
         self.assertEqual(policy['qos']['gpu']['gpu_limit'], 22)
         self.assertEqual(policy['qos']['gpu']['gpu_types']['l40s'], 26)
         self.assertEqual(policy['partitions'][1]['access'], 'restricted')

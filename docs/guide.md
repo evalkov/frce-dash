@@ -5,11 +5,12 @@ For help with a specific task, jump to [lab efficiency](#lab-efficiency),
 [resource planning](#resource-planner), [compute history](#compute-history),
 [storage history](#storage-history) or [troubleshooting](#configuration-and-troubleshooting).
 
-Double-click **[Open FRCE Dashboard.command](../Open%20FRCE%20Dashboard.command)** to open the live dashboard on this Mac. It starts or reuses a private local service and opens your default browser. Use the launcher when reopening after a long break; a bookmarked URL alone cannot restart the service.
+Double-click **[Open FRCE Dashboard.command](../Open%20FRCE%20Dashboard.command)** to start the local service and open the dashboard in your browser. Use the launcher again after a long break.
 
-The dashboard opens with **Usage by account**. The first row
-summarizes the lab. Select a name to filter the job list, CPU and GPU
-history, and BeeGFS storage chart together. Use **Whole lab** to reset.
+The dashboard opens with **Usage by account**. A personal profile shows
+your own readings. If you choose an FRCE group, the first row summarizes
+the lab. Select a name to filter the job list, CPU and GPU history, and
+BeeGFS storage chart together. Use **Whole lab** to reset.
 The table and the two history charts have independent time ranges.
 On narrow screens, switch among **Live jobs**, **Hours** and **Storage**.
 The bars in the hours columns compare each account with the highest
@@ -30,13 +31,15 @@ rosters on the owner's computer.
 
 1. Connect to FRCE and check that both `ssh frce` and `ssh frce-xfer`
    work without a password prompt and use the same FRCE login.
-2. Open **Open FRCE Dashboard.command**. A new installation checks the
-   login and group memberships on both hosts. Review the suggested lab
-   group and BeeGFS directory. Enter the shared CryoSPARC account if your
-   lab has one so only its lab jobs are counted.
-3. Confirm the home and scratch paths, add any accessible network shares
-   under `/mnt`, and choose the initial view. Select **Open dashboard**.
-   Existing installations with a matching snapshot keep their current view.
+2. Open **Open FRCE Dashboard.command**. The dashboard verifies the same
+   identity on both hosts and lists the groups they have in common.
+   **My account only** works without a group, lab folder, or service account.
+3. To include lab members, choose a group and give it a display name. To
+   enable folder views, enter a directory under `/mnt/beegfs/` that you can
+   read. A shared CryoSPARC account requires both a group and a folder.
+4. Confirm home and scratch, then add any network shares you want to
+   monitor under `/mnt/`. Choose your opening view and select **Open dashboard**.
+   Discovery does not search for network shares or guess a project path.
 
 Open **Settings** with the gear beside Refresh. Use **Profile & lab →
 Detect account** after changing your SSH login. An account selected in
@@ -102,7 +105,7 @@ your UID under `/scratch/cluster_scratch/<account>`. The dashboard subtracts
 that number from FRCE's published 5 TB default, using decimal TB for this
 estimate. A quota returned by the server takes priority.
 
-Expand **Paths, aliases, inode counts & quota evidence → Shared scratch**
+Expand **Paths, mounts and permissions → Shared scratch**
 for the total readable size across owners, coverage gaps, timestamp and
 Slurm job. The scan stays on the same filesystem, counts hard links once
 and skips symlink targets. Files owned elsewhere, unreadable contents and
@@ -110,7 +113,8 @@ account-specific policies can change the true balance. A partial scan
 shows a lower bound on observed usage and an upper bound on space left
 under the assumed default. Results older than 30 hours are marked stale.
 
-On this Mac, the per-user LaunchAgent runs independently of the browser.
+Daily measurement is off by default. Enable it in **Settings → Monitoring**
+to run a per-user Mac LaunchAgent independently of the browser.
 It checks locally at login and 15 minutes past each hour. The first check
 at or after 7:15 a.m. Eastern each day requests a single CPU and 512 MiB
 on a Slurm `short` compute node for up to five minutes. The Mac must be
@@ -119,7 +123,7 @@ reading remains visible and the task can retry the next hour. A successful
 reading, including one with coverage gaps, ends that day's work.
 Opening or refreshing the page never submits this job.
 
-To install on another Mac or remove the schedule, run the corresponding
+To install the schedule after setup or remove it, run the corresponding
 command from the repository. Removal retains the last measurement.
 
 ```sh
@@ -152,7 +156,7 @@ over the dates when they ran. Counts and hours can therefore differ.
 
 - **CPU time used** compares total measured CPU time with corresponding
   allocated core-hours. **Peak RAM** compares summed eligible batch peaks
-  to their matching allocations. See the [measurement rules](verification/queue-efficiency.md).
+  to their matching allocations. See the [measurement rules](verification.md#compute-and-jobs).
 - **CPU-hours to review** models a per-job allocation of 125% of mean
   cores used, rounded up to at least one core and capped at the grant.
   It assumes unchanged runtime. Bursts, throughput and memory needs can
@@ -173,11 +177,9 @@ over the dates when they ran. Counts and hours can therefore differ.
 
 Choose **Resource planner** at the top of the page. The eight views keep
 their own filters while you move between them or the dashboard refreshes.
-The [roadmap](../tasks/plan.md#resource-planning-roadmap) and
-[checklist](../tasks/todo.md#resource-planning) track all three releases.
 
 - **Job fit** checks how many nodes have enough candidate GPUs of a single
-  model, CPUs and scheduler RAM together. Edit a CryoSPARC preset or enter
+  model, CPUs and scheduler RAM together. Edit a GPU preset or enter
   your own request. The four presets are examples. Review the partition and
   personal policy limits before submitting. A match cannot guarantee a
   start time, GPU memory, software compatibility or service-account access.
@@ -251,8 +253,8 @@ Preserve workload headroom and benchmark representative jobs before
 changing requests. The dashboard never edits jobs. It cannot establish
 GPU idleness or prove that another job was delayed.
 
-See [GPU request checks](verification/gpu-requests.md) and the
-[CPU and RAM definitions](verification/queue-efficiency.md).
+See [GPU request checks](verification.md#compute-and-jobs) and the
+[CPU and RAM definitions](verification.md#compute-and-jobs).
 
 ### Local alerts
 
@@ -287,7 +289,7 @@ The two lab pool rows use the same set of reported identities at both
 ends and show how many of the latest requested accounts reported.
 Former members appear only under storage. Shared filesystem figures
 include other users. Avoid adding these rows to lab account totals.
-See [alert and report checks](verification/alerts-reports.md).
+See [alert and report checks](verification.md#alerts-and-reports).
 
 ### Sampling and storage estimates
 
@@ -309,40 +311,24 @@ when the service restarts. The separate folder update setting is unchanged.
 
 ## Who is included
 
-The dashboard reads the configured FRCE group's current account list each
-time it checks jobs, accounting or quotas. It includes the owner and any
-configured service account once. Current members' personal jobs cover all partitions, even
-if their working directory is outside the lab. Service jobs require a lab
-path. Only current accounts appear in the main table, job lists, compute
-history and CPU and GPU totals. Pool totals also include reported storage
-owned by former members. Open **Storage history → Former members** to
-inspect their usage without changing the selected compute account.
+**My account only** uses the verified login for jobs, compute history, and
+personal storage. Cluster-wide availability and queue panels still show
+the resources and jobs visible to your login.
 
-Use **Profile & lab → Former members** after setup. Before a profile is
-saved, the optional `former-members.local.json` beside `config.json` can
-seed a matching local roster. Git ignores this private file. A fictitious
-entry would look like this.
+With an FRCE group selected, the dashboard reads its member list when
+checking jobs, accounting, or quotas. The owner and any configured service
+account each appear once. Personal jobs cover all partitions. Service jobs
+need a path inside the configured BeeGFS folder.
 
-```json
-{
-  "account": "owner",
-  "group": "team",
-  "members": [
-    {"name": "alum", "id": 42, "label": "Former Member"}
-  ]
-}
-```
-
-Use the configured owner and group, the former login and its verified
-numeric UID. Only BeeGFS quota checks use the former account list. The
-dashboard omits ambiguous identities. Relaunch after editing the file.
-The [lab view checks](verification/lab-resources.md) describe coverage,
-the distinction between missing and empty results, and cache behavior.
+Use **Profile & lab → Former members** to add a former login and its
+verified numeric UID. These entries contribute to storage only. You can
+review them in **Storage history → Former members**. The dashboard omits
+ambiguous identities.
 
 ## Cluster usage by user
 
 This live view opens on **All partitions**. Choose one partition or
-**norm + gpu** for the default scope of `cluster_status_v2.py`. These
+**norm + gpu** to focus on the default compute partitions. These
 controls work independently of lab selection and the availability panel.
 
 - The first three figures summarize GPUs and logical CPUs allocated to
@@ -364,14 +350,12 @@ controls work independently of lab selection and the availability panel.
 
 The cluster view covers all visible users, including all service account
 work. Only the lab view requires CryoSPARC jobs to have a lab folder.
-The [cluster verification notes](verification/cluster-users.md) cover
-the comparison to the terminal script, visibility and sampling limits.
 
 ## Jobs and compute availability
 
 **My jobs** covers the configured personal account across all partitions.
 **Lab CryoSPARC** shows jobs from the configured service account with
-a Slurm output, error log or working directory under `/mnt/beegfs/valkov`.
+a Slurm output, error log or working directory inside your BeeGFS folder.
 Service jobs without a lab path are omitted and counted separately. Other
 members with jobs appear below these lists. Each queue check and the node
 inventory retain their own observation times.
@@ -397,7 +381,7 @@ devices on a single node and one node with that capacity. The model selector
 filters the GPU rows and **Node inventory**. Expand the inventory to see
 free GPUs, CPUs and scheduler memory together, sorted by free GPUs and then
 CPUs. Partition and model choices leave the job lists unchanged.
-See the [live Slurm and browser checks](verification/lab-jobs.md).
+See the [Slurm and browser checks](verification.md#compute-and-jobs).
 
 ## Compute history
 
@@ -425,7 +409,7 @@ nothing. Jobs crossing midnight contribute to each date they ran.
 The chart uses the job records available to the configured account.
 Zero means no allocation time was recorded for that date. The panel
 identifies the first recorded use if it falls after the range starts.
-The [verification notes](verification/compute-history.md) explain
+The [verification guide](verification.md#compute-and-jobs) covers
 coverage and the comparison with Slurm summary reports.
 
 ## Storage history
@@ -443,9 +427,8 @@ Eastern. The current hour and current day are partial.
   Individual histories can start earlier. If only Pool 2 has a current
   reading for a selected member, the chart opens there.
 - **BeeGFS · all pools** covers all users. **FRCE home** shows capacity
-  usage reported at your home directory. Shared scratch, Cryo-EM, RNABL
-  work and RNABL GRID-SPE show whole-share usage, including other users.
-  Transfer-host scratch is local and stays in the capacity table.
+  usage reported at your home directory. Shared scratch and any additional
+  network shares show whole-filesystem usage, including other users.
 
 Point, tap or use the arrow keys to inspect a time. Dots show measured
 values, vertical bars show the sampled low and high, and dashed lines
@@ -458,14 +441,13 @@ History grows from successful quota and filesystem checks while this page
 is visible with auto-refresh enabled. Manual refreshes also contribute.
 No directory walk or extra background job is needed. The range selector
 does not retrieve older data from the cluster. See the
-[storage history checks](verification/storage-history.md) for the
-initial coverage and how earlier readings were verified.
+[storage history checks](verification.md#storage-and-folders) for reproducible
+checks with synthetic readings.
 
 ## Quick Pool 1 estimate
 
-The dashboard aims to show a live reading within one minute of opening.
-[Timing and coverage checks](verification/quick-usage.md) include a
-start without any saved readings.
+For a personal profile, **My account** shows your Pool 1 usage. Add a
+BeeGFS folder in **Profile & lab** to enable the folder map and inventory.
 
 **Lab accounts** shows the Pool 1 space owned by the lab accounts BeeGFS
 reported, including CryoSPARC when available. It checks the configured owner's
@@ -483,9 +465,9 @@ comparable reading. The comparison favors a week-old reading, then a shorter
 span of at least one hour. The date shown is the actual baseline.
 
 **Saved folder sizes** reads the last published Pool 1 snapshot. Choose a
-level relative to `/mnt/beegfs/valkov`. Level 1 lists top-level folders,
-level 2 includes projects such as `cryoem/tests`, and level 3 includes their
-jobs or subfolders. Each size includes the recorded files at every depth
+level relative to the configured BeeGFS folder. Level 1 lists its direct
+subfolders. Levels 2 and 3 show the next two tiers. Each size includes
+the recorded files at every depth
 below that folder. Levels overlap, so view them separately. Direct files
 above the selected level are included in the mapped total. A partial
 snapshot may omit many folders and files.
@@ -499,7 +481,7 @@ allocation for the dates shown. Choose **Largest folders** to see the size
 ranking or select a folder to open its saved map.
 
 **Sampled directory changes** checks live timestamps across all pools. It
-checks up to 512 immediate entries each at the lab root and under `cryoem/`,
+checks up to 512 immediate entries in your configured folder,
 then samples up to 64 entries per selected recent branch. The sample has
 a two-second time budget and never opens a level-three directory. Creating,
 deleting or renaming entries may update these timestamps. Changes deeper
@@ -508,10 +490,10 @@ of the saved Pool 1 sizes.
 
 ## Pool 1 sunburst
 
-The **Pool 1 explorer** panel offers two views. **By account**
-uses the same reported subtotal as **Lab accounts**. Each slice shows one
+The **Pool 1 explorer** opens **By account** for a personal profile with
+no folder. Each slice shows one
 account's share. Refresh updates the readings without starting a folder scan.
-**By folder** shows saved sizes under `/mnt/beegfs/valkov`. The difference
+**By folder** shows saved sizes under the folder you configured. The difference
 between the two totals cannot be assigned to a particular folder. Quotas
 include files elsewhere, and the map may have gaps or include other owners.
 The panel keeps both totals visible when you zoom in. Under **By account**,
@@ -522,9 +504,9 @@ the path does not establish file ownership.
 
 ## Detailed folder inventory
 
-The **By folder** sunburst and table include CryoSPARC. The
-lab root is level zero. Selecting a folder keeps the same level-three limit
-in both views. For example, `cryoem/project/job` opens a summary of the
+The **By folder** sunburst and table cover all owners. Your configured
+folder is level zero. Selecting a folder keeps the same level-three limit
+in both views. For example, `group/project/run` opens a summary of the
 job's saved allocation, file count and recent activity. Use **Up** or the
 breadcrumbs to return. Paths can be copied directly.
 
@@ -616,9 +598,6 @@ affect folder deltas. Comparisons involving cached readings are labeled
 estimated; usable verified baselines are preferred. **Recent activity** instead shows the current allocation
 of recently modified files; it does not establish new bytes or net growth.
 
-See the [planning roadmap](../tasks/plan.md#resource-planning-roadmap) and the
-earlier [storage allowance backlog](next-iteration.md).
-
 ## Requirements and launch
 
 - Python 3.11 or newer locally; no packages or frontend build are required.
@@ -644,7 +623,7 @@ python3 -m frce_dashboard serve --port 8765 --open
 To collect one normalized JSON snapshot:
 
 ```sh
-python3 -m frce_dashboard collect --output /tmp/frce-status.json
+python3 -m frce_dashboard collect --output "$HOME/frce-status.json"
 ```
 
 ## Reading the numbers
@@ -661,9 +640,9 @@ python3 -m frce_dashboard collect --output /tmp/frce-status.json
 | Filesystem capacity | The filesystem/export's reported space, separate from your own quota and usage. NFS capacity may itself reflect server-side limits. |
 | BeeGFS health | Fresh, complete observations of management, storage targets, metadata targets and the client path. This is not an integrity or performance test. |
 
-The verified storage inventory includes home, the BeeGFS lab mount, shared scratch, the Cryo-EM share, the Valkov paths on RNABL work and RNABL GRID-SPE, and scratch local to the transfer host. Home, shared scratch and Cryo-EM currently provide no usable personal quota records through the available quota query. The page labels that limitation. The Cryo-EM mount root permits reading and traversal. Write permission can differ in its subdirectories.
-
-The [10 December quota assessment](quota-assessment-2026-12-10.md) establishes a live home-directory allowance through NFS capacity reporting and identifies writable lab subdirectories. The proposed next iteration will make those distinctions explicit in the dashboard; the current quota column still reflects the standard quota-command result.
+Storage checks cover your home, shared scratch, and the locations you
+add in Settings. Access can vary by subdirectory. See [storage and quota
+sources](research.md#storage-and-quotas) for how those readings are interpreted.
 
 ## Refresh, cache and shutdown
 
@@ -688,16 +667,11 @@ service normally exits after 15 minutes without page activity once the
 inventory is no longer running. Optional planner sampling suspends that
 idle timeout. The separate personal scratch schedule continues until removed.
 
-The status collectors save their latest normalized snapshot, with user-only permissions:
-
-```text
-~/Library/Caches/FRCE Dashboard/latest.json
-~/Library/Caches/FRCE Dashboard/latest-scratch-<configuration>.json
-~/Library/Caches/FRCE Dashboard/latest-pool1-<configuration>.sqlite
-~/Library/Caches/FRCE Dashboard/latest-storage-<configuration>.sqlite
-~/Library/Caches/FRCE Dashboard/latest-availability-<configuration>.sqlite
-~/Library/Caches/FRCE Dashboard/service-<port>.log
-```
+The service saves readings in `~/Library/Caches/FRCE Dashboard/` on
+macOS. New profiles use a `profiles/<scope>/` subfolder. The cache can
+include account names, job names, folder paths, and storage measurements.
+Keep it private. Existing installations may keep their original cache
+location to preserve history.
 
 The private Pool 1 database keeps 30 days of successful account readings,
 pruned on each new sample. It records the observation time, username, UID
@@ -745,7 +719,7 @@ Logs contain local startup and error information. An optional
 
 ## Configuration and troubleshooting
 
-Use the Settings gear for personal changes. [config.json](../config.json) supplies the initial template, trusted SSH aliases, BeeGFS configuration and pool labels. Saved personal settings take precedence over the template. An explicit `--config /path/to/custom.json` selects a separate, preconfigured installation and skips the new-user wizard. Use a separate `--cache` directory when testing an independent installation.
+Use the Settings gear for personal changes. [config.json](../config.json) contains shared SSH aliases, BeeGFS client configuration, pool labels, partitions, refresh intervals, and thresholds. Saved personal settings take precedence over the template. A complete private configuration supplied with `--config` can skip the wizard. Use a separate `--cache` directory when testing an independent installation.
 
 If a source fails, open **Collection details & freshness** for the command diagnostic, observation date and latest attempt. Check the VPN and your normal `ssh frce` / `ssh frce-xfer` access. If the local service is offline, rerun the launcher. Unknown or refused quota queries require a supported quota source; the dashboard does not infer a personal limit from shared free space.
 
@@ -760,9 +734,7 @@ node --test tests/*.test.mjs
 node tests/browser.mjs
 ```
 
-Browser checks require Node 22+ and an installed Chrome/Chromium. They launch an isolated temporary profile, use the local dashboard, and intercept API responses for fault fixtures without changing the cluster. Set `FRCE_TEST_URL` if your service uses another local port; set `FRCE_CHROME_BINARY` if Chrome is outside the normal locations. The suite closes its own browser and saves screenshots/results under `docs/verification/`.
-
-See the [verification record](verification.md), [research](research.md), [approved specification](../SPEC.md), [implementation checklist](../tasks/todo.md), and [quota assessment](quota-assessment-2026-12-10.md). The original `/mnt/beegfs/valkov/cluster_status_v2.py` and cluster data are not modified.
-
-The incremental folder updater has its own [specification](../SPEC-incremental-folder-scans.md)
-and [verification evidence](verification/incremental-folders.md).
+See the [verification guide](verification.md) for browser requirements and
+test data handling. The [source notes](research.md), [dashboard specification](../SPEC.md),
+[folder inventory](../SPEC-pool1-folder-growth.md), and [incremental updates](../SPEC-incremental-folder-scans.md)
+describe the implementation.

@@ -195,18 +195,18 @@ class ProbeTests(unittest.TestCase):
         self.assertFalse(any(e['kind']=='file' for e in events))
 
     def test_levels_honor_account_scopes_and_depth_from_the_lab_root(self):
-        folders=['','cryoem','cryoem/project','cryoem/project/job','cryoem/project/job/maps',
-                 'cryoem/other-account','user','user/a','user/a/b','user/a/b/c','another-user']
+        folders=['','projects','projects/project','projects/project/job','projects/project/job/maps',
+                 'projects/other-account','user','user/a','user/a/b','user/a/b/c','another-user']
         for name in folders:
             folder=self.root/name
             folder.mkdir(exist_ok=True)
             (folder/'data').write_bytes(b'bytes')
         scopes=[dict(path=str(self.root/name),shallow=shallow,service=True)
-                for name,shallow in [('cryoem/project',False),('user',False),('',True),('cryoem',True)]]
+                for name,shallow in [('projects/project',False),('user',False),('',True),('projects',True)]]
         with patch('frce_dashboard.index_probe.os.scandir',wraps=os.scandir) as scan:
             events,done=self.run_command(op='levels',scopes=scopes)
         expected={str(self.root/name) for name in
-                  ('','cryoem','cryoem/project','cryoem/project/job','user','user/a','user/a/b')}
+                  ('','projects','projects/project','projects/project/job','user','user/a','user/a/b')}
         self.assertTrue(done['complete'],events)
         self.assertEqual({call[0][0] for call in scan.call_args_list},expected)
         self.assertEqual(set(self.queries),{path+'/data' for path in expected})

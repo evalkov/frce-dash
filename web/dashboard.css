@@ -307,6 +307,7 @@ main {
 .level-picker button[aria-pressed="true"] {background: var(--soft-blue); color: var(--blue); border-color: var(--blue);}
 .usage-views {display: grid; grid-template-columns: minmax(400px,1fr) minmax(0,1fr); gap: 24px; align-items: center;}
 .usage-views .level-picker {display: grid; grid-template-columns: 1fr 1fr; gap: 8px;}
+.usage-views button[hidden] {display: none;}
 .usage-views button {display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; align-items: baseline; padding: 12px 16px; text-align: left;}
 .usage-views button strong {font-size: 18px; font-variant-numeric: tabular-nums;}
 .usage-views .source-stamp {grid-column: 1/-1; font-weight: 400; text-align: left; white-space: normal;}

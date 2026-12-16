@@ -95,10 +95,10 @@ function storageRows(status,members,dates,now,online) {
         (scope==='cohort' && (!requested || reported!==requested))});
   }
   for(const pool of ['1','2']) {
-    const key='members_'+pool;
+    const key=(status.personal_only ? 'users_' : 'members_')+pool;
     // The saved subtotal is scoped to one exact reported membership. Never
     // add unrelated member endpoints to reconstruct a missing subtotal.
-    add('cohort',pool,'Lab accounts',false,poolSamples(status,history,pool),key);
+    if(!status.personal_only) add('cohort',pool,'Lab accounts',false,poolSamples(status,history,pool),key);
     const report=status.sections.quotas.data?.[key];
     const known=[...(report?.members || []),...(report?.rows || [])];
     for(const member of members) {
@@ -135,7 +135,7 @@ export function monthlyReport(status,month,online=true,now=Date.now()) {
   const totals=accountTotals(accounts,days);
   const storage=storageRows(snapshot,model.storageRows,dates,now,online);
   const sources=[...accounts,...storage];
-  return {lab_name:labName(status),service_enabled:hasService(status),month,start:dates[0],end:dates.at(-1),days,current,accounts,totals,storage,
+  return {lab_name:labName(status),personal_only:status.personal_only,service_enabled:hasService(status),month,start:dates[0],end:dates.at(-1),days,current,accounts,totals,storage,
     partial:!accounts.length || sources.some(r=>r.partial),cached:!online || sources.some(r=>r.cached)};
 }
 
@@ -164,7 +164,7 @@ export function reportCsv(report) {
       row.first,row.last,row.change,row.from,row.at,row.estimated,row.cached,row.partial,row.reported,row.requested];
     lines.push(fields.map(cell).join(','));
   }
-  add('compute_total',{...report.totals,label:'Lab total (account-days)',
+  add('compute_total',{...report.totals,label:report.personal_only ? 'Account total' : 'Lab total (account-days)',
     estimated:report.accounts.some(r=>r.estimated),cached:report.accounts.some(r=>r.cached),
     partial:!report.accounts.length || report.accounts.some(r=>r.partial)});
   for(const row of report.accounts) add('compute',row);

@@ -28,7 +28,7 @@ def batch(csv, when='2026-12-15T12:00:00+00:00'):
 
 class MemberQuotaTests(unittest.TestCase):
     def setUp(self):
-        config = load_config(Path(__file__).resolve().parents[1] / 'config.json')
+        config = load_config(Path(__file__).resolve().parents[1] / 'tests/fixtures/config.json')
         self.config = dict(config, account='alice', service_account='service', lab_group='team')
         self.sources = Sources(self.config)
 

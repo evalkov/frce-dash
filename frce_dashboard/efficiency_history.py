@@ -4,7 +4,7 @@ from datetime import datetime
 import re
 
 from .efficiency import _cpu_seconds, add_efficiency, new_efficiency
-from .lab_slurm import _response
+from .lab_slurm import _response, service_root
 from .planning import _add_balance, _attempts, _request
 from .slurm import _ACTIVE_STATES, _absolute_path, _count, _job_folder
 from .usage_history import EASTERN, FAILURE_STATES
@@ -40,8 +40,8 @@ def daily_results(text, config, observed_at, start, end):
             or start >= end):
         raise ValueError('Invalid efficiency observation interval')
     observed = datetime.fromisoformat(observed_at.replace('Z', '+00:00'))
-    root = _absolute_path(config['beegfs_path'])
-    if observed.utcoffset() is None or not root or root == '/':
+    root = service_root(config)
+    if observed.utcoffset() is None:
         raise ValueError('Missing efficiency scope or observation time')
     until = int(observed.timestamp())
     members, _, raw = _response(text, config, history=True)

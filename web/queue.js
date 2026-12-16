@@ -78,7 +78,7 @@ export function pendingRequests(status,members,online) {
         reason,...queueTiming(job,reading.when)});
     }
   }
-  return {requests,accounts,missingRoster:!section?.data?.lab?.members};
+  return {requests,accounts,missingRoster:!status.personal_only && !section?.data?.lab?.members};
 }
 
 function indicator(id,label,value) {
@@ -113,7 +113,7 @@ function liveSummary(live) {
     el('p',{class:'help'},requests.length ?
       `At the last check, ${count(requests.filter(r=>r.submitted!=null).length)} of ${count(requests.length)} records had a submission time and ${count(requests.filter(r=>r.eligible!=null).length)} had a verified eligibility time. ` :
       'Ages use the last queue check. A dash means no verified age. ',
-      el('a',{href:'#jobs-panel'},'See lab jobs and reasons ↑')));
+      el('a',{href:'#jobs-panel'},'See jobs and reasons ↑')));
 }
 
 function comparison(buckets,field) {
@@ -185,7 +185,7 @@ export function renderQueue(status,online) {
   }},'Reset'));
   draw();
   return el('section',{id:'queue-panel','aria-labelledby':'queue-title'},
-    el('h3',{id:'queue-title'},'Lab queue and wait times'),
-    el('p',{class:'help'},'Current lab members'+(hasService(status) ? ' and verified CryoSPARC jobs' : '')+' · Compare past waits for similar requests.'),
+    el('h3',{id:'queue-title'},status.personal_only ? 'My queue and wait times' : 'Lab queue and wait times'),
+    el('p',{class:'help'},(status.personal_only ? 'My jobs' : 'Current lab members')+(hasService(status) ? ' and verified CryoSPARC jobs' : '')+' · Compare past waits for similar requests.'),
     filters,results);
 }

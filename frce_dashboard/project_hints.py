@@ -23,17 +23,15 @@ def shallow_projects(root):
         if os.fstat(descriptor).st_dev != device:
             partial = True
             return
-        # Check the lab root and the optional cryoem directory. Sample recently changed
-        # branches below them. Never open the directories at level three.
-        primary = parent in (root, root+'/cryoem')
-        limit = 512 if primary else 64
+        # Sample the most recently changed branches, stopping before level three.
+        limit = 512 if depth == 0 else 64
         recent = []
         with os.scandir(descriptor) as entries:
             for i, entry in enumerate(entries):
                 if i >= limit or time.monotonic() >= deadline:
                     partial = True
                     break
-                if entry.name == '__pycache__' or (parent == root and entry.name == 'cryoem'):
+                if entry.name == '__pycache__':
                     continue
                 try:
                     info = entry.stat(follow_symlinks=False)
@@ -49,8 +47,7 @@ def shallow_projects(root):
                     candidates.append((info.st_mtime, parent + '/' + entry.name))
                     if depth < 2:
                         recent.append((-info.st_mtime, entry.name))
-        branches = ['cryoem'] if depth == 0 else []
-        branches.extend(name for _,name in sorted(recent)[:4 if depth==1 and primary else 2])
+        branches = [name for _, name in sorted(recent)[:4 if depth == 0 else 2]]
         for name in branches:
             if time.monotonic() >= deadline:
                 partial = True
@@ -61,9 +58,6 @@ def shallow_projects(root):
                     inspect_scope(child, parent + '/' + name, device, depth+1)
                 finally:
                     os.close(child)
-            except FileNotFoundError:
-                if depth or name != 'cryoem':
-                    partial = True
             except OSError:
                 partial = True
 
@@ -93,7 +87,7 @@ def parse_project_hints(text, root):
     for row in payload['rows']:
         path, when = row['path'], row['modified']
         if (not isinstance(path, str) or not path.isprintable() or os.path.normpath(path) != path or
-                not path.startswith(root+'/') or path == root+'/cryoem' or
+                not path.startswith(root+'/') or
                 path.count('/') > root.count('/')+3 or '__pycache__' in path[len(root)+1:].split('/') or path in seen or
                 type(when) not in (float, int) or not now-7*86400-60 <= when <= now+60):
             raise ValueError('Invalid project folder path or timestamp')

@@ -11,7 +11,7 @@ from frce_dashboard.service import Dashboard
 from frce_dashboard.server import create_server
 
 
-CONFIG = Path(__file__).parents[1] / 'config.json'
+CONFIG = Path(__file__).parents[1] / 'tests/fixtures/config.json'
 
 
 class DashboardTests(unittest.TestCase):
@@ -176,7 +176,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request('GET', '/')[0], 200)
         code, data = self.request('GET', '/api/status')
         self.assertEqual(code, 200)
-        self.assertEqual(json.loads(data)['account'], 'valkove2')
+        self.assertEqual(json.loads(data)['account'], 'example_owner')
         self.assertEqual(self.request('GET', '/config.json')[0], 404)
         self.assertEqual(self.request('GET', '/api/status', headers={'Host': 'evil.example'})[0], 403)
 
@@ -218,7 +218,7 @@ class HTTPTests(unittest.TestCase):
             self.assertFalse(monitor.running)
             self.assertEqual(self.request('GET', '/api/folders')[0], 200)
             self.assertEqual(self.request('GET', '/api/folders?path=/etc')[0], 400)
-            third = '/api/folders?path=' + monitor.history.root + '/cryoem/project/job'
+            third = '/api/folders?path=' + monitor.history.root + '/projects/project/job'
             self.assertEqual(self.request('GET', third)[0], 200)
             self.assertEqual(self.request('GET', third + '/maps')[0], 400)
             self.assertEqual(self.request('POST', '/api/folders/scan', '{}')[0], 403)
@@ -274,7 +274,7 @@ class HTTPTests(unittest.TestCase):
         code,result = self.request('POST',endpoint,'{"continue":true}',headers)
         self.assertEqual((code,json.loads(result)), (202,{'started':False}))
         self.assertFalse(monitor.background_path.exists())
-        hint=monitor.history.root+'/cryoem/recent'
+        hint=monitor.history.root+'/projects/recent'
         self.dashboard._snapshot['sections']['quotas']['data']={'project_hints':{'rows':[{'path':hint}]}}
         with patch.object(monitor,'background',return_value=True) as background:
             code,result = self.request('POST',endpoint,'{"enabled":true}',headers)

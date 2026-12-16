@@ -301,6 +301,8 @@ def summarize_quotas(observations: dict, config: dict, diagnostics=None) -> dict
     for identifier in (1, 2):
         pool = dict(you=None, service=None, lab=None)
         for kind, names in (('users', configured_users(config)), ('group', [config['lab_group']])):
+            if kind == 'group' and not config['lab_group']:
+                continue
             key = f'{kind}_{identifier}'
             try:
                 if observations.get(key) is None:

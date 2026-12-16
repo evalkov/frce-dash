@@ -1,52 +1,23 @@
-# Spec Delta: Valkov lab Pool 1 folder growth and sunburst
-
-Status: implemented; first full live inventory in progress
-
-Date: 14 December 2026
+# Pool 1 folder growth and sunburst
 
 ## Objective
 
-Show which Valkov lab folders consume Pool 1 space and which have the largest
-measured increases over approximately seven days. Include all file owners in
-the lab tree and CryoSPARC. Add a clickable sunburst inspired by the user's
-FolderSizes screenshot, with a ranked growth table alongside it.
+Show which folders use Pool 1 space, how their sizes have changed, and
+where the inventory is incomplete. A configured folder can contain files
+owned by many accounts. The folder map and ownership quotas answer
+different questions.
 
-This is one addition to the existing dashboard. It inherits the Python standard
-library, browser ES modules, styling, source timestamp conventions, and testing
-tools in [SPEC.md](SPEC.md).
-
-## Current behavior and evidence
-
-- The dashboard observes pool targets and overlapping UID/GID quotas, and saves
-  only the latest normalized snapshot. It has no folder measurements or time
-  series. See SPEC.md, Storage, BeeGFS, and Refresh/cache sections.
-- `/mnt/beegfs/valkov` contains files from multiple lab members, CryoSPARC
-  projects at its root, and additional projects beneath `cryoem` and
-  `lea-collaborations`. Scope must not be restricted to `valkove2`'s UID.
-- Read-only checks on 14 December verified the existing noninteractive hop from
-  `frce-xfer` to `ncifvalkocryosparc@fsitgl-xfer03p.ncifcrf.gov`. That account can
-  read its archived inventories. Ordinary dashboard access remains `valkove2`.
-- A top-level lab directory was unreadable as `valkove2`. More access gaps may
-  occur below the inspected level. Whole-lab coverage cannot yet be claimed.
-- The 8 December CryoSPARC inventory covered 14 recognized projects and only
-  UID 100180. It excluded inaccessible discovery paths and external symlink
-  targets. P50 and P52 scans took 1,784 and 1,960 seconds, respectively. Their
-  manifests contain millions of paths. These are not suitable for the normal
-  15-second page polling loop or 28-second status collection budget.
-- The archived inventory precedes a large Pool 1-to-Pool 2 migration. It is not
-  a complete lab baseline for 7 December and must not be presented as one.
-- Installed BeeGFS 7.4.7 supports `--find --storagepoolid=1 --onlyallocated` and
-  batched `--getentryinfo --null`. Directory stripe defaults alone cannot
-  establish the placement of existing file data.
+The [dashboard specification](SPEC.md) covers the runtime and local service.
+[Incremental updates](SPEC-incremental-folder-scans.md) covers index reuse.
 
 ## Scope and measurement
 
-1. Start at `/mnt/beegfs/valkov`, including hidden directories, every owner, and
-   nested CryoSPARC project/job folders. Display the configured root explicitly.
+1. Start at the user-selected BeeGFS folder and include hidden directories,
+   nested projects and every owner. Display the configured root explicitly.
    Account-owned data outside that root is outside this view and must not be
    implied to be covered by a lab-folder total.
-2. Use read-only metadata collection on the transfer host. Use the verified
-   CryoSPARC account hop for its project trees where necessary. Combine access
+2. Use read-only metadata collection on the transfer host. Use a shared
+   account only when configured and authorized for its project trees. Combine access
    results by canonical path/file identity, with no duplicate account passes
    contributing additional bytes. Do not change permissions or credentials.
 3. Identify files actually allocated on Pool 1. Resolve pool target membership
@@ -66,7 +37,7 @@ tools in [SPEC.md](SPEC.md).
 
 ## User interface
 
-- Add a full-width **Valkov lab · Pool 1 folders** panel beneath the current
+- Add a full-width **Pool 1 explorer** panel beneath the current
   compute/Pool 1 overview, using the existing light/dark visual language.
 - The sunburst shows current measured usage: inner rings are larger folders,
   outer rings are descendants, and segment area represents allocated bytes.
@@ -100,11 +71,8 @@ tools in [SPEC.md](SPEC.md).
 
 ## History and collection behavior
 
-The approved [incremental update delta](SPEC-incremental-folder-scans.md)
-extends these original requirements: retain a current per-file/directory index,
-perform daily incremental estimates with weekly full verification, resume
-unfinished directory work, and label cached comparisons with both observations'
-actual scope dates. It supersedes the original daily full-scan behavior below.
+The [incremental update design](SPEC-incremental-folder-scans.md) defines
+how to retain progress and display the dates for cached estimates.
 
 - Store compact directory observations locally with user-only permissions and
   atomic persistence. Retain 30 days independently of `latest.json`.
@@ -112,10 +80,8 @@ actual scope dates. It supersedes the original daily full-scan behavior below.
   inventory runs at a time, with bounded memory, streaming metadata, cancellation,
   and a default two-hour wall-clock budget. A timeout produces a partial result,
   not a successful whole-lab measurement.
-- After the initial inventory, request a due scan at most once per 24 hours
-  while the dashboard is visible and automatic collection is enabled. The
-  regular Refresh control must not trigger a new recursive scan. An explicit
-  Scan folders control can start one sooner when none is running.
+- Keep background inventory off until explicitly enabled. The normal
+  Refresh action does not request a recursive scan.
 - An already-started scan may finish within its budget after the tab is hidden;
   do not start another while hidden or closed. No login item, cron job, or
   permanent remote monitoring service is installed. Sleep/offline periods can
@@ -131,15 +97,12 @@ actual scope dates. It supersedes the original daily full-scan behavior below.
   as net change in attributed Pool 1 file usage, not new data written. Do not
   claim to distinguish migration, creation, and deletion without supporting
   per-file history.
-- Historic migration manifests may later support explicitly dated, limited-scope
-  comparisons if their coverage/metric compatibility is verified. Do not import
-  their selected migration-candidate totals as complete lab history.
 
 ## Success criteria and verification
 
 1. Synthetic inventories prove Pool 2 exclusion, incomplete/mixed placement,
    sparse files, hard-link deduplication, symlink handling, and every-owner scope.
-2. Both ordinary and CryoSPARC access paths work in bounded read-only preflights;
+2. Personal and optional service account access paths work in bounded read-only preflights;
    unreadable lab-member subtrees remain explicit gaps.
 3. Tests cover history retention, restarts, missing/changed scopes, time-window
    selection, failed scans, new/deleted folders, positive and negative deltas,
@@ -167,22 +130,8 @@ Implementation belongs in `frce_dashboard/` for collection/history, `web/` for
 the panel/chart, and `tests/` for fixtures and checks. Update README.md with
 measurement meaning, scan controls, costs, coverage, and history retention.
 
-## Boundaries and deferred work
+## Boundaries
 
-This delta introduces bounded folder inventories and retained history as a
-specific exception to V1's prohibition on automatic recursive scans. Existing
-frequent status refreshes remain lightweight. No data migration, deletion,
-permission change, active-job modification, content hashing, or cluster-wide
-scan is part of this feature.
-
-Deferred: exact retrospective reconstruction of the unrecorded last seven days;
-whole-pool attribution outside lab paths; always-on scheduled collection when
-the Mac/dashboard is closed; live CryoSPARC master integration; event-level
-classification of every write, rename, deletion, and pool migration.
-
-## Open questions
-
-No further scope choice is needed: the user selected the whole Valkov lab,
-including CryoSPARC, and supplied the sunburst reference. Remaining access gaps
-and practical scan throughput will be measured during implementation and shown
-as limitations rather than silently narrowing coverage.
+Folder inventory never moves or deletes files. It requires no permission
+changes, job modifications or content hashing. The chart cannot establish
+historical growth before a comparable baseline exists.

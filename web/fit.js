@@ -3,10 +3,10 @@ import {el,bytes,count,dateTime,badge,observedTime} from './ui.js';
 
 const GIB=1024n**3n;
 export const fitPresets=Object.freeze({
-  '2d':{label:'2D classification',gpus:1,cpus:8,memory:64},
-  nonuniform:{label:'Nonuniform refinement',gpus:2,cpus:16,memory:128},
-  large:{label:'Large refinement',gpus:4,cpus:32,memory:256},
-  multi:{label:'Multi-GPU refinement',gpus:8,cpus:64,memory:512}
+  '2d':{label:'1 GPU · 8 CPUs',gpus:1,cpus:8,memory:64},
+  nonuniform:{label:'2 GPUs · 16 CPUs',gpus:2,cpus:16,memory:128},
+  large:{label:'4 GPUs · 32 CPUs',gpus:4,cpus:32,memory:256},
+  multi:{label:'8 GPUs · 64 CPUs',gpus:8,cpus:64,memory:512}
 });
 const views=new Map();
 function requestView(status) {

@@ -16,13 +16,13 @@ class DailyScratchTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.cache = Path(folder.name) / 'latest.json'
-        self.config = load_config(Path(__file__).parents[1] / 'config.json')
+        self.config = load_config(Path(__file__).parents[1] / 'tests/fixtures/config.json')
         self.target = scope(self.config)
         self.path = summary_path(self.cache, self.target)
         self.now = datetime(2025, 12, 9, 12, 15, tzinfo=timezone.utc)
         self.reading = dict(account=self.target[0], path=self.target[1], owner_uid=123,
-                            bytes='46655017472', owned_bytes='46320778752', gaps=116, entries=736,
-                            job_id='56025407', node='cn127', observed_at=self.now.isoformat())
+                            bytes='2147483648', owned_bytes='1073741824', gaps=3, entries=12,
+                            job_id='12345', node='node01', observed_at=self.now.isoformat())
         stub = patch('frce_dashboard.scratch.measure', return_value=self.reading)
         self.measure = stub.start()
         self.addCleanup(stub.stop)
@@ -34,7 +34,7 @@ class DailyScratchTests(unittest.TestCase):
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(run_due(self.config, self.cache, self.now+timedelta(hours=13)), 'already measured')
         self.measure.assert_called_once_with(*self.target)
-        self.assertEqual(scratch_status(self.config, self.cache, self.now)['reading']['gaps'], 116)
+        self.assertEqual(scratch_status(self.config, self.cache, self.now)['reading']['gaps'], 3)
         tomorrow = self.now+timedelta(days=1)
         self.measure.return_value = dict(self.reading, observed_at=tomorrow.isoformat(), gaps=0)
         self.assertEqual(run_due(self.config, self.cache, tomorrow), 'measured')
@@ -103,13 +103,13 @@ class DailyScratchTests(unittest.TestCase):
         target = self.cache.with_name('schedule.plist')
         with patch.object(scratch_daily, 'PLIST', target), patch.object(scratch_daily.sys, 'platform', 'darwin'), \
                 patch.object(scratch_daily.subprocess, 'run', return_value=Mock(returncode=1)) as launchctl:
-            scratch_daily.configure(True)
+            scratch_daily.configure(True, self.config)
             plist = plistlib.loads(target.read_bytes())
             self.assertEqual(plist['ProgramArguments'][1:], ['-m','frce_dashboard.scratch_daily','--if-due'])
             self.assertEqual(plist['StartCalendarInterval'], {'Minute':15})
             self.assertEqual(launchctl.call_args.args[0][1], 'bootstrap')
             launchctl.return_value = Mock(returncode=0)
-            scratch_daily.configure(True)
+            scratch_daily.configure(True, self.config)
             self.assertEqual(launchctl.call_args.args[0][1], 'print')
             scratch_daily.configure(False)
             self.assertEqual(launchctl.call_args.args[0][1], 'bootout')

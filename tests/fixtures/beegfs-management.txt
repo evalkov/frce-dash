@@ -1,2 +1,2 @@
-bgfs09p [ID: 1]
+example-manager [ID: 1]
    Reachable: <yes>

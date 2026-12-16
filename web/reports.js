@@ -15,7 +15,7 @@ let selected,profile;
 function download(report) {
   const blob=new Blob([reportCsv(report)],{type:'text/csv;charset=utf-8'});
   const url=URL.createObjectURL(blob);
-  const link=el('a',{href:url,download:`frce-lab-${report.month}.csv`});
+  const link=el('a',{href:url,download:`frce-${report.personal_only ? 'account' : 'lab'}-${report.month}.csv`});
   document.body.append(link);
   link.click();
   link.remove();
@@ -28,8 +28,8 @@ function printSummary() {
   window.print();
 }
 
-function summary({totals,accounts,storage,days}) {
-  const pool=storage.find(row=>row.scope==='cohort' && row.pool==='1');
+function summary({totals,accounts,storage,days,personal_only}) {
+  const pool=storage.find(row=>row.scope===(personal_only ? 'member' : 'cohort') && row.pool==='1');
   const metric=(key,label,value,note)=>el('div',{class:'report-card'},
     el('span',{},label),el('strong',{id:'report-'+key},value),el('small',{},note));
   const measured=coverage(totals.days,totals.expectedDays)+' account-days';
@@ -37,7 +37,7 @@ function summary({totals,accounts,storage,days}) {
     metric('gpu','GPU-hours',duration(totals.gpu),measured),
     metric('cpu','CPU-hours',duration(totals.cpu),coverage(totals.measured,accounts.length)+' accounts reporting'),
     metric('failures','Failed attempts',count(totals.failures),coverage(totals.failureDays,totals.expectedDays)+' account-days'),
-    metric('pool','Pool 1 · lab change',signedBytes(pool?.change),
+    metric('pool',personal_only ? 'Pool 1 · change' : 'Pool 1 · lab change',signedBytes(pool?.change),
       coverage(pool?.days || 0,days)+' days sampled'));
 }
 
@@ -103,10 +103,11 @@ function content(report) {
       report.cached ? badge('Cached','warning') : null,
       report.partial ? badge('Partial coverage','warning') : null),
     el('p',{class:'help',id:'report-dates'},eastern.formatRange(new Date(report.start+'T12:00:00Z'),new Date(report.end+'T12:00:00Z')),
-      ` Eastern · ${accounts.length} current accounts × ${days} days. Totals include only reported data. A dash means unavailable.`),
+      ` Eastern · ${accounts.length} current account${accounts.length===1 ? '' : 's'} × ${days} days. Totals include only reported data. A dash means unavailable.`),
     summary(report),usage(report),
     el('section',{id:'report-storage'},el('h3',{},'Storage movement'),
-      el('p',{class:'help'},'Lab totals use the same reported accounts at both dates, including former members. Network shares cover the whole filesystem. Home shows directory capacity.'),
+      el('p',{class:'help'},report.personal_only ? 'Pool changes cover files you own. Network shares show whole filesystem usage.' :
+        'Lab totals use the same reported accounts at both dates, including former members. Network shares cover the whole filesystem. Home shows directory capacity.'),
       movement(overall,'report-scopes',days),
       individual.length ? disclosure('report-individual','BeeGFS by account',movement(individual,'report-storage-accounts',days)) : null),
     el('p',{class:'help report-method'},'One account-day means one account with data on one Eastern date. Storage change uses the first and last readings within the month and requires at least two samples. The CSV includes coverage and timestamps.'),
@@ -128,7 +129,7 @@ export function renderReports(status,online) {
     months.map(key=>el('option',{value:key,selected:key===selected},monthTitle(key))));
   show(selected);
   return el('section',{id:'reports','aria-labelledby':'reports-title'},
-    el('div',{class:'report-tools'},el('h3',{id:'reports-title'},'Monthly lab report'),
+    el('div',{class:'report-tools'},el('h3',{id:'reports-title'},status.personal_only ? 'Monthly report' : 'Monthly lab report'),
       el('label',{},'Month ',month),
       el('button',{type:'button',id:'report-download',onclick:()=>download(report)},'Download CSV'),
       el('button',{type:'button',id:'report-print',onclick:printSummary},'Print summary')),

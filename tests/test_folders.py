@@ -5,6 +5,8 @@ import time
 import subprocess
 import sys
 import json
+import os
+import pwd
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,7 +16,25 @@ from frce_dashboard.folder_probe import parse_entries, placement_state
 from frce_dashboard.folders import FolderMonitor
 
 
-ROOT = '/mnt/beegfs/valkov'
+ROOT = '/mnt/beegfs/example'
+
+
+class ScopeDiscoveryTests(unittest.TestCase):
+    def test_routing_uses_ownership_and_the_configured_root(self):
+        from frce_dashboard.folder_scan import discovery_program
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory).resolve()
+            (root/'unrelated-name'/'nested').mkdir(parents=True)
+            (root/'alias').symlink_to(root/'unrelated-name')
+            def discover(service):
+                code=discovery_program(str(root),service)
+                data=json.loads(subprocess.check_output([sys.executable,'-I','-c',code]))
+                self.assertEqual(data['gaps'], [])
+                return {str(Path(s['path']).relative_to(root)):(s['shallow'],s['service'])
+                        for s in data['scopes']}
+            self.assertEqual(discover(''), {'.':(True,False),'unrelated-name':(False,False)})
+            self.assertEqual(discover(pwd.getpwuid(os.getuid()).pw_name),
+                             {'.':(True,True),'unrelated-name':(True,True),'unrelated-name/nested':(False,True)})
 
 
 def record(path, key, allocated, modified=100):

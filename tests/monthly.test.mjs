@@ -182,5 +182,17 @@ test('reports and CSV carry the configured lab label safely and record optional 
   const csv=reportCsv(result);
   assert(csv.startsWith('lab,month,'));
   assert(csv.includes('"\'=Example lab"'));
-  assert(!csv.includes('Valkov'));
+  assert(!csv.includes('My account'));
+});
+
+test('a personal export excludes group totals, other accounts, and former members',()=>{
+  const status=fixture();
+  status.personal_only=true;
+  status.service_account='';
+  status.sections.quotas.data.checks=checks('users_1','users_2');
+  const result=report(status);
+  assert.deepEqual(result.accounts.map(r=>r.label),['owner']);
+  assert.deepEqual(result.storage.filter(r=>r.pool).map(r=>r.scope),['member','member']);
+  assert.equal(result.storage.find(r=>r.pool==='2').last,65n);
+  assert.doesNotMatch(reportCsv(result),/Lab accounts|Lab total|Retired|Service|Bob/);
 });

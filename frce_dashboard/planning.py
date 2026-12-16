@@ -5,7 +5,7 @@ from datetime import datetime
 import re
 
 from .efficiency import _fields, _kib, add_efficiency, new_efficiency
-from .lab_slurm import _argv, _response
+from .lab_slurm import _argv, _response, service_root
 from .slurm import _absolute_path, _count, _job_counts, _job_folder
 
 
@@ -101,9 +101,9 @@ def _add_balance(group, row, steps, span):
 
 def normalize_planning(text, config, observed_at):
     members, _, raw = _response(text, config, history=True)
-    root = _absolute_path(config['beegfs_path'])
+    root = service_root(config)
     observed = datetime.fromisoformat(observed_at.replace('Z', '+00:00'))
-    if not root or root == '/' or observed.utcoffset() is None:
+    if observed.utcoffset() is None:
         raise ValueError('Missing planning scope or observation time')
     end = int(observed.timestamp())
     begin = end - WEEK
