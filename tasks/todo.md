@@ -229,3 +229,22 @@ Dependencies: Tasks 9–13. Likely files: `web/storage.js`, `tests/browser.mjs`,
 ### Checkpoint: next iteration complete
 
 - [ ] All new acceptance criteria have evidence, source limitations are explicit, and the development guide/checklist are updated to reflect the delivered state.
+
+## Resource planning
+
+[Roadmap and constraints](plan.md#resource-planning-roadmap) · Tasks 15–21 build on the current dashboard independently of the earlier quota backlog.
+
+- [x] **15. Single-node fit** — In `web/fit.js` and its stylesheet, add editable presets, partition and model filters. Verify same-node limits, incomplete data, stale readings and persistent controls with Node tests. Medium.
+- [x] **16. Lab failures** — In `usage_history.py` and `web/failures.js`, classify completed failures by end time, user and cause. Verify deduplication, current membership, zero vs missing and both windows using Python and Node tests. Medium.
+- [x] **Checkpoint A** — Confirm the live jobs and accounting queries retain their scope, cost and privacy boundaries.
+- [x] **17. Storage runway** — In `storage_history.py` and `web/runway.js`, collect comparable capacity observations and show a qualified estimate to the critical threshold. Test inventory changes, gaps and flat or declining usage. Medium.
+- [x] **18. Availability history** — In `availability.py` and `web/availability.js`, aggregate successful node observations by model and quarter hour and render local weekday/hour coverage. Verify bucketing, retention, missing vs zero and time zones. Medium.
+- [x] **Checkpoint B** — After 17–18, verify history is bounded, survives restarts and excludes incomplete reads and synthetic backfill.
+- [x] **19. Optional sampling** — After 17–18, add a local opt-in session control in `server.py`, `service.py` and `sources.py`. Test authorization, cadence, idle behavior and exclusion of job and file scans. Medium.
+- [x] **20. Dashboard integration** — After 15–19, connect planner navigation, views and freshness in `web/index.html` and `web/dashboard.js`. Exercise selection, refresh and fallback in `tests/browser.mjs`. Medium.
+- [x] **21. Release check** — After 20, update `README.md`, run Python, Node and Chrome checks, inspect responsive views and compare live status without initiating deep scans. Small.
+- [x] **Checkpoint C** — Verify the running build, sampling default, privacy and repository state.
+- [ ] **22. Queue diagnostics** — Validate eligibility timestamps before displaying historical waits. Test held jobs and incomplete records.
+- [ ] **23. Allocation efficiency** — Validate accounting and telemetry coverage before displaying ratios. Test missing or incompatible metrics.
+- [ ] **24. Local alerts** — After 19–21, verify opt-in, deduplication, quiet hours and outage recovery.
+- [ ] **25. Monthly exports** — After 21, reconcile local reports with dashboard totals, roster boundaries and month cutoffs.

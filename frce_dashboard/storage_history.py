@@ -40,6 +40,62 @@ def _subtotal(pool, rows):
     return f'{pool}-members:{digest}', str(sum(amounts.values()))
 
 
+def _pool_capacity(data):
+    checks = data.get('checks', {})
+    if not all(_live(checks, key) for key in ('storage_targets', 'pools', 'mirrors')):
+        return
+    observed = _live(checks, 'storage_targets')
+    for pool in data.get('pools', []):
+        # summarize_beegfs exposes usable_free_bytes only for healthy,
+        # fully inventoried targets with verified absence of mirroring.
+        if (not pool.get('complete') or pool.get('capacity_scope') != 'reported target capacity'
+                or pool.get('usable_free_bytes') is None or pool['usable_free_bytes'] != pool.get('free_bytes')):
+            continue
+        rows = [t for t in data.get('targets', []) if t['pool_id'] == pool['id']]
+        if (not rows or sorted(t['id'] for t in rows) != sorted(pool['target_ids'])
+                or any(t['reachability'] != 'Online' or t['consistency'] != 'Good'
+                       or not t.get('total_bytes') or t.get('free_bytes') is None for t in rows)):
+            continue
+        total = sum(int(t['total_bytes']) for t in rows)
+        free = sum(int(t['free_bytes']) for t in rows)
+        if (total <= 0 or str(total) != pool['total_bytes'] or str(free) != pool['free_bytes']
+                or str(total-free) != pool['used_bytes']):
+            continue
+        scope = sorted((t['id'], t['node_id'], t['total_bytes']) for t in rows)
+        yield f"capacity-pool-{pool['id']}", observed, pool['used_bytes'], str(total), scope
+
+
+def _network_capacity(locations):
+    for row in locations:
+        if (row['id'] == 'home' or row['filesystem_type'] == 'beegfs' or row.get('same_filesystem_as')
+                or not row.get('backend') or not row.get('mountpoint')
+                or any(not isinstance(row.get(k), str) or not row[k].isdecimal()
+                       for k in ('total_bytes', 'available_bytes', 'reserved_bytes'))):
+            continue
+        # Reserved blocks cannot be consumed by regular writers.
+        total = int(row['used_bytes']) + int(row['available_bytes'])
+        if total > 0 and total + int(row['reserved_bytes']) == int(row['total_bytes']):
+            scope = [row.get(k) for k in ('host', 'path', 'resolved_path', 'filesystem_type', 'backend',
+                                          'mountpoint', 'total_bytes', 'reserved_bytes')]
+            yield 'capacity-fs-'+row['id'], row['observed_at'], row['used_bytes'], str(total), scope
+
+
+def _capacity_signature(name, scope, prior):
+    if not name.startswith('capacity-pool-'):
+        return hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+    # FRCE reports rounded target sizes. Pool 2 totals can drift by 0.1 GiB
+    # between checks even with the identical target/node inventory. Compare
+    # to the first reading so repeated small increases cannot hide a resize.
+    if prior and prior.startswith('['):
+        baseline = json.loads(prior)
+        if len(baseline) == len(scope) and all(
+                (tid, node) == (old_id, old_node) and
+                abs(int(size)-int(old_size)) <= min(1024**3, int(old_size)//10000)
+                for (tid, node, size), (old_id, old_node, old_size) in zip(scope, baseline)):
+            return prior
+    return json.dumps(scope, separators=(',', ':'))
+
+
 class StorageHistory:
     def __init__(self, cache_path, config_id, config):
         self.path = cache_path.with_name(f'{cache_path.stem}-storage-{config_id}.sqlite')
@@ -71,6 +127,8 @@ class StorageHistory:
                 CREATE TABLE IF NOT EXISTS imported (scope TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS member_names (uid INTEGER PRIMARY KEY, name TEXT, observed TEXT);
                 CREATE TABLE IF NOT EXISTS cohorts (pool TEXT PRIMARY KEY, series TEXT, observed TEXT);
+                CREATE TABLE IF NOT EXISTS capacity_scopes (
+                    name TEXT PRIMARY KEY, signature TEXT, total_bytes TEXT, series TEXT, observed TEXT);
             """)
             yield db
 
@@ -103,7 +161,7 @@ class StorageHistory:
             if (location and all(location.get(k) == row.get(k) for k in ('path', 'host'))
                     and row.get('state') == 'ok' and _live(data.get('checks', {}), key)
                     and row.get('filesystem_type') in NETWORK_TYPES and row.get('observed_at')):
-                yield 'fs-'+key, row['observed_at'], row['used_bytes']
+                yield row
 
     def record(self, group, data):
         if not data:
@@ -123,7 +181,35 @@ class StorageHistory:
                 else:
                     self.member_import_failed = False
         elif group == 'filesystems':
-            self.insert(self._filesystems(data))
+            rows = list(self._filesystems(data))
+            with self._connect() as db:
+                self._insert(db, (('fs-'+r['id'], r['observed_at'], r['used_bytes']) for r in rows))
+                self._capacity(db, _network_capacity(rows))
+        elif group == 'beegfs':
+            with self._connect() as db:
+                self._capacity(db, _pool_capacity(data))
+
+    def _capacity(self, db, readings):
+        # Rotate the internal key on each scope change, even if a previous
+        # inventory returns. Older runs age out under normal retention.
+        samples = []
+        for name, observed, used, total, scope in readings:
+            stamp = datetime.fromisoformat(observed.replace('Z', '+00:00'))
+            if stamp.tzinfo is None:
+                continue
+            instant = stamp.astimezone(timezone.utc).isoformat()
+            if not db.in_transaction:
+                db.execute('BEGIN IMMEDIATE')
+            previous = db.execute('SELECT signature,series,observed FROM capacity_scopes WHERE name=?',
+                                  (name,)).fetchone()
+            if previous and previous[2] >= instant:
+                continue
+            signature = _capacity_signature(name, scope, previous[0] if previous else None)
+            series = previous[1] if previous and previous[0] == signature else name+':'+instant
+            db.execute('INSERT OR REPLACE INTO capacity_scopes VALUES (?,?,?,?,?)',
+                       (name, signature, total, series, instant))
+            samples.append((series, instant, used))
+        self._insert(db, samples, (s[0] for s in samples))
 
     def _members(self, db, data):
         backfill = None
@@ -166,11 +252,11 @@ class StorageHistory:
         with self._connect() as db:
             self._insert(db, samples)
 
-    def _insert(self, db, samples, members=()):
-        members = set(members)
+    def _insert(self, db, samples, allowed=()):
+        allowed = set(allowed)
         updates = {table: {} for table in INTERVALS}
         for series, observed, size in samples:
-            if ((series not in self.series and series not in members) or not isinstance(observed, str)
+            if ((series not in self.series and series not in allowed) or not isinstance(observed, str)
                     or not isinstance(size, str) or not size.isascii() or not size.isdecimal()):
                 raise ValueError('Invalid storage history sample')
             stamp = datetime.fromisoformat(observed.replace('Z', '+00:00'))
@@ -234,11 +320,18 @@ class StorageHistory:
                      for pool in (1,2)}
             names.update({series: f'{pool}-members' for pool, series in
                           db.execute('SELECT pool,series FROM cohorts WHERE series IS NOT NULL')})
+            capacities = {}
+            for series, name, total in db.execute('SELECT series,name,total_bytes FROM capacity_scopes'):
+                names[series] = name
+                capacities[name] = total
             for series, summary in db.execute(f'SELECT series,summary FROM {table} ORDER BY {column}'):
                 if series not in self.series and series not in names:
                     continue
                 series = names.get(series, series)
-                result.setdefault(series, []).append(json.loads(summary))
+                row = json.loads(summary)
+                if series in capacities:
+                    row['total_bytes'] = capacities[series]
+                result.setdefault(series, []).append(row)
         return result
 
     def import_pool1(self, pools):

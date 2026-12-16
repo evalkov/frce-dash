@@ -11,6 +11,7 @@ import threading
 import time
 
 from .account_usage import account_usage
+from .availability import Availability, INTERVAL
 from .collector import atomic_json
 from .storage_history import StorageHistory
 
@@ -73,6 +74,8 @@ class Dashboard:
         self.executor = ThreadPoolExecutor(max_workers=len(GROUPS), thread_name_prefix='frce')
         self.pending, self.attempts = {}, {}
         self.last_seen = clock()
+        self.sampling = dict(enabled=False, running=False, last_attempt_at=None, incomplete=[])
+        self._next_sample = None
         self._snapshot = dict(schema_version=1, app_id=APP_ID, config_id=self.config_id, build_id=project_build(),
                               account=config['account'], service_account=config['service_account'],
                               storage_locations=[{k: row[k] for k in ('id', 'label', 'path')} for row in config['locations']],
@@ -106,6 +109,10 @@ class Dashboard:
         self._storage_errors = set()
         self._import_accounts(self._snapshot['sections']['quotas']['data'] or {})
         self._update_storage()
+        self.availability = Availability(cache_path, self.storage_id)
+        self._availability_lock = threading.Lock()
+        self._gpu_history = {}
+        self._update_availability()
         for group in ACCOUNTING:
             self._restore_cooldown(group)
 
@@ -123,7 +130,20 @@ class Dashboard:
     def snapshot(self) -> dict:
         with self.lock:
             return deepcopy(dict(self._snapshot, storage_history=self._storage_days, storage_hours=self._storage_hours,
+                                 gpu_history=self._gpu_history, sampling=self.sampling,
                                  storage_history_errors=sorted(self._storage_errors)))
+
+    def _update_availability(self, data=None):
+        with self._availability_lock:
+            try:
+                history = self.availability.update(data)
+            except STORAGE_ERRORS:
+                with self.lock:
+                    self._gpu_history['error'] = True
+                return False
+            with self.lock:
+                self._gpu_history = history
+                return not history['incomplete']
 
     def _import_accounts(self, data):
         if not data.get('pools'):
@@ -138,7 +158,7 @@ class Dashboard:
                 self._storage_errors.discard('import')
 
     def _update_storage(self, group=None, data=None):
-        # Quota and filesystem probes finish independently. Serialize publication
+        # Storage probes finish independently. Serialize publication
         # without blocking live reads on SQLite or duplicating history in latest.json.
         with self._storage_lock:
             try:
@@ -149,7 +169,7 @@ class Dashboard:
             except STORAGE_ERRORS:
                 with self.lock:
                     self._storage_errors.add(group or 'read')
-                return
+                return False
             with self.lock:
                 self._storage_days = days
                 self._storage_hours = hours
@@ -160,9 +180,65 @@ class Dashboard:
                         self._storage_errors.add('member_import')
                     else:
                         self._storage_errors.discard('member_import')
+            return True
 
     def touch(self) -> None:
         self.last_seen = self.clock()
+
+    def set_sampling(self, enabled):
+        with self.lock:
+            if enabled != self.sampling['enabled']:
+                self.sampling.update(enabled=enabled, incomplete=[], last_attempt_at=None)
+                self._next_sample = self.clock() + INTERVAL if enabled else None
+
+    def sampling_tick(self):
+        """Called by the idle watcher. A visible page manages its own refreshes."""
+        with self.lock:
+            if not self.sampling['enabled']:
+                return False
+            now = self.clock()
+            if (self.sampling['running'] or now < self._next_sample or now - self.last_seen < 60
+                    or any(s['refreshing'] for s in self._snapshot['sections'].values())):
+                return True
+            # A new build launches on another port. Its predecessor must not
+            # keep polling after its own controls have gone away.
+            try:
+                current = project_build() == self._snapshot['build_id']
+            except OSError:
+                current = False
+            if not current:
+                self.set_sampling(False)
+                return False
+            self._next_sample = now + INTERVAL
+            self.sampling.update(running=True, last_attempt_at=datetime.now(timezone.utc).isoformat())
+            self.pending['sampling'] = self.executor.submit(self._sample)
+            return True
+
+    def _sample(self):
+        failed = []
+        try:
+            for group in ('compute', 'beegfs'):
+                with self.lock:
+                    if not self.sampling['enabled']:
+                        break
+                try:
+                    data = self.collect.sample_resources(group)
+                    if not data:
+                        ok = False
+                    elif group == 'compute':
+                        ok = self._update_availability(data)
+                    else:
+                        # Keep each usable pool even when a peer is incomplete.
+                        pools = [p for p in data.get('pools', []) if p.get('state') != 'empty']
+                        ok = (self._update_storage(group, data) and pools and
+                              all(p.get('usable_free_bytes') is not None for p in pools))
+                    if not ok:
+                        failed.append(group)
+                except Exception:
+                    failed.append(group)
+        finally:
+            with self.lock:
+                self.sampling.update(running=False, incomplete=failed if self.sampling['enabled'] else [])
 
     def refresh(self, force: bool = False, groups: list[str] | None = None) -> list[str]:
         # Let the fast usage estimate compete for one of the first two SSH slots.
@@ -198,9 +274,11 @@ class Dashboard:
             if group == 'quotas' and result.get('data') is not None:
                 self._import_accounts(result['data'])
                 result['data']['usage_1'] = account_usage(result['data'], self.cache_path, self.storage_id)
-            if (group in ('quotas', 'filesystems') and result['collection_state'] in ('ok', 'partial')
+            if (group in ('quotas', 'filesystems', 'beegfs') and result['collection_state'] in ('ok', 'partial')
                     and result.get('data')):
                 self._update_storage(group, result['data'])
+            if group == 'compute' and result['collection_state'] in ('ok', 'partial') and result.get('data'):
+                self._update_availability(result['data'])
         except Exception as exc:
             result = dict(collection_state='error', data=None, diagnostics=[str(exc) or type(exc).__name__])
         with self.lock:

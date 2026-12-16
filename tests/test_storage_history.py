@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from frce_dashboard.account_usage import account_usage
+from frce_dashboard.beegfs import summarize_beegfs
 from frce_dashboard.storage_history import StorageHistory
 
 
@@ -23,6 +24,18 @@ def quota(name, uid, used):
 
 def live(when=NOW):
     return dict(state='ok', last_success_at=when.isoformat())
+
+
+def capacity(when=NOW, targets=(1,2), totals=(500,500), free=100):
+    rows = [dict(id=i, node_id=9, pool_id=1, total_bytes=str(size), free_bytes=str(free),
+                 reachability='Online', consistency='Good', free_percent=20, inode_free_percent=90)
+            for i, size in zip(targets, totals)]
+    inventory = dict(pools=[dict(id=1, target_ids=list(targets), buddy_group_ids=[])],
+                     storage_targets=rows, mirrors=[])
+    checks = {k:live(when) for k in inventory}
+    checks['pools'] = live(when+timedelta(seconds=1))
+    result = summarize_beegfs(inventory, checks, dict(warning_free_percent=15, critical_free_percent=5))
+    return dict(result, checks=checks)
 
 
 class StorageHistoryTests(unittest.TestCase):
@@ -52,6 +65,75 @@ class StorageHistoryTests(unittest.TestCase):
         checks['group_2'] = live()
         self.history.record('quotas', data)
         self.assertEqual(self.history.read()['2-lab'][0]['used_bytes'], '100')
+
+    def test_shared_capacity_matches_current_target_inventory_and_restarts_after_a_change(self):
+        def record(hour, **kwargs):
+            self.history.record('beegfs', capacity(NOW+timedelta(hours=hour), **kwargs))
+        record(0)
+        record(1, targets=(2,1), free=75)
+        record(1, targets=(2,1), free=75)
+        restored = StorageHistory(self.cache, 'test', CONFIG)
+        self.assertEqual(set(restored.read()), {'capacity-pool-1'})
+        day, = restored.read()['capacity-pool-1']
+        self.assertEqual((day['first_bytes'],day['used_bytes'],day['total_bytes'],day['count']),
+                         ('800','850','1000',2))
+        self.assertEqual(day['observed_at'], (NOW+timedelta(hours=1)).isoformat())
+        record(2, targets=(2,3))   # Same total, different membership.
+        record(1)                   # Delayed replay must not roll back the active scope.
+        self.assertEqual(len(restored.read_hourly()['capacity-pool-1']),1)
+        record(3)                   # Returning to the old scope also restarts the series.
+        self.assertEqual(restored.read()['capacity-pool-1'][0]['count'],1)
+        record(4, totals=(400,600))
+        self.assertEqual(len(restored.read_hourly()['capacity-pool-1']),1)
+        record(5, totals=(2**60,2**60))
+        day, = restored.read()['capacity-pool-1']
+        self.assertEqual((day['count'],day['total_bytes'],day['used_bytes']),(1,str(2**61),str(2**61-200)))
+
+    def test_rounded_target_size_drift_is_bounded_against_the_original_inventory(self):
+        size = 85000 * 1024**3
+        for hour, step in enumerate([0, 1, 8, 11]):
+            data = capacity(NOW+timedelta(hours=hour), totals=(size, size+round(step*1024**3/10)))
+            self.history.record('beegfs', data)
+            day, = self.history.read()['capacity-pool-1']
+            self.assertEqual(day['count'], hour+1 if hour < 3 else 1)
+            self.assertEqual(day['total_bytes'], data['pools'][0]['total_bytes'])
+        data = capacity(NOW+timedelta(hours=4), totals=(size, size+1024**3))
+        data['targets'][0]['node_id'] += 1
+        self.history.record('beegfs', data)
+        self.assertEqual(self.history.read()['capacity-pool-1'][0]['count'], 1)
+
+    def test_incomplete_mirrored_or_stale_capacity_never_enters_history(self):
+        for check in ('pools','storage_targets','mirrors'):
+            invalid = capacity()
+            invalid['checks'][check]['state'] = 'error'
+            self.history.record('beegfs', invalid)
+        for patch in (dict(complete=False),dict(usable_free_bytes=None),dict(target_ids=[1,3]),
+                      dict(capacity_scope='raw targets; mirroring present'),dict(total_bytes='1001')):
+            invalid = capacity()
+            invalid['pools'][0].update(patch)
+            self.history.record('beegfs', invalid)
+        self.assertEqual(self.history.read(),{})
+        self.assertEqual(self.history.read_hourly(),{})
+
+    def test_network_capacity_requires_a_verified_mount_and_excludes_home_aliases_and_reserved_bytes(self):
+        def record(i, when, **overrides):
+            location = dict(CONFIG['locations'][i], state='ok', observed_at=when.isoformat(),
+                            filesystem_type='nfs4', backend='nas:/vol', mountpoint='/scratch',
+                            total_bytes='1100', used_bytes='700', available_bytes='300', reserved_bytes='100')
+            location.update(overrides)
+            self.history.record('filesystems',dict(locations=[location],checks={location['id']:live(when)}))
+        record(0,NOW)
+        record(2,NOW,backend=None)
+        record(2,NOW,same_filesystem_as='other')
+        record(2,NOW,reserved_bytes=None)
+        self.assertEqual(set(self.history.read()),{'fs-home','fs-scratch'})
+        record(2,NOW)
+        record(2,NOW+timedelta(hours=1))
+        day, = self.history.read()['capacity-fs-scratch']
+        self.assertEqual((day['total_bytes'],day['used_bytes'],day['count']),('1000','700',2))
+        record(2,NOW+timedelta(hours=2),backend='nas:/replacement')
+        self.assertEqual(self.history.read()['capacity-fs-scratch'][0]['count'],1)
+        self.assertEqual(self.history.read()['fs-scratch'][0]['count'],3)
 
     def test_live_fallback_requires_matching_identity_and_fresh_source(self):
         checks = dict(users_1=dict(live(), state='error'), members_1=live())

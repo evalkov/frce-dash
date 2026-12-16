@@ -1,4 +1,4 @@
-"""Personal Slurm allocation time by Eastern calendar day."""
+"""Per-account Slurm allocation time and recent failed attempts."""
 
 from bisect import bisect_right
 from calendar import monthrange
@@ -11,6 +11,7 @@ from .slurm import _count, _job_counts
 
 EASTERN = ZoneInfo('America/New_York')
 FIELDS = 'DBIndex,JobIDRaw,User,State,Start,End,ElapsedRaw,AllocCPUS,AllocTRES'
+FAILURE_STATES = {'FAILED', 'OUT_OF_MEMORY', 'TIMEOUT', 'NODE_FAIL', 'BOOT_FAIL', 'DEADLINE', 'LAUNCH_FAILED'}
 
 
 def _window(account, now):
@@ -47,9 +48,11 @@ def _records(text, account):
             raise ValueError('Unexpected Slurm accounting columns')
         db, job, user, state, start, end, elapsed, cpus, tres = fields
         state = state.partition(' ')[0]
+        if state == 'OOM':
+            state = 'OUT_OF_MEMORY'
         if user != account or '.' in job or state == 'PENDING':
             continue
-        if start in ('Unknown', '0') and elapsed == '0':
+        if start in ('Unknown', '0') and elapsed == '0' and state not in FAILURE_STATES:
             continue
         if (not re.fullmatch('[0-9]{1,20}', db) or
                 not re.fullmatch('[0-9]+(?:[_+][0-9]+)*', job) or not state):
@@ -94,7 +97,19 @@ def normalize_history(text, account, observed_at):
     edges = [int(_midnight(d).timestamp()) for d in dates + [today+timedelta(days=1)]]
     until = int(now.timestamp())
     allocations = skipped = estimated = 0
+    failures = {'24h': {}, '7d': {}, 'undated': 0}
     for state, start, end_text, elapsed, cpus, tres in _records(text, account):
+        # A launch can fail without any billable allocation. Use the recorded
+        # end, never a scheduled end, start day or inferred resource interval.
+        end = _count(end_text)
+        if state in FAILURE_STATES:
+            if not end or (start and end < start):
+                failures['undated'] += 1
+            elif end <= until:
+                for window, seconds in (('24h', 86400), ('7d', 7*86400)):
+                    if end > until - seconds:
+                        counts = failures[window]
+                        counts[state] = counts.get(state, 0) + 1
         if elapsed == 0 or (start and start >= until):
             continue
         if not start or elapsed is None:
@@ -104,8 +119,6 @@ def normalize_history(text, account, observed_at):
             end = start + elapsed
         elif state == 'SUSPENDED' and end_text in ('Unknown', '', '0'):
             end = until
-        else:
-            end = _count(end_text)
         if end and start <= end <= edges[0]:
             continue
         # AllocCPUS is authoritative when a GPU-only TRES omits CPU. Reject
@@ -125,4 +138,4 @@ def normalize_history(text, account, observed_at):
     first_record = next((day['date'] for day in days if day['cpu_seconds']), None)
     return dict(account=account, timezone=EASTERN.key, start=first.isoformat(), end=today.isoformat(),
                 observed_at=observed_at, days=days, first_record_date=first_record,
-                allocations=allocations, skipped=skipped, estimated=estimated)
+                allocations=allocations, skipped=skipped, estimated=estimated, failures=failures)

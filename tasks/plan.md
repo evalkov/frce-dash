@@ -114,3 +114,37 @@ Status: proposed development work, documented at the user's request; not yet imp
 Checkpoints follow personal-storage semantics (Tasks 9–10), collection/scope integration (Tasks 11–13), and final verification (Task 14). Preserve the first iteration's architecture and source bounds. Use additive snapshot fields where possible, since existing schema-version-1 caches can survive a source-build change.
 
 The main risks are confusing export free space with personal allowance, treating policy as a measurement, collapsing directory scopes on one backend, and assigning fresh dates to cached quota values. The task acceptance tests explicitly cover each risk. A supported live scratch quota/usage source remains an external unknown; displaying its documented default with unknown personal usage is sufficient for this iteration.
+
+## Resource planning roadmap
+
+Release 1 delivered on 16 December 2026 · [Delivery checklist](todo.md#resource-planning) · [Release 1 verification](../docs/verification/resource-planning.md)
+
+The first release answers four questions in one local Resource planner panel. It takes priority over the older storage allowance backlog. Keep the existing overview, full cluster, live lab jobs and historical panels available. Preserve the current lab roster for compute, including only attributable CryoSPARC jobs. Former members remain storage only.
+
+| Release | User question | Decision and evidence |
+| --- | --- | --- |
+| 1 · Job fit | Which nodes could run this job now? | Match an editable single-node request against current candidate GPUs by model, CPUs and memory on the same node. Show policy caveats and stale readings. |
+| 1 · Availability | When have GPUs usually been free? | Build a four-week weekday/hour heatmap from successful scheduler snapshots. Keep sample counts, distinguish zero from missing, and allow optional 15-minute sampling while the page is closed. |
+| 1 · Storage runway | Which shared storage is approaching its limit? | Estimate growth to the critical threshold from comparable measurements. Require enough elapsed time and distinct days. Reset the estimate when capacity changes materially or scope changes. |
+| 1 · Job failures | What needs attention in the lab? | Reuse hourly accounting to count failures by member and cause in the last day and week. Make partial history visible. |
+| 2 · Queue | Why are requests waiting? | Start with pending age, reasons and requested hardware. Add typical waits by partition and model only after validating submission, eligibility and start timestamps and showing sample sizes. |
+| 2 · Efficiency | Are allocations being used effectively? | Check which CPU time, memory high-water and GPU telemetry records are reliable. Compare like units within a job. Omit unsupported metrics. |
+| 3 · Alerts | What changed since I last looked? | Add local opt-in rules for matching GPUs, new failures and storage thresholds. Deduplicate repeated observations, suppress stale alerts and support quiet hours. |
+| 3 · Reporting | What happened this month? | Export a local monthly summary of resource hours, storage changes, failures and observation coverage. Verify totals against dashboard filters and explain missing history. |
+
+### Delivery and safeguards
+
+Use additive fields on the cached status response, local SQLite for bounded observation history, and isolated browser modules for each view. Ship fit and failure summaries against existing reads first. Integrate the two storage and availability time series next. Finish with the optional collector and end-to-end verification. Queue and efficiency work can follow independently. Alerts need reliable refresh and coverage reporting. Reports need verified historical scopes.
+
+The page should show cached results immediately. Never infer historical free GPUs from job hours or forecast a shared pool from account usage. Keep cluster probes read-only and bounded. Background sampling defaults off, never starts folder scans and requires a running local service. No raw job history in planning storage. Test old caches, outages, partial results, mobile layouts, dark mode and keyboard navigation before release.
+
+### What comes next
+
+| Milestone | First deliverable | Ready when |
+| --- | --- | --- |
+| 2A · Queue | Show pending duration, current reason and requested resources next to each queued lab job. | Held requests have separate submission and eligibility ages. A missing timestamp stays unknown. Historical median and 90th-percentile waits show the filter, period and number of jobs. |
+| 2B · Efficiency | Check a small sample of completed lab jobs for CPU time, memory and GPU utilization coverage. | The dashboard reports measurement coverage and separates allocated resources from actual work. It withholds ratios if the numerator and denominator refer to different job scopes. |
+| 3A · Alerts | Provide an on-page rule list with matching hardware, recent failures and shared capacity as triggers. | A condition fires once, clears on recovery and never triggers from a stale sample. The user controls quiet hours and can disable every rule. |
+| 3B · Reporting | Produce a local month-by-month export with usage, storage movement, failures and coverage. | Totals reconcile with the dashboard over the same Eastern date range. Daily failure totals have been collected for the report period. Reports mark gaps and exclude live job paths. |
+
+Start with 2A because the current queue already identifies pending requests and their reasons. Verify timing fields on FRCE before changing the live view. For 3B, store daily failure aggregates first. Adding overlapping seven-day totals would count the same attempts repeatedly.

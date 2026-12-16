@@ -1,6 +1,7 @@
 import {el, count, bytes, age, fresh, stamp, metric, badge, dateTime} from './ui.js';
 import {computeSummary, renderCompute} from './compute.js';
 import {renderCluster} from './cluster.js';
+import {initPlanner, renderPlanner, updatePlannerAge} from './planner.js';
 import {jobOverview, renderJobs, readingStatus} from './jobs.js';
 import {renderHistory, updateHistoryAge} from './history.js';
 import {renderTrends, updateTrendsAge} from './trends.js';
@@ -49,6 +50,7 @@ function render(resetAccount=false) {
     member ? member.label+' · compute history' : 'Lab compute history';
   byId('history-picker').replaceChildren(...(model.rows.length ? [accountPicker('history-account',model,member,select)] : []));
   renderHistory(displayedHistory,account);
+  renderPlanner(status,serviceOnline);
   renderTrends(status,model,member,resetAccount===true);
   renderUsage(status);
   byId('pool-content').replaceChildren(renderPool(status));
@@ -117,6 +119,7 @@ function updateFreshness() {
   updateUsageAge(status.sections.quotas, serviceOnline);
   updateLabAge(status,serviceOnline);
   updateHistoryAge(displayedHistory,serviceOnline);
+  updatePlannerAge(status,serviceOnline);
   updateTrendsAge(status,serviceOnline);
   const quotaAge = byId('quota-age-qualifier');
   if (quotaAge) quotaAge.textContent=serviceOnline && fresh(status.sections.quotas) ? '' : ' · incomplete or cached check';
@@ -205,10 +208,17 @@ setInterval(() => {
   if(byId('auto-refresh').checked) refresh(false);
   else readStatus().catch(disconnected);
 }, 15000);
+initPlanner(async enabled=>{
+  const response=await fetch('/api/sampling',{method:'POST',headers:{'Content-Type':'application/json',
+    'X-Dashboard-Token':token},body:JSON.stringify({enabled})});
+  if (!response.ok) throw new Error('Sampling settings unavailable.');
+  if (reading) await reading;
+  await readStatus();
+});
 startUsageViews();
 const initialHash=location.hash;
 const firstRender=Promise.all([refresh(true,true),startFolders()]);
-if(['#account-sunburst','#folders-panel','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#trends-panel','#lab-panel'].includes(initialHash)) {
+if(['#account-sunburst','#folders-panel','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#planner-panel','#trends-panel','#lab-panel'].includes(initialHash)) {
   // The initial readings expand the panels above the browser's fragment target.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {

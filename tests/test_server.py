@@ -180,6 +180,21 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request('GET', '/config.json')[0], 404)
         self.assertEqual(self.request('GET', '/api/status', headers={'Host': 'evil.example'})[0], 403)
 
+    def test_sampling_requires_a_valid_session_and_one_boolean(self):
+        _, data = self.request('GET', '/api/session')
+        headers = {'Origin': self.origin, 'X-Dashboard-Token': json.loads(data)['token']}
+        path = '/api/sampling'
+        body = '{"enabled":true}'
+        self.assertEqual(self.request('POST', path, body)[0], 403)
+        self.assertEqual(self.request('POST', path, body, dict(headers, Origin='https://wrong.test'))[0], 403)
+        for invalid in ['{}', '[]', '{"enabled":1}', '{"enabled":true,"scan":true}']:
+            self.assertEqual(self.request('POST', path, invalid, headers)[0], 400)
+        self.assertFalse(self.dashboard.snapshot()['sampling']['enabled'])
+        self.assertEqual(self.request('POST', path, body, headers)[0], 200)
+        self.assertTrue(self.dashboard.snapshot()['sampling']['enabled'])
+        self.assertEqual(self.request('POST', path, '{"enabled":false}', headers)[0], 200)
+        self.assertFalse(self.dashboard.snapshot()['sampling']['enabled'])
+
     def test_refresh_requires_origin_token_and_known_groups(self):
         _, data = self.request('GET', '/api/session')
         token = json.loads(data)['token']

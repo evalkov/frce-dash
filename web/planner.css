@@ -1,0 +1,58 @@
+.page-intro nav {display: flex; flex-wrap: wrap; gap: 6px 18px;}
+#planner-panel {scroll-margin-top: 14px;}
+#planner-panel .panel-heading, .gpu-heading, .gpu-inspect, .gpu-summary, #sampling-controls:not([hidden]) {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap;
+}
+#planner-content {min-width: 0; overflow-wrap: anywhere;}
+#planner-options button {min-height: 34px;}
+#sampling-controls {padding: 12px 24px; border-top: 1px solid var(--line); font-size: 13px;}
+#sampling-controls label {display: flex; gap: 7px; align-items: center; font-weight: 600; cursor: pointer;}
+#sampling-controls input {width: 16px; height: 16px; margin: 0;}
+#sampling-info {flex: 1 1 340px;}
+#sampling-controls .help {margin: 0;}
+#sampling-status:empty {display: none;}
+.gpu-heading label {font-size: 13px; font-weight: 550;}
+.gpu-heading select {max-width: 100%; margin-left: 4px;}
+.gpu-summary {padding: 12px 0; font-size: 14px;}
+.gpu-summary .help, .gpu-heading .help {margin: 3px 0 0;}
+.gpu-grid {
+  display:grid; gap: 4px; grid-template-columns: 36px repeat(24,minmax(0,1fr));
+  grid-template-rows: 20px repeat(7,clamp(24px,2.1vw,32px));
+  padding: 4px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted);
+}
+.gpu-grid > * {grid-row: var(--day); grid-column: var(--hour); align-self: center; text-align: center;}
+.gpu-grid .gpu-cell {
+  width: 100%; height: 100%; padding: 0; border: 0; border-radius: 4px; min-width: 0;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--ink) 9%,transparent);
+}
+.gpu-cell[aria-current], .gpu-cell:hover {outline: 2px solid var(--ink); outline-offset: 1px;}
+.gpu-cell:focus-visible {outline: 3px solid var(--blue); outline-offset: 1px;}
+.gpu-cell.heat-missing, .gpu-scale .heat-missing {
+  background: repeating-linear-gradient(135deg,var(--bg),var(--bg) 5px,var(--line) 5px,var(--line) 6px);
+}
+.gpu-cell.heat-zero, .gpu-scale .heat-zero {background: color-mix(in srgb,var(--muted) 40%,var(--surface));}
+.gpu-cell.heat-1, .gpu-scale .heat-1 {background: #c9ecdf;}
+.gpu-cell.heat-2, .gpu-scale .heat-2 {background: #89d5bf;}
+.gpu-cell.heat-3, .gpu-scale .heat-3 {background: #43b49f;}
+.gpu-cell.heat-4, .gpu-scale .heat-4 {background: #218576;}
+.gpu-cell.heat-5, .gpu-scale .heat-5 {background: #085449;}
+.gpu-inspect {margin: 12px 0; font-size: 13px; font-variant-numeric: tabular-nums;}
+#gpu-detail {font-weight: 600;}
+.gpu-scale {display: flex; flex-wrap: wrap; gap: 5px 12px; font-size: 12px; color: var(--muted);}
+.gpu-scale span {display: inline-flex; align-items: center; gap: 4px;}
+.gpu-scale i {width: 14px; height: 14px; border-radius: 3px;}
+.gpu-note {margin-bottom: 0;}
+@media(max-width: 767px) {
+  .gpu-grid {grid-template-columns: 24px repeat(7,minmax(0,1fr)); grid-template-rows: 20px repeat(24,24px); gap: 3px; font-size: 11px;}
+  .gpu-grid > * {grid-row: var(--hour); grid-column: var(--day);}
+  #planner-options {display: grid; grid-template-columns: 1fr 1fr; width: 100%;}
+  #planner-options button {padding-inline: 3px;}
+  #sampling-controls {padding: 12px 16px;}
+}
+@media(prefers-color-scheme: dark) {
+  .gpu-cell.heat-1, .gpu-scale .heat-1 {background: #14493f;}
+  .gpu-cell.heat-2, .gpu-scale .heat-2 {background: #23796a;}
+  .gpu-cell.heat-3, .gpu-scale .heat-3 {background: #43ac98;}
+  .gpu-cell.heat-4, .gpu-scale .heat-4 {background: #75d8bb;}
+  .gpu-cell.heat-5, .gpu-scale .heat-5 {background: #baf4da;}
+}

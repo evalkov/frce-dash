@@ -11,6 +11,10 @@
   <link rel="stylesheet" href="/trends.css">
   <link rel="stylesheet" href="/lab.css">
   <link rel="stylesheet" href="/cluster.css">
+  <link rel="stylesheet" href="/planner.css">
+  <link rel="stylesheet" href="/fit.css">
+  <link rel="stylesheet" href="/runway.css">
+  <link rel="stylesheet" href="/failures.css">
   <script type="module" src="/dashboard.js"></script>
 </head>
 <body>
@@ -20,7 +24,7 @@
     <div class="header-controls"><span id="connection" class="badge neutral" role="status" aria-live="polite">Connecting</span><label class="auto-label"><input id="auto-refresh" type="checkbox" checked> Auto-refresh</label><button id="refresh" type="button">↻ Refresh</button></div>
   </header>
   <main>
-    <div class="page-intro"><p class="eyebrow">RESOURCE OVERVIEW</p><a href="#cluster-panel">Cluster usage by user ↓</a><p id="last-check">Read-only observations · America/New_York</p></div>
+    <div class="page-intro"><p class="eyebrow">RESOURCE OVERVIEW</p><nav aria-label="Jump to"><a href="#cluster-panel">Cluster usage by user ↓</a><a href="#planner-panel">Resource planner ↓</a></nav><p id="last-check">Read-only observations · America/New_York</p></div>
     <div id="notice" role="status" aria-live="polite"></div>
     <section id="overview" class="overview" aria-label="At a glance"><p class="empty">Loading the latest readings…</p></section>
     <div id="attention" class="attention" aria-label="Items needing attention"></div>
@@ -58,6 +62,23 @@
         </div>
       </div>
       <div id="history-content" class="panel-content"><p class="empty">Checking Slurm accounting…</p></div>
+    </section>
+    <section class="panel" id="planner-panel" aria-labelledby="planner-title">
+      <div class="panel-heading">
+        <div><p class="eyebrow">VALKOV LAB · PLANNING</p><h2 id="planner-title">Resource planner</h2></div>
+        <div class="job-options" id="planner-options" role="group" aria-label="Planning view">
+          <button type="button" id="plan-fit" aria-controls="planner-content" aria-pressed="true">Job fit</button>
+          <button type="button" id="plan-availability" aria-controls="planner-content" aria-pressed="false">GPU patterns</button>
+          <button type="button" id="plan-runway" aria-controls="planner-content" aria-pressed="false">Storage runway</button>
+          <button type="button" id="plan-failures" aria-controls="planner-content" aria-pressed="false">Job failures</button>
+        </div>
+      </div>
+      <div id="planner-content" class="panel-content" role="region" aria-labelledby="plan-fit"><p class="empty">Checking resources…</p></div>
+      <div id="sampling-controls" hidden>
+        <label><input id="sampling-enabled" type="checkbox"> Sample while the page is closed</label>
+        <p class="help" id="sampling-info">Every 15 minutes · GPU availability and BeeGFS pool capacity only. Keeps this service running until switched off or restarted. No folder scans.</p>
+        <p class="help" id="sampling-status" role="status"></p>
+      </div>
     </section>
     <section class="panel" id="trends-panel" aria-labelledby="trends-title">
       <div class="panel-heading">

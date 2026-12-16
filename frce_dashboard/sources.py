@@ -170,7 +170,21 @@ class Sources:
             return parse_filesystem(text)
 
     def __call__(self, group):
-        commands = self.commands(group)
+        return self._collect(group, self.commands(group))
+
+    def sample_resources(self, group):
+        """Use the same SSH limits without modifying any live source caches."""
+        keys = {'compute': {'nodes'}, 'beegfs': {'pools', 'storage_targets', 'mirrors'}}[group]
+        probe = Sources(self.config)
+        probe.host_slots = self.host_slots
+        commands = [(key, argv) for key, argv in self.commands(group) if key in keys]
+        result = probe._collect(group, commands)
+        data = result.get('data') or {}
+        if all(data.get('checks', {}).get(key, {}).get('state') == 'ok' for key in keys):
+            return data
+        return None
+
+    def _collect(self, group, commands):
         fresh = self._fetch(group, commands)
         if group in ('history', 'lab_history'):
             # Keep the raw allocation report out of both source caches. The

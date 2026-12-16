@@ -16,6 +16,8 @@ from .service import Dashboard
 WEB_ROOT = Path(__file__).resolve().parents[1] / 'web'
 ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'ui.js', 'compute.js', 'jobs.js', 'history.js', 'history.css',
           'cluster.js', 'cluster.css',
+          'planner.js', 'planner.css', 'availability.js', 'fit.js', 'fit.css',
+          'runway.js', 'runway.css', 'failures.js', 'failures.css',
           'storage.js', 'trends.js', 'trends.css', 'lab.js', 'lab.css', 'folders.js', 'sunburst.js', 'favicon.svg'}
 
 
@@ -104,7 +106,7 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
             supplied = self.headers.get('X-Dashboard-Token', '')
             if not self.allowed_host() or origin not in valid_origins or not secrets.compare_digest(supplied, token):
                 return self.send_json(403, {'error': 'Refresh requires the local dashboard session'})
-            if self.path not in ('/api/refresh', '/api/folders/scan', '/api/folders/cancel', '/api/folders/levels',
+            if self.path not in ('/api/refresh', '/api/sampling', '/api/folders/scan', '/api/folders/cancel', '/api/folders/levels',
                                  '/api/folders/background'):
                 return self.send_json(404, {'error': 'Not found'})
             try:
@@ -112,6 +114,12 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                 if size < 0 or size > 4096 or self.headers.get('Transfer-Encoding'):
                     return self.send_json(413, {'error': 'Request too large'})
                 data = json.loads(self.rfile.read(size) or b'{}')
+                if self.path == '/api/sampling':
+                    if not isinstance(data, dict) or set(data) != {'enabled'} or type(data['enabled']) is not bool:
+                        raise ValueError('Specify whether to enable background sampling')
+                    dashboard.touch()
+                    dashboard.set_sampling(data['enabled'])
+                    return self.send_json(200, data)
                 if self.path.startswith('/api/folders/'):
                     if not getattr(dashboard, 'folders', None):
                         return self.send_json(503, {'error':'Folder inventory is unavailable'})
@@ -153,6 +161,8 @@ def run_server(server: ThreadingHTTPServer, dashboard: Dashboard, idle_seconds: 
 
     def retire_when_idle():
         while not stopped.wait(min(5, max(0.05, idle_seconds/4))):
+            if dashboard.sampling_tick():
+                continue
             if dashboard.clock() - dashboard.last_seen >= idle_seconds and not (
                     getattr(dashboard, 'folders', None) and dashboard.folders.running):
                 server.shutdown()

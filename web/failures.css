@@ -1,0 +1,29 @@
+#failures-panel {min-width: 0; overflow-wrap: anywhere;}
+.failures-heading,.failure-summary,#failures-coverage {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+}
+.failures-heading {justify-content: space-between; margin-bottom: 12px;}
+.failures-grid {display: grid; grid-template-columns: minmax(0,2fr) minmax(0,3fr); gap: 16px 28px;}
+.failure-summary {padding: 12px 15px; background: var(--bg); border-radius: 8px; font-weight: 600;}
+.failure-summary>div {margin-right: auto;}
+.failure-summary small,.failure-row small {display: block; font-size: 12px; font-weight: 400;}
+#failures-total {font-size: 30px; letter-spacing: -.03em; line-height: 1.2;}
+.has-failures #failures-total {color: var(--red);}
+#failures-causes {display: grid; gap: 8px; margin: 14px 0 0; font-size: 13px;}
+#failures-causes>div {
+  display: grid; grid-template-columns: minmax(0, 114px) minmax(0,1fr) auto;
+  align-items: center; gap: 10px;
+}
+.failure-bar {height: 8px; border-radius: 4px; background: var(--bg);}
+.failure-bar i {display: block; height: 100%; min-width: 2px; border-radius: inherit; background: var(--red);}
+#failures-rows {margin: 0; padding: 0; list-style: none;}
+.failure-row {display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; align-items: center; padding: 8px 0; font-size: 14px;}
+.failure-row:first-child {padding-top: 0;}
+.failure-row+.failure-row {border-top: 1px solid var(--line);}
+.failure-row>strong {font-size: 17px;}
+#failures-coverage {font-weight: 600; border-top: 1px solid var(--line); padding-top: 12px; margin: 14px 0 4px;}
+#failures-panel .help {font-size: 12px;}
+@media(max-width: 800px) {
+  .failures-grid {grid-template-columns: minmax(0,1fr);}
+  .failure-summary {gap: 6px 10px; padding: 10px;}
+}

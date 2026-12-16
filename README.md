@@ -9,6 +9,53 @@ The table and the two history charts have independent time ranges.
 Use **Cluster usage by user** at the top of the page for the full FRCE
 queue. Cluster availability always covers its own selected partitions.
 
+## Resource planner
+
+Choose **Resource planner** at the top of the page. The four views keep
+their own filters while you move between them or the dashboard refreshes.
+The [roadmap](tasks/plan.md#resource-planning-roadmap) and
+[checklist](tasks/todo.md#resource-planning) track the next releases.
+
+- **Job fit** checks how many nodes have enough candidate GPUs of a single
+  model, CPUs and scheduler RAM together. Edit a CryoSPARC preset or enter
+  your own request. The four presets are examples. Review the partition and
+  personal policy limits before submitting. A match cannot guarantee a
+  start time, GPU memory, software compatibility or service-account access.
+- **GPU patterns** shows average candidate GPUs in the GPU partition by
+  weekday and hour over the last 28 Eastern calendar days. Select a model
+  and use the arrow keys or tap a cell for sample counts. Each 15-minute
+  interval contributes its last complete reading. Stripes indicate gaps.
+  Peak comparisons require readings on at least two distinct dates for the
+  same weekday and hour. Observations start when this version runs.
+- **Storage runway** estimates how long shared BeeGFS pools and network
+  shares would take to reach the configured critical threshold, initially
+  95% used. The calculation divides the space remaining to that threshold
+  by net growth per day over the last seven Eastern calendar days. It uses
+  the actual time between readings, requires three measured dates spanning
+  at least 48 hours and excludes stale or incomplete data. These figures
+  include all users. A lab account's quota and growth are separate.
+- **Job failures** counts failed attempts by cause and current account
+  in the 24 hours or seven days ending at each hourly accounting check.
+  Only CryoSPARC jobs with lab folder evidence qualify. Attempts are
+  deduplicated by Slurm database index. Steps, cancellations and requeues
+  are excluded. A missing or incomplete report is flagged separately.
+
+Runway history starts fresh when a network share changes identity or
+capacity or a pool changes target membership or node placement. BeeGFS
+reports rounded sizes. The planner tolerates changes of at most 1 GiB
+and 0.01% per target relative to its first measurement. It suppresses
+forecasts for net changes within 0.2 GiB per target. Older usage-only
+measurements lack the inventory evidence needed to establish comparable
+capacity. Network estimates exclude reserved blocks.
+
+**Sample while the page is closed** is optional and starts off. Enabling
+it keeps this local service running while the Mac is awake. After the
+page goes idle it checks only Slurm nodes and BeeGFS pools, targets and
+mirror groups every 15 minutes. The samples update history without
+advancing the timestamps of live panels. This setting never requests
+job records, quotas, folder scans or network share listings. It resets
+when the service restarts. The separate folder update setting is unchanged.
+
 ## Who is included
 
 The dashboard reads the configured FRCE group's current account list each
@@ -316,7 +363,8 @@ affect folder deltas. Comparisons involving cached readings are labeled
 estimated; usable verified baselines are preferred. **Recent activity** instead shows the current allocation
 of recently modified files; it does not establish new bytes or net growth.
 
-For the next development session, start with the [next-iteration guide](docs/next-iteration.md) and its [task checklist](tasks/todo.md#next-iteration--storage-allowances).
+See the [planning roadmap](tasks/plan.md#resource-planning-roadmap) and the
+earlier [storage allowance backlog](docs/next-iteration.md).
 
 ## Requirements and launch
 
@@ -380,10 +428,11 @@ Opening the page or pressing Refresh requests the status sources, with a 15-seco
 
 Failed checks retain prior valid values and their original dates, including after a service restart. Partial results and unknown values stay visible. Otherwise successful data becomes stale after two cadence intervals. Each collection group has a 28-second budget with bounded process cleanup; only two SSH batches run concurrently.
 
-Close all dashboard tabs to stop new requests. An already-started folder scan
-may finish within its budget. The local service exits after 15 minutes without
-page activity once the inventory is no longer running. There is no login item,
-scheduled job or cluster-side monitoring daemon.
+With planner sampling off, closing all dashboard tabs stops new requests.
+An already-started folder scan may finish within its budget. The local
+service normally exits after 15 minutes without page activity once the
+inventory is no longer running. Optional planner sampling suspends that
+idle timeout. There is no login item, scheduled job or cluster-side daemon.
 
 The status collectors save their latest normalized snapshot, with user-only permissions:
 
@@ -391,6 +440,7 @@ The status collectors save their latest normalized snapshot, with user-only perm
 ~/Library/Caches/FRCE Dashboard/latest.json
 ~/Library/Caches/FRCE Dashboard/latest-pool1-<configuration>.sqlite
 ~/Library/Caches/FRCE Dashboard/latest-storage-<configuration>.sqlite
+~/Library/Caches/FRCE Dashboard/latest-availability-<configuration>.sqlite
 ~/Library/Caches/FRCE Dashboard/service-<port>.log
 ```
 
@@ -404,6 +454,9 @@ It keeps the first, last, minimum and maximum byte counts and sample count
 for each interval. Timestamps prevent duplicate readings. The first time
 the dashboard identifies each Pool 1 account, it imports matching local
 observations for that configuration by username and numeric ID.
+The same database keeps comparable capacity readings and the latest
+pool target inventory for the planner. The separate availability database
+keeps 28 days of aggregate GPU counts by model and time interval.
 
 Folder observations live in a separate `folders-<scope>/history.sqlite` beneath
 that cache directory. Directory history is pruned to 30 days when scans are
@@ -418,7 +471,7 @@ The private snapshot includes current lab job names, assigned devices and folder
 The cluster-wide check groups records on FRCE and returns only usernames,
 partitions, resource totals, GPU model counts and queue counts.
 It excludes raw queue responses, command lines, SSH keys and session tokens.
-Compute history stores daily sums and GPU model totals per account. Raw
+Compute history stores daily sums, GPU model totals and recent failure counts per account. Raw
 accounting rows are discarded. Reopening the page reuses the saved series.
 Manual refreshes and retries can request history once every five minutes.
 Logs contain local startup and error information. An optional

@@ -1,0 +1,56 @@
+#runway {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+#runway .help {margin-top: 4px;}
+.runway-row,.runway-heading {
+  display: grid;
+  grid-template-columns: minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);
+  gap: 12px 5%;
+  align-items: center;
+}
+.runway-heading {
+  margin: 18px 0 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.runway-row {
+  border-top: 1px solid var(--line);
+  padding: 15px 0;
+  font-size: 14px;
+}
+.runway-row h4 {font-size: 15px; margin: 0;}
+.runway-row small {display: block; font-size: 13px; margin-top: 3px;}
+.runway-track {
+  position: relative;
+  background: var(--line);
+  border-radius: 4px;
+  height: 8px;
+  margin: 9px 0 6px;
+}
+.runway-track span {display: block; background: var(--blue); height: 100%; border-radius: inherit;}
+.runway-track i {position: absolute; top: -3px; height: 14px; width: 2px; background: var(--ink);}
+.runway-days {display: flex; gap: 3px; margin: 6px 0 4px;}
+.runway-days span {height: 6px; width: 13px; border-radius: 2px; background: var(--line);}
+.runway-days .measured {background: var(--teal);}
+.runway-row[data-state=growing] .runway-outlook strong {color: var(--blue);}
+.runway-row[data-state=reached] .runway-outlook strong {color: var(--red);}
+.runway-row[data-state=reached] .runway-track span {background: var(--red);}
+.runway-row:is([data-state=cached],[data-state=unverified],[data-state=mismatch]) .runway-outlook strong {color: var(--amber);}
+.runway-row[data-state=cached] .runway-track span {background: var(--muted);}
+.runway-method {border-top: 1px solid var(--line); padding-top: 12px;}
+@container (max-width: 630px) {
+  .runway-heading {display: none;}
+  .runway-row {grid-template-columns: minmax(0,1fr) minmax(0,1fr);}
+  .runway-row:first-of-type {margin-top: 12px;}
+  .runway-capacity {grid-column: 1/-1;}
+  .runway-outlook {text-align: right;}
+}
+@container (max-width: 315px) {
+  .runway-row {grid-template-columns: minmax(0,1fr); gap: 8px;}
+  .runway-outlook {text-align: left;}
+  .runway-change,.runway-outlook {display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px;}
+  .runway-row small {margin: 0;}
+}

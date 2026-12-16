@@ -32,6 +32,7 @@ let serial=0, sessionId;
 const pending = new Map(), errors=[], requests=[];
 const mockedLevelRequests=[];
 const mockedBackgroundRequests=[];
+const mockedSampling=[];
 let backgroundFixture={enabled:false,next_at:null}, folderBackgroundFixture=false;
 let backgroundErrorFixture=null;
 let holdSessionReads=false;
@@ -112,6 +113,11 @@ socket.addEventListener('message', event => {
       const route=new URL(message.params.request.url).pathname;
       if(offlineFixture) send('Fetch.failRequest',{requestId,errorReason:'ConnectionRefused'}).catch(error=>errors.push(error.message));
       else {
+        if(route==='/api/sampling') {
+          const payload=JSON.parse(message.params.request.postData);
+          mockedSampling.push(payload);
+          fixture.sampling.enabled=payload.enabled;
+        }
         if(route==='/api/folders/levels') mockedLevelRequests.push(message.params.request);
         if(route==='/api/folders/background') {
           mockedBackgroundRequests.push(message.params.request);
@@ -250,6 +256,11 @@ function historyReading(account,observed_at) {
 }
 function freshFixture(snapshot) {
   const copy=structuredClone(snapshot), now=new Date().toISOString();
+  copy.sampling={enabled:false,running:false,incomplete:[]};
+  copy.gpu_history={models:[]};
+  for(const key of Object.keys(copy.storage_history || {})) {
+    if(key.startsWith('capacity-')) delete copy.storage_history[key];
+  }
   copy.sections.compute.data.lab=null;
   if(copy.sections.compute.data.checks) delete copy.sections.compute.data.checks.lab_jobs;
   copy.sections.compute.data.cluster=null;
@@ -814,6 +825,83 @@ try {
     await viewport(320,900);
     assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'Lab dashboard overflows at 320px');
     await viewport(1440,900);
+    // The planner uses separate filters, never real failure or capacity history.
+    {
+      assert.equal(await evaluate("document.querySelector('a[href=\"#planner-panel\"]')!==null"),true);
+      assert.equal(await evaluate("document.getElementById('sampling-enabled').checked"),false);
+      assert.deepEqual(mockedSampling,[]);
+      const plan=async view=>{
+        await click('#plan-'+view);
+        await until(`document.getElementById('plan-${view}').getAttribute('aria-pressed')==='true'`);
+      };
+      await plan('failures');
+      assert.equal(await evaluate("document.getElementById('failures-total').textContent"),'—');
+      fixture.sections.history.data.failures={'24h':{FAILED:1},'7d':{FAILED:2}};
+      for(const [index,entry] of readings.entries()) {
+        entry.failures={'24h':index===0 ? {OUT_OF_MEMORY:2} : {},'7d':{TIMEOUT:3,OUT_OF_MEMORY:2}};
+      }
+      const slots=[{day:0,hour:0,n:3,total:0,days:2},{day:0,hour:1,n:4,total:9,days:2}];
+      fixture.gpu_history={first_at:now,last_at:now,models:[{model:'',cells:slots},{model:'l40s',cells:slots.slice(0,1)}]};
+      const pool=fixture.sections.beegfs.data.pools.find(p=>String(p.id)==='1');
+      // Use the same source timestamp for the observation and its history,
+      // even if fixture construction crosses a millisecond boundary.
+      const observed=fixture.sections.beegfs.data.checks.storage_targets.last_success_at;
+      Object.assign(pool,{used_bytes:String(500*gib),total_bytes:String(1000*gib),
+        free_bytes:String(500*gib),usable_free_bytes:String(500*gib),reported_count:20,
+        state:'complete',complete:true,capacity_scope:'reported target capacity'});
+      const used=BigInt(pool.used_bytes);
+      fixture.storage_history['capacity-pool-1']=fixture.sections.history.data.days.slice(-4).map(({date},i)=>{
+        const at=i===3 ? observed : date+'T12:00:00Z', value=String(used-BigInt(3-i)*BigInt(10*gib));
+        return {date,first_at:at,observed_at:at,used_bytes:value,first_bytes:value,total_bytes:pool.total_bytes};
+      });
+      await click('#refresh');
+      await until("document.getElementById('failures-total')?.textContent==='3'");
+      assert.match(await evaluate("document.getElementById('failures-rows').innerText"),/CryoSPARC/);
+      await click('#failures-7d');
+      assert.equal(await number('failures-total'),17,'Only current accounts contribute to failed attempts');
+      assert.doesNotMatch(await evaluate("document.getElementById('failures-panel').innerText"),/Former One/);
+      await plan('fit');
+      await evaluate("(()=>{const e=document.getElementById('fit-preset'); e.value='large'; e.dispatchEvent(new Event('change'));})()");
+      assert.deepEqual(await evaluate("['gpus','cpus','memory'].map(k=>document.getElementById('fit-'+k).value)"),['4','32','256']);
+      await plan('availability');
+      assert.equal(await evaluate("document.querySelectorAll('.gpu-cell').length"),168);
+      assert.equal(await evaluate("document.querySelectorAll('.gpu-cell.heat-missing').length"),166);
+      assert.match(await evaluate("document.getElementById('gpu-hour-0').getAttribute('aria-label')"),/0[.]0 available/);
+      await evaluate("document.getElementById('gpu-hour-0').focus()");
+      await key('ArrowRight');
+      assert.equal(await evaluate("document.activeElement.id"),'gpu-hour-1');
+      await evaluate("(()=>{const e=document.getElementById('gpu-history-model'); e.value='l40s'; e.dispatchEvent(new Event('change'));})()");
+      assert.match(await evaluate("document.getElementById('gpu-coverage').textContent"),/^1 \/ 168/);
+      for(const enabled of [true,false]) {
+        await click('#sampling-enabled');
+        await until(`!document.getElementById('sampling-enabled').disabled && document.getElementById('sampling-enabled').checked===${enabled}`);
+      }
+      assert.deepEqual(mockedSampling,[{enabled:true},{enabled:false}]);
+      assert.equal(await evaluate("document.getElementById('gpu-history-model').value"),'l40s');
+      await plan('runway');
+      assert.equal(await evaluate("document.getElementById('runway-pool-1').dataset.state"),'growing');
+      for(const width of [320,768,1024,1440]) {
+        await viewport(width,900);
+        for(const view of ['availability','runway','failures','fit']) {
+          await plan(view);
+          assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth && document.getElementById('planner-panel').scrollWidth<=document.getElementById('planner-panel').clientWidth"),true,
+            `Planner ${view} overflow at ${width}px`);
+        }
+      }
+      assert.equal(await evaluate("document.getElementById('fit-preset').value"),'large');
+      const nodes=fixture.sections.compute.data.checks.nodes;
+      nodes.state='error';
+      fixture.sections.beegfs.data.checks.storage_targets.state='error';
+      await click('#refresh');
+      await until("/cached/i.test(document.getElementById('fit-stamp').textContent)");
+      await plan('runway');
+      assert.equal(await evaluate("document.getElementById('runway-pool-1').dataset.state"),'cached');
+      await plan('failures');
+      assert.equal(await number('failures-total'),17);
+      nodes.state='ok';
+      fixture.sections.beegfs.data.checks.storage_targets.state='ok';
+      await plan('fit');
+    }
     // The cluster queue is synthetic, aggregated, and independent of lab selection.
     {
       const cluster={other_records:0,rows:[
@@ -1306,6 +1394,7 @@ try {
     storageHistoryFixtures:['seven Eastern calendar dates and older reading','range-specific first-to-last growth','independent owner and pool scopes','decreasing service usage','network shares','calendar cursor through missing day','cached source retains measured values','missing series stays unknown','320px storage history'],
     labFixtures:['isolated membership','nonduplicated lab compute and quota totals','independent lab history ranges','keyboard member selection','member jobs and history and storage','zero history versus missing member quota','former storage included without stale compute history','former UID selects its reported pool','all-member reset','responsive recovery'],
     clusterFixtures:['synthetic users only','aggregation across partitions','descending CPU sort','search independent totals','partition allocation and pending totals','lab filter independence','no job details in aggregate queue','cached failure and unknown first reading','recovery and 320px layout'],
+    plannerFixtures:['presets and saved settings','keyboard GPU heatmap','observed zero and gaps','model filter','session opt-in and off','storage growth and cached readings','current lab failures by end time','missing reports','responsive layouts'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));

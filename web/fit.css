@@ -1,0 +1,31 @@
+.fit-planner {min-width: 0; color: var(--ink);}
+.fit-heading {display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 16px;}
+.fit-controls {display: flex; flex-wrap: wrap; gap: 12px;}
+.fit-controls label {display: flex; flex: 1 1 7rem; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted);}
+.fit-controls .fit-preset-field {flex: 2 1 15rem;}
+.fit-controls .fit-memory-field {flex: 1.2 1 9rem;}
+.fit-controls input,.fit-controls select {box-sizing: border-box; min-width: 0; width: 100%; max-width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 5px; color: var(--ink); background: var(--surface); font: inherit; font-size: 14px;}
+.fit-controls :is(input,select):focus-visible {outline: 2px solid var(--blue); outline-offset: 2px;}
+.fit-results {display: grid; gap: 10px; margin-top: 20px; min-width: 0; overflow-wrap: anywhere;}
+.fit-summary {display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;}
+.fit-summary>strong {font-size: 30px; line-height: 1.1; font-variant-numeric: tabular-nums;}
+.fit-summary>span {font-size: 15px;}
+.fit-nodes {display: grid; grid-template-columns: minmax(0,1fr); gap: 0 20px; list-style: none; padding: 0; margin: 0; min-width: 0;}
+@media(min-width: 860px) {
+  .fit-nodes {grid-template-columns: repeat(2,minmax(0,1fr));}
+}
+@media(min-width: 1400px) {
+  .fit-nodes {grid-template-columns: repeat(4,minmax(0,1fr));}
+  .fit-nodes>li dl {column-gap: 12px;}
+  .fit-nodes>li dl>div {flex-basis: 5.2rem;}
+}
+.fit-nodes>li {min-width: 0; border-top: 1px solid var(--line); padding: 12px 0;}
+.fit-node-title {display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap;}
+.fit-node-title>strong {overflow-wrap: anywhere;}
+.fit-nodes dl {display: flex; flex-wrap: wrap; gap: 10px 20px; margin: 10px 0 0;}
+.fit-nodes dl>div {min-width: 0; flex: 1 1 6rem;}
+.fit-nodes dt {font-size: 11px; color: var(--muted);}
+.fit-nodes dd {font-size: 13px; font-variant-numeric: tabular-nums; margin: 3px 0 0; overflow-wrap: anywhere;}
+.fit-policy {display: grid; gap: 6px; padding: 12px; background: var(--bg); border-left: 3px solid var(--line); font-size: 12px;}
+.fit-note {padding-top: 4px;}
+.fit-more {justify-self: start; max-width: 100%; white-space: normal;}
