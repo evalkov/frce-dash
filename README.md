@@ -2,7 +2,40 @@
 
 Double-click **[Open FRCE Dashboard.command](Open%20FRCE%20Dashboard.command)** to open the live dashboard on this Mac. It starts or reuses a private local service and opens your default browser. Use the launcher when reopening after a long break; a bookmarked URL alone cannot restart the service.
 
-The page shows CPU/GPU allocation and maintenance, your allocations and reported policy limits, Pool 1 SSD capacity and ownership quotas, five storage locations, and observed BeeGFS health. Expand the node, target, quota, location and collection details to see the evidence behind each reading.
+The dashboard opens with your Slurm jobs and the Valkov lab's CryoSPARC jobs.
+Cluster availability follows, then Pool 1 usage, storage locations and BeeGFS
+health.
+
+## Jobs and compute availability
+
+**My jobs** covers the configured personal account across all partitions.
+**Lab CryoSPARC** shows jobs from the configured service account with
+a Slurm output, error log or working directory under `/mnt/beegfs/valkov`.
+Jobs without a lab path are omitted and counted separately. The two queue
+readings and the node inventory each retain their own observation time.
+
+- Use **Active** or **Pending** to filter both lists. The account totals
+  always show allocated resources. Pending rows show the request and the
+  reason Slurm gives for waiting. Slurm can group pending array tasks.
+- Running rows show the job name, ID, partition, time since the recorded
+  start, CPUs, GPU model, node and assigned GPU indices. Device numbers are
+  local to a node. A missing or inconsistent assignment stays unverified.
+- Copy the full folder path with the button beside it. Personal jobs show
+  the Slurm working directory. CryoSPARC often launches from its master
+  directory, so the dashboard prefers the job's output folder, then its
+  error log folder, then its working directory. Expand the folder label
+  for a different launch directory. These paths come from Slurm. The
+  dashboard does not inspect running processes or scan the filesystem to
+  find them.
+
+**CPU & GPU availability** starts with the `norm` and `gpu` partitions.
+The overview counts each node once even when partition rows overlap.
+For each GPU model, **Max on one node** shows the largest number of free
+devices on a single node and one node with that capacity. The model selector
+filters the GPU rows and **Node inventory**. Expand the inventory to see
+free GPUs, CPUs and scheduler memory together, sorted by free GPUs and then
+CPUs. Partition and model choices leave the two job lists unchanged.
+See the [live Slurm and browser checks](docs/verification/lab-jobs.md).
 
 ## Quick Pool 1 estimate
 
@@ -192,16 +225,15 @@ python3 -m frce_dashboard collect --output /tmp/frce-status.json
 
 | Reading | Meaning |
 | --- | --- |
-| CPU/GPU usage | Slurm **allocation**, not measured processor execution or GPU hardware utilization. CPU counts are logical CPUs. |
-| Candidate unused | Unallocated resources without known node, CPU or scheduler-memory blockers. Access, partition state, reservations, job shape and policy can still prevent a job from starting. |
+| CPU/GPU usage | Slurm **allocations** in logical CPUs and GPUs. Hardware utilization is not measured. |
+| Free / available | Unallocated resources without known node, CPU or scheduler-memory blockers. Access, partition state, reservations, job shape and policy can still prevent a job from starting. |
+| Blocked | Unallocated resources excluded because of a known constraint such as maintenance or exhausted scheduler memory. |
 | Maintenance | CPU-only and GPU-capable nodes are separate. Running allocations on maintained/draining nodes remain counted; their unused resources are unavailable. |
 | Pool 1 shared free | Approximate capacity summed from the discovered SSD targets. Mirroring or incomplete health/coverage changes the label to raw or unverified capacity. |
 | Your Pool 1 usage | UID-owned quota usage across the pool. “No finite quota reported” does not reserve shared capacity for you. |
 | Lab / CryoSPARC usage | Separate GID/UID ownership scopes, which overlap and are never summed. BeeGFS “chunks” are not a count of end-user files. |
 | Filesystem capacity | The filesystem/export's reported space, separate from your own quota and usage. NFS capacity may itself reflect server-side limits. |
 | BeeGFS health | Fresh, complete observations of management, storage targets, metadata targets and the client path. This is not an integrity or performance test. |
-
-The default compute view selects `norm` and `gpu`. Partition rows may overlap; overview totals count each node once. The GPU model selector filters model rows and the node inventory. Personal allocations remain scoped to all partitions.
 
 The verified storage inventory is home, the BeeGFS lab mount, shared scratch, the Cryo-EM share, and scratch local to the transfer host. Home/shared-scratch/Cryo-EM currently provide no usable personal quota records through the available quota query. The page labels that limitation. The Cryo-EM mount root permits reading/traversal but does not report write permission for this account; subdirectories can have different permissions.
 
@@ -211,7 +243,7 @@ The [10 December quota assessment](docs/quota-assessment-2026-12-10.md) establis
 
 | Source | Visible-page refresh cadence |
 | --- | --- |
-| Slurm allocations | 60 seconds |
+| Both Slurm job queues and node availability | 60 seconds |
 | BeeGFS targets and health | 120 seconds |
 | Filesystem locations | 120 seconds |
 | BeeGFS ownership quotas and directory changes | 300 seconds |
@@ -248,7 +280,10 @@ the last successful shallow listings. `background.json` stores the opt-in.
 Temporary history records support deduplication during publication and are
 removed after it finishes. Progress and cancellation files are also private.
 
-Logs contain local startup/error information. SSH keys and session tokens are not saved in the snapshot. An optional `--cache /path/to/file.json` selects a separate snapshot file for testing.
+The private snapshot includes job names, assigned devices and folder paths.
+It excludes raw queue responses, command lines, SSH keys and session tokens.
+Logs contain local startup and error information. An optional
+`--cache /path/to/file.json` selects a separate snapshot file for testing.
 
 ## Configuration and troubleshooting
 

@@ -20,6 +20,16 @@
     <div id="notice" role="status" aria-live="polite"></div>
     <section id="overview" class="overview" aria-label="At a glance"><p class="empty">Loading the latest readings…</p></section>
     <div id="attention" class="attention" aria-label="Items needing attention"></div>
+    <section class="panel" id="jobs-panel" aria-labelledby="jobs-title">
+      <div id="jobs-content"><h2 id="jobs-title" class="empty">Checking Valkov lab jobs…</h2></div>
+    </section>
+    <section class="panel" id="compute-panel" aria-labelledby="compute-title">
+      <div class="panel-heading">
+        <div><p class="eyebrow">CLUSTER · SELECTED PARTITIONS</p><h2 id="compute-title">CPU &amp; GPU availability</h2></div>
+        <span id="compute-stamp" class="source-stamp">Not checked</span>
+      </div>
+      <div id="compute-content" class="panel-content"><p class="empty">Waiting for Slurm readings.</p></div>
+    </section>
     <section class="panel" id="usage-panel" aria-labelledby="usage-title">
       <div class="usage-column">
         <div class="usage-heading"><h2 id="usage-title">Pool 1 · Lab accounts</h2><span id="usage-stamp" class="source-stamp"></span></div>
@@ -31,10 +41,7 @@
         <div id="project-hints" class="help"></div>
       </div>
     </section>
-    <div class="main-grid">
-      <section class="panel" id="compute-panel" aria-labelledby="compute-title"><div class="panel-heading"><div><p class="eyebrow">COMPUTE</p><h2 id="compute-title">Capacity & allocation</h2></div><span id="compute-stamp" class="source-stamp">Not checked</span></div><div id="compute-content" class="panel-content"><p class="empty">Waiting for Slurm readings.</p></div></section>
-      <section class="panel" id="pool-panel" aria-labelledby="pool-title"><div class="panel-heading"><div><p class="eyebrow">FAST STORAGE</p><h2 id="pool-title">Pool 1 <span class="subtle">/ SSD</span></h2></div><span id="pool-stamp" class="source-stamp">Not checked</span></div><div id="pool-content" class="panel-content"><p class="empty">Waiting for BeeGFS readings.</p></div></section>
-    </div>
+    <section class="panel" id="pool-panel" aria-labelledby="pool-title"><div class="panel-heading"><div><p class="eyebrow">FAST STORAGE</p><h2 id="pool-title">Pool 1 <span class="subtle">/ SSD</span></h2></div><span id="pool-stamp" class="source-stamp">Not checked</span></div><div id="pool-content" class="panel-content"><p class="empty">Waiting for BeeGFS readings.</p></div></section>
     <section class="panel" id="folders-panel" aria-labelledby="folders-title">
       <div class="panel-heading" id="account-sunburst">
         <div><p class="eyebrow">LAB STORAGE EXPLORER</p><h2 id="folders-title">Valkov lab <span class="subtle">/ Pool 1 usage</span></h2></div>

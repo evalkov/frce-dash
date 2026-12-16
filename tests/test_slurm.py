@@ -100,6 +100,126 @@ class SlurmTests(unittest.TestCase):
         self.assertIsNone(usage['gpus'])
         self.assertIsNone(usage['cpus'])
 
+    def test_personal_jobs_use_exact_users_and_show_requests_separately_from_allocations(self):
+        active = dict(job_id=2, user_name='alice', name='process', partition='gpu', job_state='RUNNING',
+                      tres_alloc_str='cpu=12,gres/gpu=1,gres/gpu:l40s=1', tres_req_str='cpu=32,gres/gpu=2',
+                      nodes='gpu4', current_working_directory='/scratch/alice/work', state_reason='None',
+                      start_time=dict(set=True, number=1920000000), command='private', environment=['private'])
+        pending = dict(active, job_id=3, job_state=['PENDING'], state_reason='Resources',
+                       gres_detail=['gpu:l40s:1(IDX:3)'])
+        report = normalize_jobs({'jobs': [active, pending, dict(active, job_id=4, user_name='alice2'),
+            dict(active, job_id=5, user_name=None), dict(active, job_id=6, job_state='COMPLETED')]}, 'alice')
+        self.assertEqual((report['account'], report['excluded_records']), ('alice', 0))
+        self.assertEqual((report['cpus'], report['gpus'], report['gpu_types']), (12, 1, {'l40s': 1}))
+        self.assertEqual((report['running_records'], report['pending_records']), (1, 1))
+        current, waiting = report['rows']
+        self.assertEqual((current['name'], current['id'], current['partition'], current['nodes']),
+                         ('process', 2, 'gpu', 'gpu4'))
+        self.assertEqual((current['state'], current['pending'], current['start_time']),
+                         ('RUNNING', False, 1920000000))
+        self.assertEqual((current['folder'], current['workdir'], current['folder_source']),
+                         ('/scratch/alice/work', '/scratch/alice/work', 'workdir'))
+        self.assertEqual((waiting['cpus'], waiting['gpus'], waiting['reason']), (32, 2, 'Resources'))
+        self.assertEqual((waiting['state'], waiting['pending'], waiting['start_time']), ('PENDING', True, None))
+        self.assertEqual((waiting['devices'], waiting['nodes']), ([], None))
+        self.assertNotIn('private', repr(report))
+
+    def test_service_jobs_prefer_lab_output_and_exclude_lookalikes_traversal_and_missing_paths(self):
+        root = '/mnt/beegfs/valkov'
+        job = dict(user_name='service', job_state=['RUNNING'], tres_alloc_str='cpu=4',
+                   current_working_directory='/home/service/cryosparc_master')
+        project = root+'/cryoem/CS-test/J864'
+        records = [dict(job, job_id=1, standard_output=project+'/output.txt', standard_error=root+'/log'),
+                   dict(job, job_id=2, standard_error=project+'/error.txt'),
+                   dict(job, job_id=3, current_working_directory=project),
+                   dict(job, job_id=4, standard_output=root+'-other/output.txt'),
+                   dict(job, job_id=5, standard_error=root+'/../other/log'),
+                   dict(job, job_id=6, job_state='PENDING', standard_output='relative/output.txt'),
+                   dict(job, job_id=7, user_name='someone-else', standard_output=project+'/log'),
+                   dict(job, job_id=8, job_state='COMPLETED'),
+                   dict(job, job_id=9, current_working_directory=root+'/x/../other'),
+                   dict(job, job_id=10)]
+        data = normalize_jobs({'jobs': records}, 'service', root)
+        self.assertEqual(data['excluded_records'], 5)
+        self.assertEqual(data['cpus'], 12)
+        self.assertEqual([row['folder_source'] for row in data['rows']], ['output', 'error', 'workdir'])
+        self.assertEqual({row['folder'] for row in data['rows']}, {project})
+        self.assertEqual(data['rows'][0]['workdir'], job['current_working_directory'])
+        with self.assertRaises(ValueError):
+            normalize_jobs({'jobs': records}, 'service', 'relative')
+
+    def test_array_tasks_are_distinct_and_repeated_rows_count_once(self):
+        first = dict(job_id=99, array_job_id=88, array_task_id=dict(set=True, number=0),
+                     job_state=['COMPLETING'], tres_alloc_str='cpu=3')
+        last = dict(first, array_task_id=4)
+        waiting = dict(first, job_id=88, array_task_id=dict(set=False, number=0),
+                       array_task_string='5-12%2', job_state=['PENDING'])
+        data = normalize_jobs({'jobs': [first, deepcopy(first), last, waiting]})
+        self.assertEqual((data['running_records'], data['pending_records'], data['cpus']), (2, 1, 6))
+        self.assertEqual([r['array_task_id'] for r in data['rows']], [0, 4, None])
+        self.assertEqual(data['rows'][0]['array_job_id'], 88)
+        self.assertEqual(data['rows'][2]['array_task_string'], '5-12%2')
+        self.assertIsNone(data['rows'][2]['cpus'], 'Pending jobs with no request cannot use allocated fields')
+
+    def test_missing_and_invalid_job_fields_keep_rows_without_inventing_counts(self):
+        for value in [None, {}, 'cpu=12,gres/gpu=-1', 'cpu=-1,gres/gpu=4',
+                      'cpu=12,gres/gpu=2,gres/gpu:l40s=3', 'cpu=4,gres/gpu='+'9'*5000]:
+            with self.subTest(tres=repr(value)[:40]):
+                data = normalize_jobs({'jobs': [dict(job_id=1, job_state=['RUNNING'], tres_alloc_str=value)]})
+                self.assertTrue(data['diagnostics'])
+                row, = data['rows']
+                self.assertTrue(row['cpus'] is None or row['gpus'] is None)
+                self.assertEqual((row['folder'], row['folder_source'], row['start_time']), (None, None, None))
+                self.assertEqual(row['devices'], [])
+
+    def test_malformed_or_duplicate_gpu_fields_are_not_treated_as_reliable_counts(self):
+        for value in ['invalid', 'cpu=8,gres/gpu', 'cpu=8,gres/gpu=1,gres/gpu=2']:
+            with self.subTest(tres=value):
+                job = dict(job_id=1, job_state='RUNNING', tres_alloc_str=value)
+                self.assertIsNone(normalize_jobs({'jobs': [job]})['rows'][0]['gpus'])
+
+    def test_job_devices_preserve_model_indices_and_infer_typed_totals_from_complete_detail(self):
+        jobs = [dict(job_id=11, job_state='RUNNING', nodes='gpu4', tres_alloc_str='cpu=8,gres/gpu=1',
+                     gres_detail=['gpu:l40s:1(IDX:3)']),
+                dict(job_id=12, job_state='RUNNING', node_count=1, tres_alloc_str='cpu=24,gres/gpu=4',
+                     gres_detail=['gpu:a100-80gb:3(IDX:0-1,3),gpu:h200:1(IDX:4)']),
+                dict(job_id=13, job_state='RUNNING', nodes='gpu6',
+                     tres_alloc_str='cpu=4,gres/gpu=2,gres/gpu:l40s=2', gres_detail=['gpu:2(IDX:2-3)'])]
+        data = normalize_jobs({'jobs': jobs})
+        a, b, c = data['rows']
+        self.assertEqual(a['devices'], [dict(node='gpu4', model='l40s', indices=[3])])
+        self.assertEqual(b['devices'], [dict(node=None, model='a100-80gb', indices=[0,1,3]),
+                                        dict(node=None, model='h200', indices=[4])])
+        self.assertEqual(c['devices'], [dict(node='gpu6', model='l40s', indices=[2,3])])
+        self.assertEqual(data['gpu_types'], {'l40s': 3, 'a100-80gb': 3, 'h200': 1})
+
+    def test_job_devices_require_unambiguous_multi_node_assignments(self):
+        job = dict(job_state=['RUNNING'], nodes='gpu[02-03]', node_count=2,
+                   tres_alloc_str='cpu=24,node=2,gres/gpu:l40s=4,gres/gpu=4',
+                   gres_detail=['gpu:l40s:2(IDX:1,3)', 'gpu:l40s:2(IDX:0-1)'])
+        def resources(*names):
+            return {'nodes': {'allocation': [{'name': name} for name in names]}}
+        a, b, c, d, e = normalize_jobs({'jobs': [
+            dict(job, job_id=1, job_resources=resources('gpu02', 'gpu03')),
+            dict(job, job_id=2), dict(job, job_id=3, job_resources=resources('gpu02')),
+            dict(job, job_id=4, job_resources=resources('gpu02', 'gpu02')),
+            dict(job, job_id=5, job_resources=resources('gpu02', 'gpu08'))]})['rows']
+        self.assertEqual(a['devices'], [dict(node='gpu02', model='l40s', indices=[1,3]),
+                                        dict(node='gpu03', model='l40s', indices=[0,1])])
+        for row in [b, c, d, e]:
+            self.assertEqual(row['devices'], [])
+            self.assertEqual((row['nodes'], row['gpus']), ('gpu[02-03]', 4))
+
+    def test_invalid_gpu_details_never_guess_device_indices_or_override_tres(self):
+        for detail in [None, [], [{}], ['gpu:l40s:2(IDX:N/A)'], ['gpu:l40s:2(IDX:0-99999999999)'],
+                       ['gpu:l40s:2(IDX:2-1)'], ['gpu:l40s:2(IDX:1,1)'], ['gpu:l40s:2(IDX:3)'],
+                       ['gpu:l40s:1(IDX:1),gpu:l40s:1(IDX:1)'], ['gpu:h100:2(IDX:0-1)']]:
+            with self.subTest(detail=detail):
+                job = dict(job_id=1, job_state='RUNNING', nodes='gpu4', gres_detail=detail,
+                           tres_alloc_str='cpu=8,gres/gpu=2,gres/gpu:l40s=2')
+                row, = normalize_jobs({'jobs': [job]})['rows']
+                self.assertEqual((row['devices'], row['gpu_types'], row['gpus']), ([], {'l40s': 2}, 2))
+
     def test_policy_preserves_typed_and_overall_caps_and_restrictions(self):
         partitions = {'partitions': [dict(name='gpu', accounts={'allowed': '', 'deny': ''},
                        groups={'allowed': ''}, qos={'assigned': 'gpu'}, partition={'state':['UP']}),

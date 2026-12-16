@@ -219,9 +219,33 @@ async function screenshot(name,full=false) {
   const result=await send('Page.captureScreenshot',options);
   await fs.writeFile(`docs/verification/${name}.png`,Buffer.from(result.data,'base64'));
 }
+const unsafeJobName='<img src=x onerror="window.__frceJobInjection=true">';
+const unsafeJobPath=rootPath+'/cryoem/<img src=x onerror="window.__frceJobPathInjection=true">/J18';
+function jobReadings(account,service) {
+  const started=Math.floor(Date.now()/1000)-3600;
+  const row=(id,name,overrides={})=>({id,name,state:'RUNNING',pending:false,partition:'gpu',cpus:2,gpus:1,
+    gpu_types:{v100:1},devices:[{node:'cn001',model:'v100',indices:[3]}],nodes:'cn001',
+    folder:'/home/fixture/personal-run',folder_source:'workdir',workdir:'/home/fixture/personal-run',
+    reason:null,start_time:started,...overrides});
+  return {
+    own:{account,cpus:2,gpus:1,running_records:1,pending_records:1,excluded_records:0,rows:[
+      row(100,unsafeJobName),row(101,'Personal queued job',{state:'PENDING',pending:true,cpus:4,gpus:2,
+        gpu_types:{a100:2},devices:[],nodes:null,folder:null,folder_source:null,workdir:'/home/fixture',reason:'Resources',start_time:null})]},
+    cryosparc:{account:service,cpus:8,gpus:1,running_records:1,pending_records:1,excluded_records:0,rows:[
+      row(200,'CryoSPARC refinement',{cpus:8,gpu_types:{a100:1},devices:[{node:'cn002',model:'a100',indices:[1]}],nodes:'cn002',
+        folder:rootPath+'/cryoem/CS-test/J17',folder_source:'output',workdir:'/home/fixture-cryosparc'}),
+      row(201,'CryoSPARC queued job',{state:'PENDING',pending:true,cpus:16,gpus:4,gpu_types:{a100:4},devices:[],nodes:null,
+        folder:unsafeJobPath,folder_source:'output',workdir:'/home/fixture-cryosparc',reason:'Resources',start_time:null})]}
+  };
+}
 function freshFixture(snapshot) {
   const copy=structuredClone(snapshot), now=new Date().toISOString();
   copy.account='Browser test fixture';
+  copy.service_account='fixture-cryosparc';
+  Object.assign(copy.sections.compute.data,jobReadings(copy.account,copy.service_account));
+  copy.sections.compute.data.checks={...copy.sections.compute.data.checks,
+    jobs:{state:'ok',last_success_at:now,last_attempt_at:now,error:null},
+    cryosparc_jobs:{state:'ok',last_success_at:now,last_attempt_at:now,error:null}};
   const quotas=copy.sections.quotas.data;
   quotas.usage_1={observed_at:now,requested:3,source:'members_1',used_bytes:'3298534883328',
     baseline_at:new Date(Date.now()-5*86400000).toISOString(),matched:1,delta:'1073741824',
@@ -242,7 +266,7 @@ try {
   await viewport(1440,900);
   const navigationStarted=performance.now();
   await send('Page.navigate',{url});
-  await until("document.querySelector('#metric-cpu-allocation .metric-value')?.textContent && !document.querySelector('#metric-cpu-allocation .metric-value').textContent.includes('—')");
+  await until("document.querySelector('#metric-cpus-available .metric-value')?.textContent && !document.querySelector('#metric-cpus-available .metric-value').textContent.includes('—')");
   const cachedRenderMs=Math.round(performance.now()-navigationStarted);
   assert(cachedRenderMs<1000,`Cached overview exceeded the 1-second target: ${cachedRenderMs}ms`);
   await until("document.querySelector('#project-content [data-level]')",10000);
@@ -254,7 +278,10 @@ try {
   const usageRenderMs=Math.round(performance.now()-navigationStarted);
   assert(usageRenderMs<60000,'Pool 1 estimate exceeded one minute');
   await until("document.querySelector('#connection')?.textContent === 'Sources current'",30000);
-  assert.equal(await evaluate("document.querySelectorAll('.metric').length"),5);
+  assert.equal(await evaluate("document.querySelectorAll('#overview a.metric').length"),5);
+  assert.equal(await evaluate("document.querySelector('#overview a.metric').getAttribute('href')"),'#jobs-panel');
+  assert.equal(await evaluate("Boolean(document.querySelector('#jobs-panel').compareDocumentPosition(document.querySelector('#compute-panel')) & Node.DOCUMENT_POSITION_FOLLOWING)"),true,
+    'Current jobs must precede availability');
   assert.equal(await evaluate("document.querySelectorAll('#storage-content tbody:first-of-type tr').length >= 5"),true);
   assert.equal(await evaluate("document.querySelector('#beegfs-health-status').textContent"),'Healthy checks');
   await fs.mkdir('docs/verification',{recursive:true});
@@ -330,6 +357,115 @@ try {
   await until("document.querySelector('#project-content .folder-link')");
   assert.equal(await evaluate("document.querySelector('#folder-background').checked"),false);
   assert.equal(mockedBackgroundRequests.length,0,'Default users must not opt in or start background work');
+  // Job views use only intercepted fixture readings, independent of live accounts.
+  {
+    const jobText=selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).innerText`);
+    const bothJobPanelsVisible=()=>evaluate("['jobs-personal','jobs-cryosparc'].every(id=>{const node=document.getElementById(id);return node && node.getClientRects().length && !node.closest('[hidden]');})");
+    const emptyJobs=account=>({account,cpus:0,gpus:0,running_records:0,pending_records:0,rows:[],excluded_records:0});
+    await until(`document.querySelector('#jobs-personal')?.innerText.includes(${JSON.stringify(unsafeJobName)})`);
+    assert.equal(await bothJobPanelsVisible(),true,'Personal and service jobs must both be exposed without opening a disclosure');
+    let personal=await jobText('#jobs-personal'), cryosparc=await jobText('#jobs-cryosparc');
+    assert(personal.includes(unsafeJobName),'Remote job names must remain literal text');
+    assert(personal.includes('/home/fixture/personal-run'),'Personal working folders must be visible');
+    assert.match(personal,/cn001/);
+    assert.match(personal,/V100/i);
+    assert.match(personal,/GPU\s*3\b/i);
+    assert.match(personal,/Pending/i);
+    assert.match(personal,/Requested/i);
+    assert.match(personal,/Resources/);
+    assert(cryosparc.includes('CS-test/J17'));
+    assert(cryosparc.includes(unsafeJobPath),'Output-derived paths must remain literal text');
+    assert.match(cryosparc,/cn002/);
+    assert.match(cryosparc,/A100/i);
+    assert.equal(await evaluate("document.querySelectorAll('#jobs-content img, #jobs-content [onerror]').length"),0);
+    assert.equal(await evaluate("typeof window.__frceJobInjection==='undefined' && typeof window.__frceJobPathInjection==='undefined'"),true);
+    assert.equal(await evaluate("['gpu-model','partition-picker','node-inventory'].every(id=>document.getElementById('compute-panel').contains(document.getElementById(id)))"),true,
+      'Availability controls remain in their own panel');
+    assert.equal(await evaluate("document.querySelectorAll('#jobs-content .job-copy').length>0"),true,'Measured job folders have copy controls');
+    const toggle='#jobs-cryosparc .job-row:first-child summary';
+    await click(toggle);
+    await until("document.querySelector('#jobs-cryosparc').innerText.includes('/home/fixture-cryosparc')");
+    assert((await jobText('#jobs-cryosparc')).includes('CS-test/J17'),'Opening the launch directory keeps the lab output path visible');
+    await click(toggle);
+    await until("!document.querySelector('#jobs-cryosparc').innerText.includes('/home/fixture-cryosparc')");
+    await click('#node-inventory-summary');
+    await until("document.querySelector('#node-inventory').open");
+    const perNode=await evaluate("[...document.querySelectorAll('#node-inventory tbody tr')].map(row=>row.cells[4].textContent)");
+    const free=perNode.map(value=>Number(value) || 0);
+    assert(free.every((value,i)=>!i || value<=free[i-1]),'The nodes with the most free GPUs must appear first');
+    await click('#node-inventory-summary');
+
+    await click('#jobs-pending');
+    await until("document.querySelector('#jobs-pending').getAttribute('aria-pressed')==='true'");
+    assert.equal(await bothJobPanelsVisible(),true);
+    personal=await jobText('#jobs-personal');cryosparc=await jobText('#jobs-cryosparc');
+    assert(personal.includes('Personal queued job') && !personal.includes(unsafeJobName));
+    assert(cryosparc.includes('CryoSPARC queued job') && !cryosparc.includes('CryoSPARC refinement'));
+    await click('#jobs-active');
+    await until("document.querySelector('#jobs-active').getAttribute('aria-pressed')==='true'");
+    personal=await jobText('#jobs-personal');cryosparc=await jobText('#jobs-cryosparc');
+    assert(personal.includes(unsafeJobName) && !personal.includes('Personal queued job'));
+    assert(cryosparc.includes('CryoSPARC refinement') && !cryosparc.includes('CryoSPARC queued job'));
+    await evaluate("document.getElementById('jobs-all').focus()");
+    await key('Enter');
+    await until("document.querySelector('#jobs-all').getAttribute('aria-pressed')==='true'");
+    assert((await jobText('#jobs-personal')).includes('Personal queued job'),'The state filter works from the keyboard');
+    const jobAX=await send('Accessibility.getFullAXTree');
+    assert.equal(jobAX.nodes.filter(node=>!node.ignored && ['button','checkbox','combobox','link'].includes(node.role?.value) && !node.name?.value).length,0,
+      'Job filters and copy controls must have accessible names');
+    for(const width of [320,768,1024,1440]) {
+      await viewport(width,900);
+      assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,`Job layout overflows at ${width}px`);
+      assert.equal(await bothJobPanelsVisible(),true,`Both job owners remain visible at ${width}px`);
+    }
+    await screenshot('jobs-fixture',true);
+
+    fixture=freshFixture(baseline);
+    fixture.sections.compute.data.own=emptyJobs(fixture.account);
+    fixture.sections.compute.data.cryosparc=null;
+    fixture.sections.compute.collection_state='partial';
+    fixture.sections.compute.data.checks.cryosparc_jobs={state:'error',last_success_at:null,last_attempt_at:new Date().toISOString(),error:'Fixture: service jobs unavailable'};
+    await click('#refresh');
+    await until("/No active or pending jobs/i.test(document.querySelector('#jobs-personal').innerText)");
+    assert.match(await jobText('#jobs-cryosparc'),/unavailable/i);
+    assert(!/No active or pending jobs/i.test(await jobText('#jobs-cryosparc')),'A failed first service reading is not an empty queue');
+    assert.equal(await bothJobPanelsVisible(),true);
+
+    fixture=freshFixture(baseline);
+    fixture.sections.compute.data.own=null;
+    fixture.sections.compute.data.cryosparc=emptyJobs(fixture.service_account);
+    fixture.sections.compute.collection_state='partial';
+    fixture.sections.compute.data.checks.jobs={state:'error',last_success_at:null,last_attempt_at:new Date().toISOString(),error:'Fixture: personal jobs unavailable'};
+    await click('#refresh');
+    await until("/unavailable/i.test(document.querySelector('#jobs-personal').innerText)");
+    assert.match(await jobText('#jobs-cryosparc'),/No active or pending jobs/i);
+    assert(!/No active or pending jobs/i.test(await jobText('#jobs-personal')),'A failed first personal reading is not an empty queue');
+
+    fixture=freshFixture(baseline);
+    fixture.sections.compute.data.nodes=null;
+    fixture.sections.compute.collection_state='partial';
+    fixture.sections.compute.data.checks.nodes={state:'error',last_success_at:null,last_attempt_at:new Date().toISOString(),error:'Fixture: node availability unavailable'};
+    await click('#refresh');
+    await until("document.querySelector('#metric-cpus-available .metric-value').textContent.includes('—')");
+    assert((await jobText('#jobs-personal')).includes(unsafeJobName),'Independent job readings survive missing node availability');
+    assert((await jobText('#jobs-cryosparc')).includes('CryoSPARC refinement'));
+
+    fixture=freshFixture(baseline);
+    const jobOld=new Date(Date.now()-3600000).toISOString();
+    fixture.sections.compute.collection_state='partial';
+    fixture.sections.compute.data.checks.cryosparc_jobs={state:'error',last_success_at:jobOld,last_attempt_at:new Date().toISOString(),error:'Fixture: service refresh failed'};
+    await click('#refresh');
+    await until("/cached|failed|previous|last reading/i.test(document.querySelector('#jobs-cryosparc').innerText)");
+    assert((await jobText('#jobs-cryosparc')).includes('CryoSPARC refinement'),'A failed refresh retains prior service rows with a qualifier');
+    fixture.sections.compute.data.own={account:fixture.account,cpus:12,gpus:2,running_records:1,pending_records:0,excluded_records:0};
+    fixture.sections.compute.data.checks.jobs={state:'error',last_success_at:jobOld,last_attempt_at:new Date().toISOString(),error:'Fixture: legacy personal summary'};
+    await click('#refresh');
+    await until("document.querySelector('#jobs-personal').innerText.includes('12')");
+    assert(!/No active or pending jobs/i.test(await jobText('#jobs-personal')),'A cached aggregate without rows is not an empty queue');
+    fixture=freshFixture(baseline);
+    await click('#refresh');
+    await until(`document.querySelector('#jobs-personal').innerText.includes(${JSON.stringify(unsafeJobName)})`);
+  }
   assert.match(await evaluate("document.querySelector('#usage-accounts').innerText"),/3.0 TiB[\s\S]*2 of 3[\s\S]*\+1.0 GiB[\s\S]*CryoSPARC[\s\S]*—/);
   assert.match(await evaluate("document.querySelector('#project-content').innerText"),/Partial[\s\S]*1.0 GiB/);
   assert.equal(await evaluate("document.querySelector('#project-content').innerText.includes('+1.0 GiB')"),false);
@@ -627,7 +763,9 @@ try {
   for(const section of Object.values(fixture.sections)) Object.assign(section,{collection_state:'error',data:null,last_success_at:null,diagnostics:['Fixture: host unreachable']});
   await click('#refresh');
   await until("document.querySelector('#compute-content').textContent.includes('No Slurm reading')");
-  assert.equal(await evaluate("document.querySelector('#metric-cpu-allocation .metric-value').textContent"),'— / —');
+  assert.match(await evaluate("document.querySelector('#metric-cpus-available .metric-value').textContent"),/—/);
+  assert.equal(await evaluate("['jobs-personal','jobs-cryosparc'].every(id=>/unavailable/i.test(document.getElementById(id).textContent))"),true,
+    'No compute reading must remain unknown for both accounts');
   assert.equal(await evaluate("document.querySelector('#health-content').textContent.includes('not been established')"),true);
   await screenshot('dashboard-no-data');
   await click('#view-accounts');
@@ -666,7 +804,7 @@ try {
   folderResumeFixture='ready';
   fixture=freshFixture(baseline);
   fixture.sections.compute.data.own.cpus=123;
-  await until("document.querySelector('.own-values').textContent.includes('123')",18000);
+  await until("document.querySelector('#jobs-personal').textContent.includes('123')",18000);
   assert.equal(requests.filter(r=>r.method==='POST').length,posts,'Paused auto-refresh must not request remote collection');
   assert.equal(await evaluate('document.activeElement.id'),focus,'Automatic data updates preserve focus');
   assert(Math.abs(await evaluate('scrollY')-scroll)<3,'Automatic data updates preserve scroll');
@@ -709,7 +847,7 @@ try {
   const unexpectedErrors=errors.filter(error=>!error.includes('net::ERR_CONNECTION_REFUSED'));
   assert.deepEqual(unexpectedErrors,[],'Only the deliberate offline fixture may produce network errors');
   const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,usageRenderMs,folderSummaryMs,
-    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return','background opt-in and due continuation','background stop while waiting and running','hidden-tab authentication race','stop during continuation authentication','verified and cached background measurements','saved owner reconciliation'],
+    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return','background opt-in and due continuation','background stop while waiting and running','hidden-tab authentication race','stop during continuation authentication','verified and cached background measurements','saved owner reconciliation','personal and CryoSPARC job rows','job GPU devices and folder provenance','literal unsafe job names and paths','keyboard job state filters','empty versus unavailable job readings','job readings without node availability','cached and legacy job readings','responsive jobs layout'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));

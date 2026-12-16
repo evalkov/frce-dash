@@ -1,9 +1,11 @@
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from frce_dashboard.collector import load_config
+from frce_dashboard.service import Dashboard
 from frce_dashboard.sources import Sources
 
 
@@ -12,6 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def response(stdout, at='2026-12-09T19:00:00+00:00', stderr=''):
     return dict(stdout=stdout, stderr=stderr, exit_code=0, timed_out=False, observed_at=at, duration_ms=1)
+
+
+def job(job_id, account, folder):
+    return dict(job_id=job_id, user_name=account, current_working_directory=folder,
+                job_state=['RUNNING'], tres_alloc_str='cpu=4,gres/gpu=2',
+                command='private-raw-command', environment=['private-raw-environment'])
 
 
 class SourceTests(unittest.TestCase):
@@ -23,10 +31,11 @@ class SourceTests(unittest.TestCase):
     def test_malformed_success_preserves_previous_value_and_timestamp(self, ssh):
         node = dict(name='test-node', state=['IDLE'], cpus=8, alloc_cpus=0, effective_cpus=8,
                     real_memory=1000, alloc_memory=0, tres='cpu=8', tres_used='cpu=0', gres='', gres_used='')
-        good = dict(nodes=response(json.dumps({'nodes': [node]})), jobs=response('{"jobs":[]}'))
+        good = dict(nodes=response(json.dumps({'nodes': [node]})), jobs=response('{"jobs":[]}'),
+                    cryosparc_jobs=response('{"jobs":[]}'))
         ssh.return_value = good
         self.assertEqual(self.sources('compute')['collection_state'], 'ok')
-        ssh.return_value = dict(nodes=response('NOT JSON', at='2026-12-09T19:01:00+00:00'), jobs=good['jobs'])
+        ssh.return_value = dict(good, nodes=response('NOT JSON', at='2026-12-09T19:01:00+00:00'))
         result = self.sources('compute')
         self.assertEqual(result['collection_state'], 'partial')
         check = result['data']['checks']['nodes']
@@ -62,16 +71,96 @@ class SourceTests(unittest.TestCase):
     def test_restart_keeps_cached_personal_usage_when_job_query_fails(self, ssh):
         node = dict(name='n', state=['IDLE'], cpus=8, alloc_cpus=0, effective_cpus=8,
                     real_memory=1000, alloc_memory=0, tres='cpu=8', tres_used='cpu=0')
-        jobs = {'jobs':[dict(job_id=10, job_state=['RUNNING'], tres_alloc_str='cpu=4,gres/gpu=2')]}
-        ssh.return_value = dict(nodes=response(json.dumps({'nodes':[node]})), jobs=response(json.dumps(jobs)))
+        jobs = {'jobs':[job(10, self.config['account'], '/home/user')]}
+        ssh.return_value = dict(nodes=response(json.dumps({'nodes':[node]})), jobs=response(json.dumps(jobs)),
+                                cryosparc_jobs=response('{"jobs":[]}'))
         previous = self.sources('compute')
+        previous['data']['own'].pop('rows', None)  # A cache written before job details were available.
         restarted = Sources(self.config)
         restarted.seed({'compute':previous})
-        ssh.return_value = dict(nodes=ssh.return_value['nodes'], jobs=response('', at='2026-12-09T20:00:00+00:00', stderr='SSH unreachable'))
+        ssh.return_value = dict(ssh.return_value, jobs=response('', at='2026-12-09T20:00:00+00:00', stderr='SSH unreachable'))
         result = restarted('compute')
         self.assertEqual(result['data']['own']['gpus'], 2)
+        self.assertNotIn('rows', result['data']['own'])
         self.assertEqual(result['data']['checks']['jobs']['last_success_at'], '2026-12-09T19:00:00+00:00')
         self.assertEqual(result['collection_state'], 'partial')
+
+    @patch('frce_dashboard.sources.collect_ssh')
+    def test_compute_batch_uses_two_fixed_account_queries_and_filters_before_caching(self, ssh):
+        config = dict(self.config, account='alice', service_account='labsvc', beegfs_path='/lab')
+        sources = Sources(config)
+        ssh.return_value = dict(
+            nodes=response('', stderr='Nodes unavailable'),
+            jobs=response(json.dumps({'jobs':[job(1,'alice','/home/alice'), job(2,'bob','/home/other')]})),
+            cryosparc_jobs=response(json.dumps({'jobs':[job(3,'labsvc','/lab/cryoem/P1/J1'),
+                                                       job(4,'labsvc','/lab-private/secret-project')]})))
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder)/'cache.json'
+            dashboard = Dashboard(config, cache, collect=sources)
+            try:
+                dashboard.refresh(True, ['compute'])
+                dashboard.wait()
+                snapshot = dashboard.snapshot()
+            finally:
+                dashboard.close()
+            self.assertEqual(snapshot['service_account'], 'labsvc')
+            section = snapshot['sections']['compute']
+            self.assertEqual(section['collection_state'], 'partial')
+            data = section['data']
+            self.assertIsNone(data['nodes'])
+            self.assertIsNone(data['scheduler_update'])
+            self.assertEqual(data['checks']['nodes']['state'], 'error')
+            for field, account in [('own','alice'), ('cryosparc','labsvc')]:
+                self.assertEqual(data[field]['account'], account)
+                self.assertEqual(len(data[field]['rows']), 1)
+                self.assertEqual(data[field]['gpus'], 2)
+            for text in (cache.read_text(), json.dumps(sources.readings)):
+                self.assertNotIn('private-raw-', text)
+                self.assertNotIn('secret-project', text)
+                self.assertNotIn('/home/other', text)
+        ssh.assert_called_once()
+        host, tasks = ssh.call_args.args
+        self.assertEqual(host, config['hosts']['compute'])
+        self.assertEqual({task['key']:task['argv'] for task in tasks},
+                         {'nodes':['scontrol','--json','show','nodes'],
+                          'jobs':['squeue','--json','--user=alice'],
+                          'cryosparc_jobs':['squeue','--json','--user=labsvc']})
+
+    @patch('frce_dashboard.sources.collect_ssh')
+    def test_each_queue_keeps_its_own_timestamp_and_snapshot_across_errors_and_restart(self, ssh):
+        first = '2026-12-09T19:00:00+00:00'
+        second = '2026-12-09T19:01:00+00:00'
+        third = '2026-12-09T19:02:00+00:00'
+        service = job(3, self.config['service_account'], self.config['beegfs_path']+'/cryoem/P1/J1')
+        personal = job(1, self.config['account'], '/home/me')
+        ssh.return_value = dict(nodes=response('', first, stderr='Unavailable'),
+                                jobs=response('', first, stderr='Queue unavailable'),
+                                cryosparc_jobs=response(json.dumps({'jobs':[service]}), first))
+        previous = self.sources('compute')
+        self.assertEqual(previous['collection_state'], 'partial')
+        self.assertIsNone(previous['data']['own'])
+        self.assertIsNone(previous['data']['checks']['jobs']['last_success_at'])
+        restarted = Sources(self.config)
+        restarted.seed({'compute':previous})
+        ssh.return_value = dict(nodes=response('', second, stderr='Unavailable'),
+                                jobs=response(json.dumps({'jobs':[personal]}), second),
+                                cryosparc_jobs=response('not-json', second))
+        current = restarted('compute')
+        data = current['data']
+        self.assertEqual(data['cryosparc'], previous['data']['cryosparc'])
+        self.assertEqual(data['checks']['jobs']['last_success_at'], second)
+        self.assertEqual(data['checks']['cryosparc_jobs']['state'], 'error')
+        self.assertEqual(data['checks']['cryosparc_jobs']['last_success_at'], first)
+        self.assertEqual(data['checks']['cryosparc_jobs']['last_attempt_at'], second)
+        ssh.return_value = dict(nodes=response('', third, stderr='Unavailable'),
+                                jobs=response('', third, stderr='private-raw-diagnostic'),
+                                cryosparc_jobs=response('{"jobs":[]}', third))
+        updated = restarted('compute')
+        self.assertEqual(updated['data']['own'], data['own'])
+        self.assertEqual(updated['data']['checks']['jobs']['last_success_at'], second)
+        self.assertEqual(updated['data']['checks']['cryosparc_jobs']['last_success_at'], third)
+        self.assertEqual(updated['data']['cryosparc']['rows'], [])
+        self.assertNotIn('private-raw-diagnostic', json.dumps(updated))
 
     @patch('frce_dashboard.sources.collect_ssh')
     def test_restart_keeps_target_capacity_when_only_target_command_fails(self, ssh):

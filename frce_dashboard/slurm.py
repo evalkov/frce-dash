@@ -1,6 +1,7 @@
 """Slurm allocation accounting; node availability is independent of workload."""
 
 from collections import Counter
+import posixpath
 import re
 
 
@@ -158,38 +159,203 @@ def normalize_nodes(payload: dict) -> dict:
     return dict(nodes=nodes, diagnostics=diagnostics, scheduler_update=payload.get('last_update'))
 
 
-def normalize_jobs(payload: dict) -> dict:
+_ACTIVE_STATES = {'RUNNING', 'COMPLETING', 'CONFIGURING', 'SUSPENDED', 'RESIZING', 'STAGE_OUT'}
+
+
+def _text(value):
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _absolute_path(value):
+    if (not isinstance(value, str) or not value.startswith('/') or value.startswith('//')
+            or not value.isprintable() or '..' in value.split('/')):
+        return None
+    return posixpath.normpath(value)
+
+
+def _job_folder(job, workdir, lab_root):
+    if lab_root is None:
+        return (workdir, 'workdir') if workdir else (None, None)
+    # The CryoSPARC master's working directory is often shared by many labs.
+    # Use the directory of a scheduler-provided log when it identifies a project.
+    for source in ('output', 'error', 'workdir'):
+        if source == 'workdir':
+            folder = workdir
+        else:
+            log = _absolute_path(job.get('standard_' + source))
+            folder = posixpath.dirname(log) if log else None
+        if folder and (folder == lab_root or folder.startswith(lab_root + '/')):
+            return folder, source
+    return None, None
+
+
+def _count(value):
+    if re.fullmatch('[0-9]{1,10}', value):
+        parsed = int(value)
+        if parsed < 2**32-2:
+            return parsed
+    return None
+
+
+def _job_counts(tres):
+    if not _text(tres):
+        return None, None, {}
+    fields = tres_fields(tres)
+    if len(fields) != tres.count(',') + 1:
+        # A malformed or repeated field would silently disappear in the dict.
+        return None, None, {}
+    cpus = _count(fields.get('cpu', ''))
+    if any(_count(value) is None for key, value in fields.items()
+           if key == 'gres/gpu' or key.startswith('gres/gpu:')):
+        return cpus, None, {}
+    total, models = gpu_resources(tres, '')
+    if sum(models.values()) != total or '' in models:
+        return cpus, None, {}
+    return cpus, total, models
+
+
+def _hosts_match(hostlist, names):
+    if not hostlist:
+        return True
+    if '[' not in hostlist:
+        return hostlist.split(',') == names
+    # Check simple Slurm ranges against explicit per-node records. Do not
+    # assign indices by expanding a hostlist without those records.
+    group = re.fullmatch(r'([\w.-]*)\[([0-9,-]+)\]([\w.-]*)', hostlist)
+    if not group:
+        return False
+    numbers = _indices(group[2], len(names))
+    width = len(re.split('[,-]', group[2])[0])
+    return [group[1] + str(n).zfill(width) + group[3] for n in numbers] == names
+
+
+def _detail_nodes(job, length):
+    """Pair each GRES detail with its node only when the allocation agrees."""
+    hostlist = _text(job.get('nodes'))
+    counts = (number(job.get('node_count')), _count(tres_fields(job['tres_alloc_str']).get('node', '')))
+    if any(n is not None and n != length for n in counts):
+        return []
+    resources = job.get('job_resources')
+    nodes = resources.get('nodes') if isinstance(resources, dict) else None
+    allocation = nodes.get('allocation') if isinstance(nodes, dict) else None
+    if isinstance(allocation, list) and allocation:
+        names = [_text(n.get('name')) for n in allocation if isinstance(n, dict)]
+        if len(names) != length or len(set(names)) != length:
+            return []
+        if not all(re.fullmatch(r'[\w.-]+', name or '') for name in names) or not _hosts_match(hostlist, names):
+            return []
+        return names
+    if length == 1 and (hostlist is None or re.fullmatch(r'[\w.-]+', hostlist)):
+        return [hostlist]
+    return []
+
+
+def _indices(text, count):
+    """Bound expansion and reject duplicate, malformed, or inconsistent IDX data."""
+    indices = []
+    for part in text.split(','):
+        span = re.fullmatch(r'([0-9]{1,5})(?:-([0-9]{1,5}))?', part)
+        if not span:
+            return []
+        start, end = int(span[1]), int(span[2] or span[1])
+        if end < start or end-start+1 > count-len(indices):
+            return []
+        indices.extend(range(start, end+1))
+    return indices if len(indices) == len(set(indices)) == count else []
+
+
+def _job_devices(job, count, models):
+    details = job.get('gres_detail')
+    if isinstance(details, str):
+        details = [details]
+    if not count or not isinstance(details, list) or not details:
+        return [], models
+    nodes = _detail_nodes(job, len(details))
+    if not nodes:
+        return [], models
+    default = next(iter(models)) if len(models) == 1 else 'gpu'
+    devices, totals = [], Counter()
+    for node, detail in zip(nodes, details):
+        if not _text(detail):
+            return [], models
+        seen = set()
+        for token in re.split(r',\s*(?=gpu:)', detail):
+            match = re.fullmatch(r'gpu(?::([\w.+-]+))?:([0-9]{1,5})\(IDX:([0-9,-]+)\)', token.strip())
+            if not match or int(match[2]) > min(4096, count):
+                return [], models
+            model = match[1] or default
+            indices = _indices(match[3], int(match[2]))
+            if not indices or seen.intersection(indices):
+                return [], models
+            seen.update(indices)
+            totals[model] += len(indices)
+            devices.append(dict(node=node, model=model, indices=indices))
+    # Keep allocated TRES authoritative when detail is incomplete or disagrees.
+    if sum(totals.values()) != count or ('gpu' not in models and totals != models):
+        return [], models
+    return devices, dict(totals)
+
+
+def normalize_jobs(payload: dict, account=None, lab_root=None) -> dict:
     jobs = payload_rows(payload, 'jobs')
-    cpus, gpus, running, pending, unknown = 0, 0, 0, 0, False
-    models, allocations, seen = Counter(), [], set()
+    if lab_root is not None:
+        lab_root = _absolute_path(lab_root)
+        if not lab_root or lab_root == '/':
+            raise ValueError('Expected an absolute lab directory')
+    cpus = gpus = running = pending = excluded = 0
+    models, allocations, seen, rows = Counter(), [], set(), []
     for job in jobs:
-        identity = (job.get('job_id'), str(job.get('array_task_id')))
-        if identity in seen:
+        if not isinstance(job, dict) or (account is not None and job.get('user_name') != account):
             continue
-        seen.add(identity)
-        state = job.get('job_state') or []
-        state = [state] if isinstance(state, str) else state
-        if 'PENDING' in state:
+        states = job.get('job_state')
+        if isinstance(states, str):
+            states = [states]
+        if not isinstance(states, list):
+            continue
+        waiting = 'PENDING' in states
+        state = 'PENDING' if waiting else next((s for s in states if isinstance(s, str) and s in _ACTIVE_STATES), None)
+        if not state:
+            continue
+        job_id = number(job.get('job_id'))
+        task = number(job.get('array_task_id'))
+        if task is not None and task >= 2**32-2:
+            task = None
+        task_string = _text(job.get('array_task_string'))
+        identity = (job_id, task, task_string)
+        if job_id is not None:
+            if identity in seen:
+                continue
+            seen.add(identity)
+        workdir = _absolute_path(job.get('current_working_directory'))
+        folder, source = _job_folder(job, workdir, lab_root)
+        if lab_root and not folder:
+            excluded += 1
+            continue
+        tres = job.get('tres_req_str' if waiting else 'tres_alloc_str')
+        cpu, gpu, types = _job_counts(tres)
+        devices, types = ([], types) if waiting else _job_devices(job, gpu, types)
+        partition = _text(job.get('partition'))
+        rows.append(dict(id=job_id, name=_text(job.get('name')), state=state, pending=waiting,
+                         partition=partition, cpus=cpu, gpus=gpu, gpu_types=types, devices=devices,
+                         nodes=None if waiting else _text(job.get('nodes')), folder=folder,
+                         folder_source=source, workdir=workdir, reason=_text(job.get('state_reason')),
+                         start_time=None if waiting else number(job.get('start_time')) or None,
+                         array_job_id=number(job.get('array_job_id')) or None,
+                         array_task_id=task, array_task_string=task_string))
+        if waiting:
             pending += 1
             continue
-        if not set(state) & {'RUNNING', 'COMPLETING', 'CONFIGURING', 'SUSPENDED', 'RESIZING', 'STAGE_OUT'}:
-            continue
         running += 1
-        tres = job.get('tres_alloc_str')
-        if not tres:
-            unknown = True
+        if cpu is None or gpu is None:
             continue
-        fields = tres_fields(tres)
-        if not fields.get('cpu', '').isdigit():
-            unknown = True
-            continue
-        count, typed = gpu_resources(tres, '')
-        cpus += int(fields['cpu'])
-        gpus += count
-        models.update(typed)
-        allocations.append(dict(id=job.get('job_id'), state=state, partition=job.get('partition'),
-                                qos=job.get('qos'), cpus=int(fields['cpu']), gpus=count))
-    return dict(cpus=None if unknown else cpus, gpus=None if unknown else gpus, gpu_types=dict(models),
+        cpus += cpu
+        gpus += gpu
+        models.update(types)
+        allocations.append(dict(id=job_id, state=states, partition=partition,
+                                qos=_text(job.get('qos')), cpus=cpu, gpus=gpu))
+    unknown = len(allocations) != running
+    return dict(account=account, rows=rows, excluded_records=excluded,
+                cpus=None if unknown else cpus, gpus=None if unknown else gpus, gpu_types=dict(models),
                 running_records=running, pending_records=pending, allocations=allocations,
                 diagnostics=['Some allocated job resources are unknown'] if unknown else [])
 

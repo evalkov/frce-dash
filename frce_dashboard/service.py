@@ -43,7 +43,8 @@ class Dashboard:
         self.pending, self.attempts = {}, {}
         self.last_seen = clock()
         self._snapshot = dict(schema_version=1, app_id=APP_ID, config_id=self.config_id, build_id=project_build(),
-                              account=config['account'], default_partitions=config['default_partitions'],
+                              account=config['account'], service_account=config['service_account'],
+                              default_partitions=config['default_partitions'],
                               pool_labels=config['pool_labels'],
                               capacity_thresholds=config['capacity_thresholds'], sections={})
         for group in GROUPS:

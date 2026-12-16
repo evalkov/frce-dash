@@ -1,5 +1,6 @@
 import {el, count, bytes, age, fresh, stamp, metric, badge, dateTime} from './ui.js';
 import {computeSummary, renderCompute} from './compute.js';
+import {jobOverview, renderJobs, readingStatus} from './jobs.js';
 import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, startUsageViews, updateUsageAge} from './storage.js';
 import {startFolders} from './folders.js';
 
@@ -10,27 +11,38 @@ const byId = id => document.getElementById(id);
 
 function render() {
   if (!status) return;
-  view ||= {partitions:new Set(status.default_partitions), model:'all'};
+  view ||= {partitions:new Set(status.default_partitions), model:'all', jobs:'all'};
   const opened = [...document.querySelectorAll('details[open]')].map(d => d.id);
   const focused = document.activeElement?.id;
   const scroll = window.scrollY;
   const tableScroll = [...document.querySelectorAll('.table-scroll')].map(node => [node.id,node.scrollLeft,node.scrollTop]);
   const summary = computeSummary(status, view);
+  const jobs = jobOverview(status.sections.compute.data);
   const {pool, own} = poolSummary(status);
   byId('account-label').textContent = `${status.account} · FRCE cluster`;
   byId('overview').replaceChildren(
-    metric('CPU allocation', `${count(summary?.cpu.allocated)} / ${count(summary?.cpu.total)}`, `${count(summary?.cpu.candidate)} candidate unused · selected partitions`, '#compute-panel'),
-    metric('GPU allocation', `${count(summary?.gpu.allocated)} / ${count(summary?.gpu.total)}`, `${count(summary?.gpu.candidate)} candidate unused · all models`, '#compute-panel'),
-    metric('Maintenance', summary ? `${summary.cpuMaintenance} CPU · ${summary.gpuMaintenance} GPU` : '—', summary?.unknownMaintenance ? `${summary.unknownMaintenance} additional nodes have unknown hardware type` : 'Nodes · running allocations are retained', '#compute-panel', summary?.gpuMaintenance || summary?.cpuMaintenance ? 'attention-metric' : ''),
+    metric('Lab jobs', jobs ? `${count(jobs.active)} active` : '—',
+      jobs ? `${count(jobs.pending)} pending · ${count(jobs.cpus)} CPUs · ${count(jobs.gpus)} GPUs` : 'Check each account below', '#jobs-panel'),
+    ...['cpu','gpu'].map(key=>{
+      const resource=summary?.[key];
+      return metric(key.toUpperCase()+'s available', `${count(resource?.candidate)} / ${count(resource?.total)}`,
+        resource ? `${count(resource.allocated)} allocated · ${count(resource.unavailable)} blocked`+
+          (resource.unknown ? ` · ${count(resource.unknown)} unknown` : '') : 'Selected partitions', '#compute-panel');
+    }),
     metric(`Pool 1 · ${poolCapacityLabel(pool)}`, pool?.free_bytes == null ? '—' : `≈ ${bytes(pool.free_bytes)}`, `${pool?.reported_count ?? '—'} / ${pool?.expected_count ?? '—'} SSD targets · ${poolCapacityLabel(pool)==='shared free' ? 'shared by all users' : 'effective capacity unverified'}`, '#pool-panel'),
     metric('Pool 1 · your usage', bytes(own?.used_bytes), quotaLabel(own), '#pool-panel'));
+  byId('jobs-content').replaceChildren(renderJobs(status, view, render));
   byId('compute-content').replaceChildren(renderCompute(status, view, render));
   renderUsage(status);
   byId('pool-content').replaceChildren(renderPool(status));
   byId('storage-content').replaceChildren(renderStorage(status));
   byId('health-content').replaceChildren(renderHealth(status));
   const notices = [];
-  if (summary && summary.cpuMaintenance + summary.gpuMaintenance) notices.push(el('span', {}, badge('Maintenance', 'warning'), ` ${summary.cpuMaintenance + summary.gpuMaintenance} selected nodes unavailable for new jobs`));
+  if (summary && summary.cpuMaintenance + summary.gpuMaintenance + summary.unknownMaintenance) {
+    const hardware=`${summary.cpuMaintenance} CPU-only · ${summary.gpuMaintenance} GPU nodes`+
+      (summary.unknownMaintenance ? ` · ${summary.unknownMaintenance} unclassified` : '');
+    notices.push(el('span', {}, badge('Maintenance', 'warning'), hardware));
+  }
   const failed = Object.entries(status.sections).filter(([,s]) => ['error','partial'].includes(s.collection_state));
   if (failed.length) notices.push(el('span', {}, badge('Check sources', 'warning'), ` ${failed.map(([g]) => g).join(', ')}`));
   const health = status.sections.beegfs.data;
@@ -66,7 +78,21 @@ function updateFreshness() {
   const hasData = Object.values(status.sections).some(s => s.data);
   byId('connection').textContent = !serviceOnline ? 'Local service offline' : checking ? 'Checking sources' : connected ? 'Sources current' : hasData ? 'Partial / cached' : 'Awaiting sources';
   byId('connection').className = `badge ${!serviceOnline ? 'warning' : connected ? 'good' : 'neutral'}`;
-  byId('compute-stamp').textContent = stamp(status.sections.compute);
+  const compute=status.sections.compute;
+  const queues=['jobs','cryosparc_jobs','nodes'].map(key=>readingStatus(compute,key,serviceOnline));
+  ['jobs-personal','jobs-cryosparc','compute'].forEach((name,i)=>{
+    const target=byId(name+'-stamp');
+    target.textContent=queues[i].label;
+    target.title=dateTime(queues[i].when);
+    target.classList.toggle('warning-text',!queues[i].fresh);
+  });
+  for(const link of document.querySelectorAll('#overview a[href="#compute-panel"], #overview a[href="#jobs-panel"]')) {
+    const sources=link.hash==='#jobs-panel' ? queues.slice(0,2) : queues.slice(2);
+    const cached=sources.some(source=>source.when && !source.fresh);
+    const label=link.querySelector('.metric-label');
+    if(cached && !label.querySelector('small')) label.append(el('small',{class:'warning-text'},' · cached'));
+    if(!cached) label.querySelector('small')?.remove();
+  }
   byId('pool-stamp').textContent = stamp(status.sections.beegfs);
   byId('storage-stamp').textContent = stamp(status.sections.filesystems);
   byId('health-stamp').textContent = stamp(status.sections.beegfs);
@@ -76,7 +102,7 @@ function updateFreshness() {
   if (quotaAge) quotaAge.textContent=serviceOnline && fresh(status.sections.quotas) ? '' : ' · incomplete or cached check';
   const policyAge = byId('policy-freshness');
   if (policyAge) policyAge.textContent=serviceOnline && fresh(status.sections.policy) ? '' : 'Personal partition eligibility is unverified because policy data is incomplete or stale.';
-  for (const [panel, group] of [['compute','compute'],['pool','beegfs'],['storage','filesystems'],['health','beegfs']]) {
+  for (const [panel, group] of [['pool','beegfs'],['storage','filesystems'],['health','beegfs']]) {
     byId(`${panel}-stamp`).classList.toggle('warning-text', !serviceOnline || !fresh(status.sections[group]));
   }
   const healthStatus = byId('beegfs-health-status');
@@ -151,14 +177,14 @@ setInterval(() => {
 startUsageViews();
 const initialHash=location.hash;
 const firstRender=Promise.all([refresh(true),startFolders()]);
-if(['#account-sunburst','#folders-panel'].includes(initialHash)) {
+if(['#account-sunburst','#folders-panel','#jobs-panel','#compute-panel'].includes(initialHash)) {
   // The initial readings expand the panels above the browser's fragment target.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {
     window.addEventListener(event,()=>interaction.abort(),{signal:interaction.signal,passive:true});
   }
   firstRender.then(()=>{
-    if(!interaction.signal.aborted && location.hash===initialHash) byId('folders-panel').scrollIntoView();
+    if(!interaction.signal.aborted && location.hash===initialHash) byId(initialHash==='#account-sunburst' ? 'folders-panel' : initialHash.slice(1)).scrollIntoView();
     interaction.abort();
   });
 }

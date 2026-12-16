@@ -14,7 +14,7 @@ from .service import Dashboard
 
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / 'web'
-ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'ui.js', 'compute.js', 'storage.js', 'folders.js', 'sunburst.js', 'favicon.svg'}
+ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'ui.js', 'compute.js', 'jobs.js', 'storage.js', 'folders.js', 'sunburst.js', 'favicon.svg'}
 
 
 def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer:

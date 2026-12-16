@@ -16,6 +16,9 @@ from .member_quota import member_probe_argv, parse_member_quota
 from .project_hints import project_hints_argv, parse_project_hints
 
 
+JOB_FIELDS = {'jobs': 'own', 'cryosparc_jobs': 'cryosparc'}
+
+
 class Sources:
     def __init__(self, config):
         self.config = config
@@ -31,10 +34,12 @@ class Sources:
                 continue
             checks = data['checks']
             candidates = {}
-            if group == 'compute' and isinstance(data.get('nodes'), list):
-                candidates = dict(nodes=dict(nodes=data['nodes'], scheduler_update=data.get('scheduler_update'),
-                                  diagnostics=[f"{node['name']}: {message}" for node in data['nodes'] for message in node.get('diagnostics', [])]),
-                                  jobs=data.get('own'))
+            if group == 'compute':
+                candidates = {key: data.get(field) for key, field in JOB_FIELDS.items()}
+                if isinstance(data.get('nodes'), list):
+                    candidates['nodes'] = dict(nodes=data['nodes'], scheduler_update=data.get('scheduler_update'),
+                        diagnostics=[f"{node['name']}: {message}" for node in data['nodes']
+                                     for message in node.get('diagnostics', [])])
             elif group == 'beegfs':
                 candidates = {key: data.get(field) for key, field in dict(
                     pools='pools', storage_targets='targets', metadata_targets='metadata', metadata_nodes='metadata_nodes',
@@ -57,7 +62,8 @@ class Sources:
         account = self.config['account']
         if group == 'compute':
             return [('nodes', ['scontrol', '--json', 'show', 'nodes']),
-                    ('jobs', ['squeue', '--json', f'--user={account}'])]
+                    ('jobs', ['squeue', '--json', f'--user={account}']),
+                    ('cryosparc_jobs', ['squeue', '--json', f"--user={self.config['service_account']}"])]
         if group == 'policy':
             return [('partitions', ['scontrol', '--json', 'show', 'partitions']),
                     ('qos', ['sacctmgr', '-nP', 'show', 'qos', 'format=Name,MaxTRESPU,MaxJobsPU,Flags']),
@@ -115,7 +121,15 @@ class Sources:
 
     def _parse(self, group, key, text):
         if group == 'compute':
-            return (normalize_nodes if key == 'nodes' else normalize_jobs)(json.loads(text))
+            payload = json.loads(text)
+            if key == 'nodes':
+                return normalize_nodes(payload)
+            if key == 'jobs':
+                return normalize_jobs(payload, account=self.config['account'])
+            if key == 'cryosparc_jobs':
+                return normalize_jobs(payload, account=self.config['service_account'],
+                                      lab_root=self.config['beegfs_path'])
+            raise ValueError('Unknown compute source')
         elif group == 'policy':
             if key == 'partitions':
                 payload = json.loads(text)
@@ -149,6 +163,9 @@ class Sources:
         observations = self.observations.setdefault(group, {})
         for key, result in fresh.items():
             result = dict(result)
+            queue = group == 'compute' and key in JOB_FIELDS
+            if queue and result['stderr'].strip():
+                result['stderr'] = 'Job queue query timed out' if result['timed_out'] else 'Job queue query failed'
             if (group == 'beegfs' and key == 'mirrors' and result['exit_code'] == 0 and
                     not result['stdout'].strip() and result['stderr'].strip() == 'No mirror buddy groups defined.'):
                 result.update(stderr='', notes=['No mirror buddy groups defined.'])
@@ -156,7 +173,13 @@ class Sources:
                 try:
                     observations[key] = self._parse(group, key, result['stdout'])
                 except (ValueError, TypeError, KeyError, AttributeError) as exc:
-                    result.update(exit_code=1, stderr=f'Invalid {key} response: {exc}')
+                    message = f'Invalid {key} response'
+                    result.update(exit_code=1, stderr=message if queue else f'{message}: {exc}')
+            if queue:
+                # Only the normalized, account-filtered observation is reusable.
+                # Raw command output or diagnostics may contain unrelated jobs.
+                result['stdout'] = None
+                result.pop('notes', None)
             readings[key] = merge_reading(readings.get(key), result)
         checks = {key: {k: v for k, v in reading.items() if k != 'stdout'} for key, reading in readings.items()}
         diagnostics = [f"{key}: {r['error']}" for key, r in readings.items() if r['state'] != 'ok']
@@ -168,14 +191,17 @@ class Sources:
 
         try:
             if group == 'compute':
-                data = observation('nodes')
+                if not observations:
+                    raise ValueError('No successful compute readings available')
+                data = deepcopy(observations.get('nodes', dict(nodes=None, scheduler_update=None)))
                 diagnostics.extend(data.pop('diagnostics', []))
-                try:
-                    data['own'] = observation('jobs')
-                    diagnostics.extend(data['own']['diagnostics'])
-                except (ValueError, TypeError, KeyError) as exc:
-                    data['own'] = None
-                    diagnostics.append(str(exc))
+                for key, field in JOB_FIELDS.items():
+                    data[field] = deepcopy(observations.get(key))
+                    if data[field] is not None:
+                        diagnostics.extend(f'{key}: {msg}' for msg in data[field].get('diagnostics', []))
+                for key, _ in commands:
+                    if key not in readings:
+                        diagnostics.append(f'{key}: no reading available')
             elif group == 'policy':
                 data = normalize_policy(observation('partitions'), observation('qos'), observation('associations'), self.config['account'])
             elif group == 'beegfs':
