@@ -17,6 +17,7 @@ WEB_ROOT = Path(__file__).resolve().parents[1] / 'web'
 ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'ui.js', 'compute.js', 'jobs.js', 'history.js', 'history.css',
           'cluster.js', 'cluster.css',
           'planner.js', 'planner.css', 'availability.js', 'fit.js', 'fit.css',
+          'queue.js', 'queue.css', 'queued.css', 'insights.js', 'efficiency.js', 'efficiency.css',
           'runway.js', 'runway.css', 'failures.js', 'failures.css',
           'storage.js', 'trends.js', 'trends.css', 'lab.js', 'lab.css', 'folders.js', 'sunburst.js', 'favicon.svg'}
 

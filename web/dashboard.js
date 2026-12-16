@@ -182,7 +182,7 @@ async function refresh(force=false, opening=false) {
     // the much longer accounting interval when a recent series is cached.
     if(opening) {
       request.groups=Object.keys(status.sections).filter(key=>{
-        if(!['history','lab_history'].includes(key)) return true;
+        if(!['history','lab_history','planning'].includes(key)) return true;
         const history=status.sections[key];
         return !history.data || Date.now()-Date.parse(history.data.observed_at)>=history.cadence_seconds*1000 ||
           !['ok','partial'].includes(history.collection_state);

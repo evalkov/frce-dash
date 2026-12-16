@@ -4,14 +4,18 @@ import {renderFit} from './fit.js';
 import {renderAvailability} from './availability.js';
 import {renderRunway} from './runway.js';
 import {renderFailures} from './failures.js';
+import {compareRequest, renderQueue} from './queue.js';
+import {renderEfficiency} from './efficiency.js';
 
-const views = {fit:renderFit, availability:renderAvailability, runway:renderRunway, failures:renderFailures};
+const views = {fit:renderFit, queue:renderQueue, efficiency:renderEfficiency,
+  availability:renderAvailability, runway:renderRunway, failures:renderFailures};
 const byId = id => document.getElementById(id);
 let active = 'fit', snapshot, connected, freshness, changing = false, changeFailed = false;
 
 function ageKey(status,online) {
   const sections=status.sections;
-  const groups={fit:['policy'],availability:[],runway:['beegfs','filesystems'],failures:['history','lab_history']};
+  const groups={fit:['policy'],queue:['planning','compute'],efficiency:['planning'],
+    availability:[],runway:['beegfs','filesystems'],failures:['history','lab_history']};
   const flags=[online,readingStatus(sections.compute,'nodes',online).fresh];
   for(const name of groups[active]) {
     const section=sections[name];
@@ -63,15 +67,31 @@ export function updatePlannerAge(status,online) {
 }
 
 export function initPlanner(setSampling) {
-  for(const name of Object.keys(views)) {
-    byId('plan-'+name).addEventListener('click',()=>{
-      if(name===active) return;
-      byId('plan-'+active).setAttribute('aria-pressed','false');
-      active=name;
-      byId('plan-'+active).setAttribute('aria-pressed','true');
-      if(snapshot) renderPlanner(snapshot,connected);
-    });
+  const requested=new URLSearchParams(location.search).get('planner');
+  if(requested && Object.hasOwn(views,requested)) {
+    byId('plan-'+active).setAttribute('aria-pressed','false');
+    active=requested;
+    byId('plan-'+active).setAttribute('aria-pressed','true');
   }
+  function show(name) {
+    byId('plan-'+active).setAttribute('aria-pressed','false');
+    active=name;
+    const url=new URL(location.href);
+    url.searchParams.set('planner',active);
+    url.hash='planner-panel';
+    history.replaceState(null,'',url);
+    byId('plan-'+active).setAttribute('aria-pressed','true');
+    if(snapshot) renderPlanner(snapshot,connected);
+  }
+  for(const name of Object.keys(views)) {
+    byId('plan-'+name).addEventListener('click',()=>show(name));
+  }
+  byId('jobs-content').addEventListener('compare-request',event=>{
+    compareRequest(event.detail);
+    show('queue');
+    byId('plan-queue').focus({preventScroll:true});
+    byId('planner-panel').scrollIntoView();
+  });
   byId('sampling-enabled').addEventListener('change',async event=>{
     const enabled=event.target.checked;
     changing=true;

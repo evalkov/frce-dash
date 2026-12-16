@@ -7,7 +7,7 @@ import json
 import threading
 import time
 
-from . import lab_slurm, usage_history
+from . import lab_slurm, planning, usage_history
 from .cluster_users import cluster_users_argv, normalize_cluster_users
 from .collector import collect_ssh, merge_reading
 from .slurm import normalize_nodes, normalize_jobs, normalize_policy, payload_rows
@@ -73,6 +73,8 @@ class Sources:
             return [('history', usage_history.history_argv(account))]
         if group == 'lab_history':
             return [('lab_history', lab_slurm.lab_history_argv(self.config))]
+        if group == 'planning':
+            return [('planning', planning.planning_argv(self.config))]
         if group == 'policy':
             return [('partitions', ['scontrol', '--json', 'show', 'partitions']),
                     ('qos', ['sacctmgr', '-nP', 'show', 'qos', 'format=Name,MaxTRESPU,MaxJobsPU,Flags']),
@@ -103,7 +105,7 @@ class Sources:
 
     def _fetch(self, group, commands):
         deadline = time.monotonic() + 28
-        default = self.config['hosts']['compute' if group in ('compute', 'policy', 'history', 'lab_history') else 'storage']
+        default = self.config['hosts']['compute' if group in ('compute', 'policy', 'history', 'lab_history', 'planning') else 'storage']
         hosts = {row['id']: row['host'] for row in self.config['locations']} if group == 'filesystems' else {}
         batches = {}
         for key, argv in commands:
@@ -186,17 +188,20 @@ class Sources:
 
     def _collect(self, group, commands):
         fresh = self._fetch(group, commands)
-        if group in ('history', 'lab_history'):
+        if group in ('history', 'lab_history', 'planning'):
             # Keep the raw allocation report out of both source caches. The
             # dashboard retains the previous daily aggregate if this fails.
             result = fresh[group]
-            label = 'Personal' if group == 'history' else 'Lab'
+            label = {'history':'Personal', 'lab_history':'Lab', 'planning':'Planning'}[group]
             if result['timed_out'] or result['exit_code'] or result['stderr'].strip():
                 problem = 'timed out' if result['timed_out'] else 'failed'
                 return dict(data=None, collection_state='error',
                             diagnostics=[f'{label} accounting query {problem}'])
             try:
-                if group == 'lab_history':
+                if group == 'planning':
+                    data = planning.normalize_planning(result['stdout'], self.config, result['observed_at'])
+                    skipped = data['skipped']
+                elif group == 'lab_history':
                     data = lab_slurm.normalize_lab_history(result['stdout'], self.config, result['observed_at'])
                     skipped = sum(a['skipped'] for a in data['accounts'])
                 else:

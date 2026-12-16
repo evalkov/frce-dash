@@ -1,0 +1,14 @@
+.queued-job .queued-memory,.queued-job .queued-nodes {color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;}
+.queued-detail {grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; min-width: 0; margin-top: -3px; font-size: 12px; color: var(--muted); line-height: 1.45;}
+.queued-ages {display: flex; flex-wrap: wrap; gap: 4px 14px; font-variant-numeric: tabular-nums;}
+.queued-ages strong {font-weight: 600; color: var(--ink);}
+.queued-explanation {flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere;}
+@media(max-width:700px) {
+  .queued-detail {gap: 5px; margin-top: 0;}
+  .queued-ages {flex-basis: 100%; gap: 4px 12px;}
+  .queued-explanation {flex-basis: 100%;}
+}
+.queued-compare {color: var(--blue); font-weight: 600; padding: 4px 9px; min-height: 28px;}
+@media(min-width: 1220px) {
+  .queued-job.job-row {grid-template-columns: minmax(0,1.15fr) 132px minmax(116px,.65fr) minmax(136px,.9fr) minmax(0,2.6fr);}
+}

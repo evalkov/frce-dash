@@ -117,7 +117,7 @@ The main risks are confusing export free space with personal allowance, treating
 
 ## Resource planning roadmap
 
-Release 1 delivered on 16 December 2026 · [Delivery checklist](todo.md#resource-planning) · [Release 1 verification](../docs/verification/resource-planning.md)
+Releases 1 and 2 delivered on 16 December 2026 · [Delivery checklist](todo.md#resource-planning) · [Release 1 verification](../docs/verification/resource-planning.md) · [Release 2 verification](../docs/verification/queue-efficiency.md)
 
 The first release answers four questions in one local Resource planner panel. It takes priority over the older storage allowance backlog. Keep the existing overview, full cluster, live lab jobs and historical panels available. Preserve the current lab roster for compute, including only attributable CryoSPARC jobs. Former members remain storage only.
 
@@ -138,7 +138,7 @@ Use additive fields on the cached status response, local SQLite for bounded obse
 
 The page should show cached results immediately. Never infer historical free GPUs from job hours or forecast a shared pool from account usage. Keep cluster probes read-only and bounded. Background sampling defaults off, never starts folder scans and requires a running local service. No raw job history in planning storage. Test old caches, outages, partial results, mobile layouts, dark mode and keyboard navigation before release.
 
-### What comes next
+### Milestones and acceptance criteria
 
 | Milestone | First deliverable | Ready when |
 | --- | --- | --- |
@@ -147,4 +147,12 @@ The page should show cached results immediately. Never infer historical free GPU
 | 3A · Alerts | Provide an on-page rule list with matching hardware, recent failures and shared capacity as triggers. | A condition fires once, clears on recovery and never triggers from a stale sample. The user controls quiet hours and can disable every rule. |
 | 3B · Reporting | Produce a local month-by-month export with usage, storage movement, failures and coverage. | Totals reconcile with the dashboard over the same Eastern date range. Daily failure totals have been collected for the report period. Reports mark gaps and exclude live job paths. |
 
-Start with 2A because the current queue already identifies pending requests and their reasons. Verify timing fields on FRCE before changing the live view. For 3B, store daily failure aggregates first. Adding overlapping seven-day totals would count the same attempts repeatedly.
+Release 2 adds the live request comparison, seven-day wait distribution
+and efficiency measurements for the current lab. FRCE returned CPU time
+and single-task batch memory peaks. GPU utilization remains unavailable
+in the measured records, so the planner displays telemetry coverage and
+allocated GPU-hours.
+
+Next, implement 3A with local rules. For 3B, store daily failure aggregates
+first. Adding overlapping seven-day totals would count the same attempts
+repeatedly.

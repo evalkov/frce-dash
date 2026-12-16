@@ -34,7 +34,7 @@ def _member(name):
     return dict(name=name, id=record.pw_uid, label=label)
 
 
-def _remote():
+def _remote(include_owner=False):
     import grp
     import subprocess
     import sys
@@ -57,7 +57,7 @@ def _remote():
         names = sorted(set(grp.getgrnam(group).gr_mem) | {owner, service})
         validate_names(names)
         members = [_member(name) for name in names]
-        selected = [name for name in names if name != owner and (accounting or name != service)]
+        selected = [name for name in names if (include_owner or name != owner) and (accounting or name != service)]
         # An empty --user argument could accidentally select unrelated jobs.
         stdout = '' if accounting else '{"jobs":[]}'
         if selected:
@@ -73,11 +73,11 @@ def _remote():
     print(json.dumps(dict(members=members, stdout=stdout)))
 
 
-def _argv(config, accounting=()):
+def _argv(config, accounting=(), *, include_owner=False):
     validate_names([config['account'], config['service_account']])
     validate_names([config['lab_group']])
     code = 'import json, re\n' + '\n'.join(inspect.getsource(fn) for fn in
-                                            (validate_names, _safe_label, _member, _remote)) + '\n_remote()'
+                                            (validate_names, _safe_label, _member, _remote)) + f'\n_remote({include_owner!r})'
     return ['python3', '-I', '-c', code, config['lab_group'], config['account'],
             config['service_account'], *accounting]
 

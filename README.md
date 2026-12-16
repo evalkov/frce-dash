@@ -11,7 +11,7 @@ queue. Cluster availability always covers its own selected partitions.
 
 ## Resource planner
 
-Choose **Resource planner** at the top of the page. The four views keep
+Choose **Resource planner** at the top of the page. The six views keep
 their own filters while you move between them or the dashboard refreshes.
 The [roadmap](tasks/plan.md#resource-planning-roadmap) and
 [checklist](tasks/todo.md#resource-planning) track the next releases.
@@ -21,6 +21,20 @@ The [roadmap](tasks/plan.md#resource-planning-roadmap) and
   your own request. The four presets are examples. Review the partition and
   personal policy limits before submitting. A match cannot guarantee a
   start time, GPU memory, software compatibility or service-account access.
+- **Queue waits** shows current lab requests and their reasons for waiting.
+  Choose **Compare waits** on any pending job to select its partition,
+  requested GPU type and count across the whole lab. Use the account
+  filter to narrow the results. **Reset** restores the whole queue.
+  The history compares median and 90th-percentile waits for jobs that
+  started in the last seven days. Choose **Eligibility** for the delay
+  after Slurm recorded eligibility, or **Submission** to include earlier
+  holds and dependencies. Counts show how many starts had valid dates.
+  The longest waits still in progress are absent from these statistics.
+- **Efficiency** covers successful completions in the past seven days.
+  The cards and member rows show measured CPU time, batch memory peaks,
+  allocated GPU-hours and GPU telemetry coverage. Filter by current account,
+  partition or requested hardware. Each measurement shows its own coverage.
+  See [definitions and verification](docs/verification/queue-efficiency.md).
 - **GPU patterns** shows average candidate GPUs in the GPU partition by
   weekday and hour over the last 28 Eastern calendar days. Select a model
   and use the arrow keys or tap a cell for sample counts. Each 15-minute
@@ -418,6 +432,7 @@ The [10 December quota assessment](docs/quota-assessment-2026-12-10.md) establis
 | --- | --- |
 | Cluster usage by user, lab job queues and node availability | 60 seconds |
 | Personal and lab CPU and GPU history | 1 hour |
+| Seven-day queue waits and allocation efficiency | 1 hour |
 | BeeGFS targets and health | 120 seconds |
 | Filesystem locations | 120 seconds |
 | BeeGFS ownership quotas and directory changes | 300 seconds |
@@ -471,8 +486,11 @@ The private snapshot includes current lab job names, assigned devices and folder
 The cluster-wide check groups records on FRCE and returns only usernames,
 partitions, resource totals, GPU model counts and queue counts.
 It excludes raw queue responses, command lines, SSH keys and session tokens.
-Compute history stores daily sums, GPU model totals and recent failure counts per account. Raw
-accounting rows are discarded. Reopening the page reuses the saved series.
+Compute history stores daily sums, GPU model totals and recent failure counts per account.
+The planner makes one separate, bounded seven-day accounting query including
+job steps. It retains wait-time frequencies, sample counts and efficiency
+totals grouped by current account, partition and requested hardware.
+Raw accounting rows are discarded. Reopening the page reuses the saved series.
 Manual refreshes and retries can request history once every five minutes.
 Logs contain local startup and error information. An optional
 `--cache /path/to/file.json` selects a separate snapshot file for testing.

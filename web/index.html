@@ -12,6 +12,9 @@
   <link rel="stylesheet" href="/lab.css">
   <link rel="stylesheet" href="/cluster.css">
   <link rel="stylesheet" href="/planner.css">
+  <link rel="stylesheet" href="/queued.css">
+  <link rel="stylesheet" href="/queue.css">
+  <link rel="stylesheet" href="/efficiency.css">
   <link rel="stylesheet" href="/fit.css">
   <link rel="stylesheet" href="/runway.css">
   <link rel="stylesheet" href="/failures.css">
@@ -68,6 +71,8 @@
         <div><p class="eyebrow">VALKOV LAB · PLANNING</p><h2 id="planner-title">Resource planner</h2></div>
         <div class="job-options" id="planner-options" role="group" aria-label="Planning view">
           <button type="button" id="plan-fit" aria-controls="planner-content" aria-pressed="true">Job fit</button>
+          <button type="button" id="plan-queue" aria-controls="planner-content" aria-pressed="false">Queue waits</button>
+          <button type="button" id="plan-efficiency" aria-controls="planner-content" aria-pressed="false">Efficiency</button>
           <button type="button" id="plan-availability" aria-controls="planner-content" aria-pressed="false">GPU patterns</button>
           <button type="button" id="plan-runway" aria-controls="planner-content" aria-pressed="false">Storage runway</button>
           <button type="button" id="plan-failures" aria-controls="planner-content" aria-pressed="false">Job failures</button>

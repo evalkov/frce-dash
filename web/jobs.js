@@ -1,4 +1,4 @@
-import {el, count, age, badge, dateTime} from './ui.js';
+import {el, count, age, badge, dateTime, bytes} from './ui.js';
 
 export function jobOverview(data) {
   const groups=[data?.own,data?.cryosparc,...(data?.lab?.accounts || [])];
@@ -53,6 +53,76 @@ export function runtime(start, observed) {
   return `${hours>=24 ? Math.floor(hours/24)+'d ' : ''}${hours%24}h ${String(minutes%60).padStart(2,'0')}m`;
 }
 
+const epoch=value=>typeof value==='number' && Number.isSafeInteger(value) && value>0 ? value : null;
+const reasonKey=reason=>String(reason || '').trim().replace(/^\(/,'').split(/[\s,:()]/)[0].replaceAll('_','').toLowerCase();
+const eligibilityBlocked=reason=>/^(jobheld|jobhold|held|dependency|invaliddependency|begintime|userhold|adminhold|requeuehold)/.test(reasonKey(reason));
+
+export function queueTiming(job,when) {
+  const result={submitted:null,eligible:null};
+  if(!job?.pending || (job.state && job.state!=='PENDING')) return result;
+  const observed=typeof when==='string' ? Date.parse(when)/1000 : NaN;
+  if(!Number.isFinite(observed)) return result;
+  const submitted=epoch(job.submit_time), eligible=epoch(job.eligible_time);
+  if(submitted!=null && submitted<=observed) result.submitted=Math.floor(observed-submitted);
+  if(!eligibilityBlocked(job.reason) && eligible!=null && eligible<=observed &&
+    (submitted==null || eligible>=submitted)) result.eligible=Math.floor(observed-eligible);
+  return result;
+}
+
+export function queueReason(reason) {
+  const key=reasonKey(reason);
+  if(key==='resources') return 'Waiting for the requested resources to be available together.';
+  if(key==='priority') return 'Higher-priority work is ahead in the scheduler.';
+  if(key.startsWith('jobhelduser') || key==='userhold') return 'Held by the user. Scheduling resumes only after release.';
+  if(key.startsWith('jobheldadmin') || key==='adminhold') return 'Held by an administrator. Scheduling resumes only after release.';
+  if(key.startsWith('dependencyneversatisfied') || key==='invaliddependency') return 'A required job dependency cannot currently be satisfied.';
+  if(key.startsWith('dependency')) return 'Waiting for another job or dependency condition.';
+  if(key==='begintime') return 'Waiting for the requested earliest start time.';
+  if(/^(reqnodenotavail|nodedown|nodesrequiredforreservation|reservation)/.test(key)) return 'Required nodes are unavailable or reserved.';
+  if(/^(partitiondown|partitioninactive)/.test(key)) return 'The requested partition is unavailable.';
+  if(/^(invalidqos|qosnotallowed)/.test(key)) return 'The requested QoS is invalid or not permitted.';
+  if(key==='invalidaccount') return 'The job account is not valid for this request.';
+  if(key==='badconstraints') return 'The requested hardware constraints cannot currently be met.';
+  if(key==='jobarraytasklimit') return 'The job array has reached its simultaneous-task limit.';
+  if(key.startsWith('qos')) return 'A QoS resource, job-count or usage limit is preventing scheduling.';
+  if(key.startsWith('assoc') || key.startsWith('maxjobsper')) return 'An account association limit is preventing scheduling.';
+  if(eligibilityBlocked(reason)) return 'This request is held and is not established as eligible.';
+  return !key || ['none','unknown'].includes(key) ? 'Slurm did not report a scheduling reason.' :
+    'Slurm reported this reason. Further scheduler detail is unavailable.';
+}
+
+function queueAge(seconds) {
+  if(seconds==null) return null;
+  const minutes=Math.floor(seconds/60), hours=Math.floor(minutes/60);
+  if(minutes<60) return minutes ? `${minutes}m` : '<1m';
+  return `${hours>=24 ? Math.floor(hours/24)+'d ' : ''}${hours%24}h ${String(minutes%60).padStart(2,'0')}m`;
+}
+
+function queuedDetail(job,id,when) {
+  const timing=queueTiming(job,when);
+  const submitted=queueAge(timing.submitted), eligible=queueAge(timing.eligible);
+  return el('div',{id:id+'-queue',class:'queued-detail',role:'group','aria-label':`Queue details for job ${job.id ?? 'unknown'}`,
+    'data-observed-at':when || '',title:when ? 'Queue ages as of '+dateTime(when) : 'Queue observation time unavailable'},
+    el('div',{class:'queued-ages'},
+      el('span',{id:id+'-submitted','data-seconds':timing.submitted,title:submitted ? 'Submitted '+dateTime(job.submit_time*1000) : ''},
+        submitted ? ['Submitted ',el('strong',{},submitted),' ago'] : 'Submission time unknown'),
+      el('span',{id:id+'-eligible','data-seconds':timing.eligible,title:eligible ? 'Eligible since '+dateTime(job.eligible_time*1000) : ''},
+        eligible ? ['Eligible ',el('strong',{},eligible)] : 'Eligibility not established')),
+    el('span',{class:'queued-explanation'},queueReason(job.reason)),
+    el('button',{id:id+'-compare',class:'queued-compare',type:'button','aria-controls':'planner-panel',
+      'aria-label':`Compare waits for job ${job.id ?? 'request'} with similar lab requests`,
+      title:'Compare the partition, requested GPU model and GPU count across the lab',
+      onclick:event=>event.currentTarget.dispatchEvent(new CustomEvent('compare-request',{bubbles:true,
+        detail:{partition:job.partition,gpus:job.gpus,gpu_types:job.gpu_types}}))},'Compare waits ↓'));
+}
+
+function requestedMemory(job) {
+  try {
+    if(job.requested_memory_bytes!=null && BigInt(job.requested_memory_bytes)>0n) return bytes(job.requested_memory_bytes)+' RAM requested';
+  } catch {}
+  return 'RAM request not reported';
+}
+
 function jobFolder(job, id) {
   if(!job.folder) return el('span',{class:'help job-folder'},'Folder unavailable');
   const source={output:'Output folder',error:'Error log folder',workdir:'Working folder'}[job.folder_source] || 'Folder';
@@ -77,26 +147,27 @@ function jobFolder(job, id) {
     path,copy);
 }
 
-function jobEntry(job,group,when) {
+function jobEntry(job,group,when,index) {
   const task=job.array_task_id ?? job.array_task_string;
   const number=job.array_job_id && task!=null ? `${job.array_job_id}_${task}` : String(job.id ?? '—');
-  const id=`job-${group}-${job.id}-${job.array_task_id ?? 'main'}`;
+  const id=`job-${group}-${job.id ?? 'unknown-'+index}-${job.array_task_id ?? 'main'}`;
   const status=job.state[0]+job.state.slice(1).toLowerCase().replaceAll('_',' ');
   const elapsed=job.state==='RUNNING' ? runtime(job.start_time,when) : null;
   const reason=job.pending && job.reason && job.reason!=='None' ? job.reason : null;
-  return el('li',{class:'job-row'},
+  const requestedNodes=Number.isSafeInteger(job.requested_nodes) && job.requested_nodes>0 ? quantity(job.requested_nodes,'node')+' requested' : 'Node count not reported';
+  return el('li',{class:'job-row'+(job.pending ? ' queued-job' : '')},
     el('div',{class:'job-identity'},el('strong',{},job.name || 'Unnamed job'),
       el('small',{},'#'+number,number!==String(job.id) ? ' · ID '+job.id : '',job.partition ? ' · '+job.partition : '')),
     el('div',{class:'job-state'},
       badge(status,job.pending ? 'warning' : job.state==='RUNNING' ? 'good' : 'neutral'),
-      reason ? el('small',{title:'Slurm pending reason'},reason) : null,
+      reason ? el('small',{id:id+'-reason',title:'Raw Slurm pending reason'},reason) : null,
       elapsed ? el('small',{title:'Started '+dateTime(job.start_time*1000)},elapsed) : null),
     el('div',{class:'job-hardware'},el('strong',{},allocationLabel(job)),
-      el('small',{},quantity(job.cpus,'CPU'))),
+      el('small',{},quantity(job.cpus,'CPU')),job.pending ? el('small',{class:'queued-memory'},requestedMemory(job)) : null),
     el('div',{class:'job-placement'},job.pending ?
-      [el('strong',{},'Requested'),el('small',{},'No node assigned')] :
+      [el('strong',{},'Requested'),el('small',{class:'queued-nodes'},requestedNodes),el('small',{},'No node assigned')] :
       deviceLabels(job).map(label=>el('span',{class:'mono'},label))),
-    jobFolder(job,id));
+    jobFolder(job,id),job.pending ? queuedDetail(job,id,when) : null);
 }
 
 function jobGroup(snapshot, filter, service, member) {
@@ -119,8 +190,8 @@ function jobGroup(snapshot, filter, service, member) {
         el('span',{},`${count(data.running_records)} active · ${count(data.pending_records)} pending`),
         el('strong',{},`${quantity(data.cpus,'CPU')} · ${quantity(data.gpus,'GPU')}`)) : null,
       el('span',{class:'source-stamp',id:id+'-stamp','data-queue-check':key})),
-    rows?.length ? el('ul',{class:'job-list','aria-label':title},rows.map(job=>
-      jobEntry(job,group,section.data.checks?.[key]?.last_success_at))) :
+    rows?.length ? el('ul',{class:'job-list','aria-label':title},rows.map((job,index)=>
+      jobEntry(job,group,section.data.checks?.[key]?.last_success_at,index))) :
       el('p',{class:'job-empty help'},missing),
     data?.excluded_records ? el('p',{class:'job-excluded help'},
       `Slurm reported no Valkov lab folder for ${quantity(data.excluded_records,'service account job')}. These jobs are excluded.`) : null);

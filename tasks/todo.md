@@ -244,7 +244,7 @@ Dependencies: Tasks 9–13. Likely files: `web/storage.js`, `tests/browser.mjs`,
 - [x] **20. Dashboard integration** — After 15–19, connect planner navigation, views and freshness in `web/index.html` and `web/dashboard.js`. Exercise selection, refresh and fallback in `tests/browser.mjs`. Medium.
 - [x] **21. Release check** — After 20, update `README.md`, run Python, Node and Chrome checks, inspect responsive views and compare live status without initiating deep scans. Small.
 - [x] **Checkpoint C** — Verify the running build, sampling default, privacy and repository state.
-- [ ] **22. Queue diagnostics** — Validate eligibility timestamps before displaying historical waits. Test held jobs and incomplete records.
-- [ ] **23. Allocation efficiency** — Validate accounting and telemetry coverage before displaying ratios. Test missing or incompatible metrics.
+- [x] **22. Queue diagnostics** — Verified pending ages and reasons, requested resources and comparisons across the last seven days. Tested held jobs, missing timestamps, separate eligibility and submission delays, median and 90th percentile.
+- [x] **23. Allocation efficiency** — Verified CPU time, comparable batch memory peaks, GPU-hours and missing telemetry. Tested per-account aggregation, incompatible measurements, cache recovery and live comparisons. See [Phase 2 verification](../docs/verification/queue-efficiency.md).
 - [ ] **24. Local alerts** — After 19–21, verify opt-in, deduplication, quiet hours and outage recovery.
 - [ ] **25. Monthly exports** — After 21, reconcile local reports with dashboard totals, roster boundaries and month cutoffs.

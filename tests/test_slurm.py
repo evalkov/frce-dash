@@ -109,6 +109,64 @@ class SlurmTests(unittest.TestCase):
         self.assertIsNone(usage['gpus'])
         self.assertIsNone(usage['cpus'])
 
+    def test_pending_queue_times_and_requested_hardware_use_verified_slurm_fields(self):
+        stamp = lambda value: dict(set=True, number=value, infinite=False)
+        job = dict(job_id=91, job_state='PENDING', state_reason='Resources',
+                   submit_time=stamp(1797440000), eligible_time=stamp(1797445000), start_time=stamp(1797540000),
+                   tres_req_str='cpu=48,mem=480G,node=1,gres/gpu=4,gres/gpu:l40s=4',
+                   tres_alloc_str='cpu=8,mem=8G,node=2,gres/gpu=1', node_count=2)
+        report = normalize_jobs({'jobs': [job]})
+        row, = report['rows']
+        self.assertEqual((row['submit_time'], row['eligible_time']), (1797440000, 1797445000))
+        self.assertIsNone(row['start_time'], 'A pending start is a prediction, not elapsed queue time')
+        self.assertEqual((row['cpus'], row['gpus'], row['gpu_types']), (48, 4, {'l40s': 4}))
+        self.assertEqual(row['requested_memory_bytes'], str(480 * 1024**3))
+        self.assertEqual(row['requested_nodes'], 1)
+        self.assertEqual((report['cpus'], report['gpus'], report['pending_records']), (0, 0, 1))
+        self.assertIsNone(row['nodes'])
+
+    def test_queue_timestamp_unknowns_and_sentinels_do_not_become_epoch_times(self):
+        for value in [None, 0, -1, True, '1797445363', {}, dict(set=False, number=1797445363),
+                      dict(set=True, infinite=True, number=1797445363), 2**32-2, 2**32-1, 2**64-1, 2**54]:
+            with self.subTest(value=value):
+                row, = normalize_jobs({'jobs': [dict(job_id=1, job_state='PENDING',
+                    submit_time=value, eligible_time=value)]})['rows']
+                self.assertIsNone(row['submit_time'])
+                self.assertIsNone(row['eligible_time'])
+        row, = normalize_jobs({'jobs': [dict(job_id=1, job_state='PENDING', state_reason='Dependency',
+            submit_time=1797440000, eligible_time=1797445000)]})['rows']
+        self.assertEqual(row['eligible_time'], 1797445000, 'Preserve raw timing evidence for the presentation eligibility guard')
+
+    def test_requested_memory_uses_exact_binary_tres_units(self):
+        for text, expected in [('480G', 480*1024**3), ('491520M', 480*1024**3), ('1.5G', 3*1024**3//2),
+                               ('64', 64*1024**2), ('1K', 1024), ('1T', 1024**4), ('16P', 16*1024**5)]:
+            with self.subTest(memory=text):
+                row, = normalize_jobs({'jobs': [dict(job_id=1, job_state='PENDING',
+                    tres_req_str='cpu=1,mem='+text+',node=3') ]})['rows']
+                self.assertEqual(row['requested_memory_bytes'], str(expected))
+                self.assertEqual(row['requested_nodes'], 3)
+        for text in ['0', 'Unlimited', '-8G', '2Gc', '2Gn', '0.1K', '1e3G', '9'*5000+'G']:
+            with self.subTest(memory=text[:40]):
+                row, = normalize_jobs({'jobs': [dict(job_id=1, job_state='PENDING',
+                    tres_req_str='cpu=1,mem='+text+',node=2')]})['rows']
+                self.assertIsNone(row['requested_memory_bytes'])
+                self.assertEqual(row['requested_nodes'], 2)
+
+    def test_request_fields_have_no_allocation_fallback_or_ambiguous_node_guess(self):
+        for request in [None, {}, 'cpu=2,mem=8G,mem=16G,node=1', 'mem=8G,node=1,node=2', 'mem=8G,broken']:
+            with self.subTest(request=request):
+                row, = normalize_jobs({'jobs': [dict(job_id=1, job_state='PENDING', tres_req_str=request,
+                    tres_alloc_str='cpu=8,mem=64G,node=4', node_count=4, memory_per_node=64000)]})['rows']
+                self.assertIsNone(row['requested_memory_bytes'])
+                self.assertIsNone(row['requested_nodes'])
+        for count in ['0', '-1', '1-2', '4294967295']:
+            row, = normalize_jobs({'jobs': [dict(job_id=1, job_state='PENDING', tres_req_str='mem=8G,node='+count)]})['rows']
+            self.assertIsNone(row['requested_nodes'])
+            self.assertEqual(row['requested_memory_bytes'], str(8*1024**3))
+        row, = normalize_jobs({'jobs': [dict(job_id=1, job_state='RUNNING',
+            tres_alloc_str='cpu=8,gres/gpu=1', tres_req_str='cpu=48,mem=480G,node=2,gres/gpu=4')]})['rows']
+        self.assertEqual((row['cpus'], row['gpus'], row['requested_nodes']), (8, 1, 2))
+
     def test_personal_jobs_use_exact_users_and_show_requests_separately_from_allocations(self):
         active = dict(job_id=2, user_name='alice', name='process', partition='gpu', job_state='RUNNING',
                       tres_alloc_str='cpu=12,gres/gpu=1,gres/gpu:l40s=1', tres_req_str='cpu=32,gres/gpu=2',

@@ -1,0 +1,83 @@
+#efficiency {
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+#efficiency > .help {margin: 4px 0 12px;}
+.efficiency-count,#efficiency-stamp {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.efficiency-count {justify-content: space-between; margin: 14px 0 8px; font-size: 14px;}
+#efficiency-completed {font-size: 19px;}
+#efficiency-stamp,.efficiency-columns {color: var(--muted); font-size: 13px;}
+#efficiency-summary {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 10px;
+  font-size: 13px;
+}
+#efficiency-summary > div {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 14px;
+  background: var(--bg);
+  border-radius: var(--radius);
+}
+.efficiency-label,.efficiency-columns {font-weight: 600;}
+#efficiency-summary .efficiency-label {font-size: 14px;}
+#efficiency-summary strong {font-size: 26px; letter-spacing: -.025em; line-height: 1.25;}
+#efficiency small {display: block; font-size: 12px;}
+.efficiency-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--line);
+  margin: 4px 0;
+  overflow: hidden;
+}
+.efficiency-bar span {display: block; height: 100%; background: var(--blue);}
+.efficiency-memory .efficiency-bar span {background: var(--teal);}
+.efficiency-gpu .efficiency-bar span {background: var(--muted);}
+.efficiency-bar.missing {
+  background: repeating-linear-gradient(135deg,transparent,transparent 4px,var(--line) 4px,var(--line) 6px);
+}
+#efficiency-members {margin-top: 20px;}
+#efficiency-members ul {list-style: none; margin: 0; padding: 0;}
+.efficiency-columns,#efficiency-members li {
+  display: grid;
+  align-items: center;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 10px 4%;
+}
+.efficiency-columns {padding-bottom: 6px;}
+#efficiency-members li {border-top: 1px solid var(--line); padding: 11px 0; font-size: 14px;}
+#efficiency-members .efficiency-bar {height: 5px;}
+.efficiency-method {border-top: 1px solid var(--line); padding-top: 12px;}
+@container (width > 735px) {
+  #efficiency-members .efficiency-label {position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;}
+}
+@container (max-width: 735px) {
+  #efficiency-summary {grid-template-columns: minmax(0,1fr);}
+  #efficiency-summary > div {padding: 10px 12px;}
+  #efficiency-summary strong {font-size: 22px;}
+  .efficiency-columns {display: none;}
+  #efficiency-members li {grid-template-columns: repeat(3,minmax(0,1fr));}
+  #efficiency-members .efficiency-label {display: block; color: var(--muted); font-size: 12px; margin-bottom: 2px;}
+  .efficiency-name {display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; grid-column: 1/-1;}
+}
+@container (max-width: 475px) {
+  #efficiency-members li {grid-template-columns: minmax(0,1fr); gap: 8px;}
+  #efficiency-members li > div:not(.efficiency-name) {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
+    align-items: baseline;
+    column-gap: 6px;
+  }
+  #efficiency-members .efficiency-bar {display: none;}
+  #efficiency-members li > div:not(.efficiency-name) small {grid-column: 1/-1;}
+}

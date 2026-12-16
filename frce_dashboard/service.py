@@ -17,7 +17,7 @@ from .storage_history import StorageHistory
 
 
 APP_ID = 'frce-dashboard-v1'
-ACCOUNTING = ('lab_history', 'history')
+ACCOUNTING = ('lab_history', 'planning', 'history')
 GROUPS = ('compute', 'beegfs', 'quotas', 'filesystems', 'policy', *ACCOUNTING)
 HISTORY_CADENCE = 3600
 HISTORY_COOLDOWN = 300
@@ -53,6 +53,10 @@ def _restore_lab_roster(section, group):
                        and a.get('account') in names and not a.get('former')]
     lab.pop('excluded_former_records', None)
     lab.pop('unavailable_former', None)
+    if group == 'planning':
+        lab.pop('accounts', None)
+        lab['buckets'] = [b for b in lab.get('buckets', []) if isinstance(b, dict)
+                          and b.get('account') in names]
     if group == 'lab_history':
         section['diagnostics'] = [d for d in section.get('diagnostics', [])
                                   if not d.startswith('Former account history unavailable')]
@@ -97,7 +101,7 @@ class Dashboard:
                 for group in GROUPS:
                     section = saved.get('sections', {}).get(group)
                     if isinstance(section, dict) and 'collection_state' in section:
-                        if group in ('compute', 'lab_history'):
+                        if group in ('compute', 'lab_history', 'planning'):
                             _restore_lab_roster(section, group)
                         self._snapshot['sections'][group].update(section, refreshing=False)
         except (OSError, ValueError, TypeError):

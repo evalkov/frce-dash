@@ -217,6 +217,37 @@ def _job_counts(tres):
     return cpus, total, models
 
 
+def _job_time(value):
+    parsed = number(value)
+    # Slurm's NO_VAL/INFINITE sentinels are not observation times.
+    if not parsed or parsed in (2**32-2, 2**32-1, 2**64-2, 2**64-1) or parsed > 2**53-1:
+        return None
+    return parsed
+
+
+def _requested_resources(tres):
+    """Read total requested RAM and nodes without allocation or per-CPU guesses."""
+    if not _text(tres):
+        return None, None
+    fields = tres_fields(tres)
+    if len(fields) != tres.count(',') + 1:
+        return None, None
+    nodes = _count(fields.get('node', '')) or None
+    # Slurm TRES memory is MiB without a suffix. K/M/G/T/P/E are binary units.
+    value = re.fullmatch(r'([0-9]{1,20})(?:\.([0-9]{1,6}))?([KMGTPE]?)', fields.get('mem', ''), re.I)
+    memory = None
+    if value:
+        fraction = value[2] or ''
+        denominator = 10**len(fraction)
+        amount = int(value[1] + fraction)
+        power = 'KMGTPE'.index(value[3].upper()) + 1 if value[3] else 2
+        numerator = amount * 1024**power
+        # Zero may mean all node memory. Do not turn it into a finite zero request.
+        if numerator and numerator % denominator == 0:
+            memory = str(numerator // denominator)
+    return memory, nodes
+
+
 def _hosts_match(hostlist, names):
     if not hostlist:
         return True
@@ -336,6 +367,7 @@ def normalize_jobs(payload: dict, account=None, lab_root=None) -> dict:
             continue
         tres = job.get('tres_req_str' if waiting else 'tres_alloc_str')
         cpu, gpu, types = _job_counts(tres)
+        requested_memory, requested_nodes = _requested_resources(job.get('tres_req_str'))
         devices, types = ([], types) if waiting else _job_devices(job, gpu, types)
         partition = _text(job.get('partition'))
         rows.append(dict(id=job_id, name=_text(job.get('name')), state=state, pending=waiting,
@@ -343,6 +375,8 @@ def normalize_jobs(payload: dict, account=None, lab_root=None) -> dict:
                          nodes=None if waiting else _text(job.get('nodes')), folder=folder,
                          folder_source=source, workdir=workdir, reason=_text(job.get('state_reason')),
                          start_time=None if waiting else number(job.get('start_time')) or None,
+                         submit_time=_job_time(job.get('submit_time')), eligible_time=_job_time(job.get('eligible_time')),
+                         requested_memory_bytes=requested_memory, requested_nodes=requested_nodes,
                          array_job_id=number(job.get('array_job_id')) or None,
                          array_task_id=task, array_task_string=task_string))
         if waiting:
