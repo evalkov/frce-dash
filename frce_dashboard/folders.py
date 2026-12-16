@@ -13,7 +13,13 @@ from .collector import atomic_json
 from .folder_history import FolderHistory, iso
 from .folder_index import FolderIndex
 from .index_scan import ScanCancelled, collect_indexed
-from .level_scan import collect_levels, publish_levels
+from .level_scan import collect_levels, publish_background, publish_levels
+
+
+BACKGROUND_SECONDS = 600
+BETWEEN_BATCHES = 60
+AFTER_FAILURE = 15 * 60
+AFTER_CYCLE = 24 * 3600
 
 
 class FolderMonitor:
@@ -27,16 +33,22 @@ class FolderMonitor:
         self.index = FolderIndex(self.directory/'index.sqlite',config['beegfs_path'])
         self.progress_path = self.directory/'progress.json'
         self.cancel_path = self.directory/'cancel.json'
+        self.background_path = self.directory/'background.json'
         self.thread = None
         self.mutex = threading.Lock()
         self.level_stop = threading.Event()
         self.level_check = dict(running=False)
 
-    def status(self):
+    def _saved_progress(self):
         try:
-            status = json.loads(self.progress_path.read_text())
+            return json.loads(self.progress_path.read_text())
         except (OSError, ValueError):
             return dict(state='idle', running=False, resume_at=None)
+
+    def status(self):
+        status = self._saved_progress()
+        if status['state'] == 'idle':
+            return status
         descriptor = os.open(self.directory/'scan.lock', os.O_CREAT | os.O_RDWR, 0o600)
         locked = False
         try:
@@ -50,7 +62,7 @@ class FolderMonitor:
             status['state'] = 'interrupted'
         if status['state'] == 'partial' and self._cancelled(status.get('token')):
             status['state'] = 'cancelled'
-        # Older pages use this field to schedule another batch. Scans are manual.
+        # Never let the legacy deep-scan timer drive background work.
         status['resume_at'] = None
         return status
 
@@ -62,6 +74,7 @@ class FolderMonitor:
         result = self.history.view(path, offset, order)
         result['scan'] = {k:v for k,v in self.status().items() if k not in ('token','pid')}
         result['level_check'] = self.level_check.copy()
+        result['background'] = self._schedule(result['scan'])
         indexed=self.index.cycle_info()
         scan=result['scan']
         pending=max(0, scan['total']-scan.get('completed',0)) if scan.get('total') is not None else None
@@ -71,16 +84,144 @@ class FolderMonitor:
                              next_full_at=iso(indexed['last_full_at']+7*86400) if indexed.get('last_full_at') else None)
         return result
 
+    def _enabled(self):
+        try:
+            policy = json.loads(self.background_path.read_text())
+            return isinstance(policy, dict) and policy.get('enabled') is True
+        except (OSError, ValueError):
+            return False
+
+    def _schedule(self, scan):
+        enabled = self._enabled()
+        due = None
+        if enabled and not scan.get('running'):
+            due = scan.get('next_batch', 0)
+            if scan.get('state') == 'interrupted':
+                due = scan.get('updated', 0) + AFTER_FAILURE
+        return dict(enabled=enabled, next_at=iso(due))
+
+    def _lock_scan(self):
+        descriptor = os.open(self.directory/'scan.lock', os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(descriptor)
+            return None
+        return descriptor
+
+    def background(self, enabled=None, hints=()):
+        """Only an explicit True can opt in. A visible client's poll passes None."""
+        if enabled is not None and type(enabled) is not bool:
+            raise ValueError('Invalid background preference')
+        with self.mutex:
+            if enabled is False:
+                atomic_json(self.background_path, dict(enabled=False))
+                scan = self.status()
+                if scan.get('background') and scan.get('running'):
+                    atomic_json(self.cancel_path, dict(token=scan['token']))
+                return False
+            if self.running:
+                return False
+            descriptor = self._lock_scan()
+            if descriptor is None:
+                return False
+            try:
+                # Recheck both opt-in and due time under the cross-process
+                # scan lock, so duplicate posts never consume a second batch.
+                previous = self._saved_progress()
+                now = time.time()
+                if self._enabled():
+                    due = previous.get('next_batch', 0)
+                    if previous.get('state') == 'running':
+                        due = previous.get('updated', 0) + AFTER_FAILURE
+                    if now < due:
+                        return False
+                elif enabled is not True:
+                    return False
+                if enabled is True:
+                    atomic_json(self.background_path, dict(enabled=True))
+                state = dict(state='running', running=True, background=True,
+                             started=now, started_at=iso(now), updated=now,
+                             pid=os.getpid(), token=uuid.uuid4().hex, mode='pending',
+                             unit='directories', batch_checked=0, files=0,
+                             completed=previous.get('completed',0), total=previous.get('total'),
+                             gap_count=0, path=self.history.root)
+                atomic_json(self.progress_path, state)
+                self.thread = threading.Thread(target=self._run_background,
+                    args=(descriptor, state, tuple(hints)), name='priority-folders', daemon=True)
+                self.thread.start()
+                descriptor = None  # Owned by the worker until publication finishes.
+                return True
+            finally:
+                if descriptor is not None:
+                    os.close(descriptor)
+
+    def _run_background(self, descriptor, state, hints):
+        last_poll = float('-inf')
+        cancelled = False
+
+        def stopped():
+            nonlocal last_poll, cancelled
+            now = time.monotonic()
+            if now-last_poll >= .2:
+                cancelled = self._cancelled(state['token']) or not self._enabled()
+                last_poll = now
+            return cancelled
+
+        def publish():
+            evidence = publish_background(self.history, self.index, state['started'], stopped)
+            state['gap_count'] = evidence['check_gaps']
+            state['checkpoint_at'] = iso(time.time())
+
+        def emit(event):
+            if event['kind'] == 'progress':
+                state.update({k:v for k,v in event.items() if k in (
+                    'completed','total','path','mode','batch_checked','files',
+                    'reused_files','placement_files','bootstrap')})
+            elif event['kind'] == 'indexed_checkpoint':
+                publish()
+            elif time.time() - state['updated'] < 5:
+                return
+            state['updated'] = time.time()
+            atomic_json(self.progress_path, state)
+
+        delay = AFTER_FAILURE
+        try:
+            try:
+                collect_indexed(self.config, self.index, stopped, emit,
+                                budget=BACKGROUND_SECONDS, hints=hints)
+            except TimeoutError:
+                if state['mode']=='pending' or not state['batch_checked']:
+                    raise
+            if stopped():
+                raise ScanCancelled()
+            publish()
+            cycle = self.index.status(quick=True)
+            state.update(completed=cycle['completed'], total=cycle['total'])
+            state['state'] = 'partial' if cycle['active'] or state['gap_count'] else 'complete'
+            delay = BETWEEN_BATCHES if cycle['active'] else AFTER_CYCLE
+        except ScanCancelled:
+            state['state'] = 'cancelled'
+        except Exception as exc:
+            state.update(state='error', error=str(exc)[:500])
+        finally:
+            try:
+                if stopped() or self._cancelled(state['token']) or not self._enabled():
+                    state['state'] = 'cancelled'
+                    state.pop('error', None)
+                now = time.time()
+                state.update(running=False, updated=now, finished_at=iso(now), next_batch=now+delay)
+                atomic_json(self.progress_path, state)
+            finally:
+                os.close(descriptor)
+
     def start_levels(self):
         """An explicit depth-limited refresh has no access to the deep work queue."""
         with self.mutex:
-            if self.running:
+            if self.running or self._enabled():
                 return False
-            descriptor = os.open(self.directory/'scan.lock', os.O_CREAT | os.O_RDWR, 0o600)
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                os.close(descriptor)
+            descriptor = self._lock_scan()
+            if descriptor is None:
                 return False
             self.level_stop.clear()
             self.level_check = dict(running=True, checked=0)
@@ -132,13 +273,10 @@ class FolderMonitor:
             return False
         with self.mutex:
             current = self.status()
-            if current.get('running'):
+            if current.get('running') or self._enabled():
                 return False
-            descriptor = os.open(self.directory/'scan.lock', os.O_CREAT | os.O_RDWR, 0o600)
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                os.close(descriptor)
+            descriptor = self._lock_scan()
+            if descriptor is None:
                 return False
             state = dict(state='running', running=True, started=time.time(), updated=time.time(),
                          started_at=iso(time.time()), pid=os.getpid(), token=uuid.uuid4().hex,
@@ -157,6 +295,8 @@ class FolderMonitor:
 
     def cancel(self):
         with self.mutex:
+            if self._enabled():
+                atomic_json(self.background_path, dict(enabled=False))
             if self.level_check['running']:
                 self.level_stop.set()
                 return

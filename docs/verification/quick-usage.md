@@ -1,5 +1,23 @@
 # Quick Pool 1 estimate
 
+## Visible dashboard background updates
+
+Checked on December 16, 2026 with build `ac68ae9ea9cc197a447d`. With a live
+background batch underway, Chrome displayed the saved folder summary in
+194 ms and fresh account readings in 1.60 seconds. The worker resumed the
+existing queue and published two partial maps during collection. The bytes
+matched to reported owners, bytes held by other owners and bytes awaiting
+an owner check added up to the saved map exactly. The dashboard left the
+difference from the account subtotal unassigned.
+
+Chrome checks at widths from 320 to 1440 pixels used intercepted requests
+to exercise the opt-in, visible and hidden tabs, resuming when due, and
+stopping during a pending request. The service tests used a simulated
+clock to verify the pause between batches and the daily interval after a
+completed cycle. A slow local placement query confirmed that the probe
+reported file checks before finishing the directory. All 206 Python tests
+and 19 JavaScript tests passed.
+
 ## Account and folder sunbursts
 
 Checked on December 16, 2026 with build `191f31a4da4d30d13f09`. Chrome

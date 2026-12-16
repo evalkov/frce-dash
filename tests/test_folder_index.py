@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from frce_dashboard.folder_index import FolderIndex
+from frce_dashboard.folder_index import FolderIndex, file_uid
 
 
 ROOT='/mnt/beegfs/valkov'
@@ -39,6 +39,68 @@ class IndexTests(unittest.TestCase):
         self.index.finish(now=201)
         self.assertEqual(list(self.index.files())[0]['allocated'],150)
         self.assertEqual(self.index.begin([11],[self.scope],now=101+7*86400)['mode'],'full')
+
+    def test_owner_stamp_is_backward_compatible_and_not_duplicated_during_reuse(self):
+        self.index.begin([11],[self.scope],now=100)
+        self.save(files=[entry('legacy'),dict(entry('owner'),uid=12345),
+                         dict(entry('root'),stamp='file-v1:uid=0',uid=0)])
+        self.index.finish(now=101)
+        restored=FolderIndex(self.index.path,ROOT)
+        files=list(restored.files())
+        self.assertEqual([file_uid(row['stamp']) for row in files],[None,12345,0])
+        restored.begin([11],[self.scope],now=200)
+        restored.stage(ROOT)
+        restored.stage_files([dict(row,uid=file_uid(row['stamp'])) for row in files])
+        restored.commit(ROOT,'dir-v1',False,False,200)
+        self.assertEqual([row['stamp'] for row in restored.files()],
+                         ['file-v1','file-v1:uid=12345','file-v1:uid=0'])
+
+    def test_unknown_owners_are_not_assigned_to_a_user(self):
+        for stamp in (None,'file-v1','file-v1:uid=','file-v1:uid=-2','file-v1:uid=25:more',
+                      'file-v1:uid=unknown','file-v1:uid=4294967296'):
+            with self.subTest(stamp=stamp):
+                self.assertIsNone(file_uid(stamp))
+        self.index.stage(ROOT)
+        for uid in (-1,True,'123',2**32):
+            with self.subTest(uid=uid), self.assertRaises(ValueError):
+                self.index.stage_files([dict(entry('file'),uid=uid)])
+
+    def test_quick_status_keeps_progress_without_directory_count(self):
+        self.index.begin([11],[self.scope],now=100)
+        self.save(children=[dict(path=ROOT+'/child',identity='child')])
+        state=self.index.status()
+        self.assertEqual(state.pop('known_directories'),2)
+        self.assertEqual(self.index.status(quick=True),state)
+        self.assertEqual((state['completed'],state['pending'],state['total']),(1,1,2))
+
+    def test_priority_parent_does_not_requeue_finished_children_but_adds_replacements(self):
+        children=[dict(path=ROOT+'/'+name,identity=name) for name in ('done','pending','replaced')]
+        self.index.begin([11],[self.scope],now=100)
+        self.save(children=children)
+        for child in children:
+            self.save(child['path'])
+        self.index.finish(now=101)
+        self.index.begin([11],[self.scope],now=200)
+        self.save(ROOT+'/done',now=201)
+        self.save(ROOT+'/replaced',[entry('replaced/stale')],now=201)
+        self.index.stage(ROOT)
+        self.index.stage_children(children[:2]+[dict(children[2],identity='new-inode'),
+                                               dict(path=ROOT+'/new',identity='new')])
+        self.index.commit(ROOT,'dir-v2',True,True,now=202,enqueue_existing=False)
+        self.assertCountEqual([row['path'] for row in self.index.tasks()],
+                              [ROOT+'/pending',ROOT+'/replaced',ROOT+'/new'])
+        self.assertEqual(list(self.index.files()),[])
+
+    def test_default_parent_listing_still_requeues_existing_children(self):
+        self.index.begin([11],[self.scope],now=100)
+        child=dict(path=ROOT+'/child',identity='child')
+        self.save(children=[child])
+        self.save(child['path'])
+        self.index.finish(now=101)
+        self.index.begin([11],[self.scope],now=200)
+        self.save(child['path'],now=201)
+        self.save(children=[child],now=202)
+        self.assertTrue(self.index.is_pending(child['path']))
 
     def test_restart_keeps_queue_and_discards_uncommitted_replacement(self):
         self.index.begin([11],[self.scope],now=100)

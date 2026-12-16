@@ -31,6 +31,11 @@ await new Promise((resolve,reject) => {socket.addEventListener('open',resolve,{o
 let serial=0, sessionId;
 const pending = new Map(), errors=[], requests=[];
 const mockedLevelRequests=[];
+const mockedBackgroundRequests=[];
+let backgroundFixture={enabled:false,next_at:null}, folderBackgroundFixture=false;
+let backgroundErrorFixture=null;
+let holdSessionReads=false;
+const heldSessionResponses=[];
 let fixture=null, offlineFixture=false;
 let folderHistoryFixture=true, folderEmptyFixture=false, folderMissingTreeFixture=false;
 let folderEstimatedFixture=false, folderRunningFixture=false;
@@ -41,6 +46,7 @@ const rootPath='/mnt/beegfs/valkov';
 const projectFixture={root:rootPath,partial:true,estimated:false,baseline_at:null,
   finished_at:new Date(folderFixtureTime).toISOString(),recent_since:new Date(folderFixtureTime-7*86400000).toISOString(),
   root_bytes:'3298534883328',above_bytes:'1024',
+  ownership:{owner_bytes:{'101':'1099511627776','999':'1099511627776'},unknown_owner_bytes:'1099511627776'},
   rows:[{path:rootPath+'/cryoem/CS-not7-binders/J1',bytes:'2199023255552',recent_bytes:'1073741824',delta:null}]};
 function projectResponse(url) {
   if(folderEmptyFixture) return null;
@@ -81,11 +87,14 @@ function folderFixture(requestUrl) {
     baseline:folderHistoryFixture ? {started_at:before,finished_at:before,measurement:{last_full_at:before,
       scope_dates:[{path:root+'/cryoem',oldest_check:before,newest_check:before,oldest_full_check:before,unindexed:0}]}} : null,
     first_observed_at:before,history_state:folderHistoryFixture ? 'ready' : 'building',
+    background:backgroundFixture,
     scan:{state:folderRunningFixture ? 'running' : folderResumeFixture==='cancelled' ? 'cancelled' : folderResumeFixture ? 'partial' : 'complete',running:folderRunningFixture,started:Date.now()/1000,
+      background:folderBackgroundFixture,batch_checked:7,error:backgroundErrorFixture,
       resume_at:folderResumeFixture==='ready' ? Date.now()/1000-1 : folderResumeFixture==='waiting' ? Date.now()/1000+60 : null,
       mode:'incremental',unit:'directories',completed:12,total:24,files:500,reused_files:480,placement_files:3,path:root+'/cryoem'},
     index:{ready:true,last_full_at:before,next_full_at:now,last_full_complete:false,unfinished:folderRunningFixture || Boolean(folderResumeFixture),pending:12},
-    measurement:{mode:folderEstimatedFixture ? 'incremental' : 'full',estimated:folderEstimatedFixture,cached_files:folderEstimatedFixture ? 480 : 0,last_full_at:before,last_full_complete:false,
+    measurement:{mode:folderBackgroundFixture ? 'background' : folderEstimatedFixture ? 'incremental' : 'full',estimated:folderEstimatedFixture,cached_files:folderEstimatedFixture ? 480 : 0,last_full_at:before,last_full_complete:false,
+      verified_bytes:'1099511627776',cached_bytes:'2199023255552',cached_from:before,cached_until:now,check_gaps:2,
       scope_dates:[{path:root+'/cryoem',oldest_check:before,newest_check:now,oldest_full_check:before,unindexed:0}]},
     comparison_estimated:folderEstimatedFixture,
     offset:0,child_count:node.children.length,
@@ -104,6 +113,17 @@ socket.addEventListener('message', event => {
       if(offlineFixture) send('Fetch.failRequest',{requestId,errorReason:'ConnectionRefused'}).catch(error=>errors.push(error.message));
       else {
         if(route==='/api/folders/levels') mockedLevelRequests.push(message.params.request);
+        if(route==='/api/folders/background') {
+          mockedBackgroundRequests.push(message.params.request);
+          const payload=JSON.parse(message.params.request.postData || '{}');
+          if(typeof payload.enabled==='boolean') {
+            backgroundFixture={enabled:payload.enabled,next_at:payload.enabled ? new Date(Date.now()+60000).toISOString() : null};
+            folderBackgroundFixture=true;
+            if(!payload.enabled) folderRunningFixture=false;
+          } else if(payload.continue && backgroundFixture.enabled) {
+            folderBackgroundFixture=true;folderRunningFixture=true;
+          }
+        }
         if(route==='/api/folders/scan' && folderResumeFixture==='ready') {
           folderResumeFixture=null;folderRunningFixture=true;
         }
@@ -115,6 +135,7 @@ socket.addEventListener('message', event => {
         if(route==='/api/folders' && holdNextFolderRead) {
           heldFolderResponse={requestId,body};holdNextFolderRead=false;return;
         }
+        if(route==='/api/session' && holdSessionReads) {heldSessionResponses.push({requestId,body});return;}
         send('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],body:Buffer.from(JSON.stringify(body)).toString('base64')}).catch(error=>errors.push(error.message));
       }
     }
@@ -204,8 +225,8 @@ function freshFixture(snapshot) {
   const quotas=copy.sections.quotas.data;
   quotas.usage_1={observed_at:now,requested:3,source:'members_1',used_bytes:'3298534883328',
     baseline_at:new Date(Date.now()-5*86400000).toISOString(),matched:1,delta:'1073741824',
-    rows:[{name:copy.account,used_bytes:'2199023255552',delta:'1073741824'},
-          {name:quotas.pools['1'].service.name,used_bytes:'1099511627776',delta:null}]};
+    rows:[{id:101,name:copy.account,used_bytes:'2199023255552',delta:'1073741824'},
+          {id:'202',name:quotas.pools['1'].service.name,used_bytes:'1099511627776',delta:null}]};
   quotas.project_hints={root:rootPath,partial:true,rows:[{path:rootPath+'/cryoem/<img onerror=alert()>',modified_at:now}]};
   for(const section of Object.values(copy.sections)) {
     Object.assign(section,{collection_state:'ok',refreshing:false,last_success_at:now,last_attempt_at:now,diagnostics:[]});
@@ -307,6 +328,8 @@ try {
   await until("document.querySelector('#account-label')?.textContent.includes('Browser test fixture')");
   await until("document.querySelectorAll('.sunburst-sector').length>3");
   await until("document.querySelector('#project-content .folder-link')");
+  assert.equal(await evaluate("document.querySelector('#folder-background').checked"),false);
+  assert.equal(mockedBackgroundRequests.length,0,'Default users must not opt in or start background work');
   assert.match(await evaluate("document.querySelector('#usage-accounts').innerText"),/3.0 TiB[\s\S]*2 of 3[\s\S]*\+1.0 GiB[\s\S]*CryoSPARC[\s\S]*—/);
   assert.match(await evaluate("document.querySelector('#project-content').innerText"),/Partial[\s\S]*1.0 GiB/);
   assert.equal(await evaluate("document.querySelector('#project-content').innerText.includes('+1.0 GiB')"),false);
@@ -321,6 +344,8 @@ try {
   await until("document.querySelector('#project-content .folder-link')?.textContent==='cryoem/CS-not7-binders'");
   assert.equal(requests.some(r=>r.url.endsWith('/api/folders/scan')),false);
   assert.equal(await showAccountView(),'3.0 TiB');
+  assert.match(await evaluate("document.querySelector('#account-owner-reconciliation').textContent"),
+    /Mapped to reported owners 1.0 TiB.*other owners 1.0 TiB.*owner unknown 1.0 TiB.*subset.*saved path data/);
   assert.equal(await evaluate("document.querySelectorAll('#account-content .account-sector').length"),2,
     'Show only the two reported accounts out of three');
   assert.equal(await evaluate("document.querySelectorAll('#account-content .folder-link, #account-content .account-sector[role=button], #account-content [data-folder-path]').length"),0,
@@ -434,7 +459,7 @@ try {
   await delay(300);
   assert.equal(folderPosts().length,beforeContinuation,'Reload and refresh must leave the deep scan paused');
   await click('#folder-scan');
-  await until("document.querySelector('#folder-full').disabled");
+  await until("document.querySelector('#folder-full').disabled && !document.querySelector('#folder-cancel').hidden && !document.querySelector('#folder-cancel').disabled");
   assert.equal(folderPosts().length,beforeContinuation+1);
   assert.equal(JSON.parse(folderPosts().at(-1).postData).force,true,'Only manual resume requests a scan');
   folderRunningFixture=false;folderResumeFixture='ready';
@@ -442,6 +467,99 @@ try {
   await until("document.querySelector('#folder-progress').textContent.includes('Deep scan paused')");
   assert.equal(folderPosts().length,beforeContinuation+1,'Cancellation must stop continuation');
   folderResumeFixture=null;
+  // All background actions remain under the Fetch interceptor installed above.
+  {
+    const deepBefore=folderPosts().length, levelsBefore=mockedLevelRequests.length;
+    const backgroundPayloads=()=>mockedBackgroundRequests.map(request=>JSON.parse(request.postData));
+    const continueCount=()=>backgroundPayloads().filter(payload=>payload.continue).length;
+    const triggerTick=()=>evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+    const releaseSessions=async()=>{
+      holdSessionReads=false;
+      for(const held of heldSessionResponses.splice(0)) await send('Fetch.fulfillRequest',{
+        requestId:held.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'application/json'}],
+        body:Buffer.from(JSON.stringify(held.body)).toString('base64')});
+    };
+    assert.equal(mockedBackgroundRequests.length,0,'Manual deep controls must never opt into background updates');
+    await click('#folder-background');
+    await until("document.querySelector('#folder-background').checked && !document.querySelector('#folder-background').disabled && document.querySelector('#folder-cancel').textContent==='Stop background updates'");
+    assert.deepEqual(backgroundPayloads().at(-1),{enabled:true});
+    assert.equal(await evaluate("['folder-levels','folder-scan','folder-full'].every(id=>document.getElementById(id).disabled)"),true);
+    projectFixture.refresh={mode:'background',verified_bytes:'1099511627776',cached_bytes:'2199023255552',
+      cached_from:new Date(folderFixtureTime-7*86400000).toISOString(),cached_until:new Date(folderFixtureTime).toISOString(),check_gaps:2};
+    await click('#refresh');
+    await until("document.querySelector('#project-content').textContent.includes('Background estimate')");
+    assert.match(await evaluate("document.querySelector('#folder-measurement').textContent"),/1.0 TiB verified.*2.0 TiB from saved readings.*2 check gaps/);
+    assert.match(await evaluate("document.querySelector('#project-content').textContent"),/1.0 TiB verified.*2.0 TiB from saved readings.*2 check gaps/);
+    backgroundErrorFixture='Fixture: priority check unavailable';
+    await triggerTick();
+    await until("document.querySelector('#folder-progress').textContent.includes('Background update failed. Fixture: priority check unavailable')");
+    await delay(200);
+    assert.equal(continueCount(),0,'A waiting background batch must respect next_at');
+    backgroundErrorFixture=null;
+    await click('#folder-cancel');
+    await until("!document.querySelector('#folder-background').checked && !document.querySelector('#folder-levels').disabled");
+    assert.deepEqual(backgroundPayloads().at(-1),{enabled:false},'Stop while waiting must revoke opt-in');
+
+    await click('#folder-background');
+    await until("document.querySelector('#folder-background').checked && !document.querySelector('#folder-background').disabled");
+    backgroundFixture.next_at=new Date(Date.now()-1000).toISOString();
+    await triggerTick();
+    await until("document.querySelector('#folder-progress-bar')?.value===12 && document.querySelector('#folder-progress').textContent.includes('7 folders checked this batch')");
+    assert.equal(continueCount(),1);
+    assert.deepEqual(backgroundPayloads().at(-1),{continue:true});
+    assert.equal(await evaluate("document.querySelector('#folder-progress-bar').max"),24);
+    assert(!/two.hour/i.test(await evaluate("document.querySelector('#folder-progress').textContent")));
+    await triggerTick();
+    await delay(200);
+    assert.equal(continueCount(),1,'A running background batch cannot be started twice');
+    await click('#folder-cancel');
+    await until("!document.querySelector('#folder-background').checked && !document.querySelector('#folder-levels').disabled");
+    assert.deepEqual(backgroundPayloads().at(-1),{enabled:false},'Stop while running must revoke opt-in');
+
+    // A tab can become hidden while its first session token is still loading.
+    backgroundFixture={enabled:true,next_at:new Date(Date.now()-1000).toISOString()};
+    folderRunningFixture=false;holdSessionReads=true;
+    const beforeHidden=continueCount();
+    await send('Page.reload');
+    await until("document.querySelector('#folder-background')?.checked");
+    for(let i=0;i<40 && heldSessionResponses.length<2;i++) await delay(50);
+    assert(heldSessionResponses.length>=2,'Hold both dashboard and folder authentication reads');
+    const {targetId:hiddenTarget}=await send('Target.createTarget',{url:'about:blank',background:false},null);
+    try {
+      await send('Target.activateTarget',{targetId:hiddenTarget},null);
+      await until('document.hidden');
+      await releaseSessions();
+      await delay(250);
+      assert.equal(continueCount(),beforeHidden,'Authentication completion in a hidden tab must not start a batch');
+      await send('Target.activateTarget',{targetId},null);
+      await until('!document.hidden');
+      await until("document.querySelector('#folder-progress').textContent.includes('7 folders checked this batch')");
+      assert.equal(continueCount(),beforeHidden+1,'Persisted opt-in may continue when visible and due');
+    } finally {await send('Target.closeTarget',{targetId:hiddenTarget},null);}
+    await click('#folder-cancel');
+    await until("!document.querySelector('#folder-background').checked && !document.querySelector('#folder-levels').disabled");
+
+    // Stop takes effect locally before a pending continuation obtains auth.
+    backgroundFixture={enabled:true,next_at:new Date(Date.now()-1000).toISOString()};
+    folderRunningFixture=false;holdSessionReads=true;
+    const beforeStop=continueCount();
+    await send('Page.reload');
+    await until("document.querySelector('#folder-background')?.checked");
+    for(let i=0;i<40 && heldSessionResponses.length<2;i++) await delay(50);
+    await click('#folder-cancel');
+    for(let i=0;i<40 && heldSessionResponses.length<3;i++) await delay(50);
+    assert(heldSessionResponses.length>=3,'Stop also waits for its intercepted session token');
+    await releaseSessions();
+    await until("!document.querySelector('#folder-background').checked && !document.querySelector('#folder-levels').disabled");
+    assert.equal(continueCount(),beforeStop,'Stop during auth must invalidate the pending automatic continuation');
+    for(const request of mockedBackgroundRequests) {
+      assert.equal(request.method,'POST');
+      assert.equal(Object.entries(request.headers).find(([name])=>name.toLowerCase()==='x-dashboard-token')?.[1],'browser-fixture-token');
+    }
+    assert.equal(folderPosts().length,deepBefore,'Background controls must never request a deep scan');
+    assert.equal(mockedLevelRequests.length,levelsBefore,'Background controls must never request a level scan');
+    folderBackgroundFixture=false;delete projectFixture.refresh;
+  }
   folderMissingTreeFixture=true;
   await send('Page.reload');
   await until("document.querySelector('#table-pool-1-folders tbody tr') && !document.querySelector('.sunburst')");
@@ -591,7 +709,7 @@ try {
   const unexpectedErrors=errors.filter(error=>!error.includes('net::ERR_CONNECTION_REFUSED'));
   assert.deepEqual(unexpectedErrors,[],'Only the deliberate offline fixture may produce network errors');
   const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,usageRenderMs,folderSummaryMs,
-    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return'],
+    fixtures:['policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return','background opt-in and due continuation','background stop while waiting and running','hidden-tab authentication race','stop during continuation authentication','verified and cached background measurements','saved owner reconciliation'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile('docs/verification/browser-results.json',JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report));

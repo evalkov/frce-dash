@@ -36,6 +36,18 @@ class ProbeTests(unittest.TestCase):
         self.assertTrue(done['complete'],events)
         return [e for e in events if e['kind']=='file'],done['stamp']
 
+    def test_large_reuse_request_splits_changed_files_into_bounded_placement_queries(self):
+        rows=[]
+        for number in range(130):
+            path=self.root/str(number)
+            path.write_bytes(b'x')
+            rows.append(dict(path=str(path),stamp='changed'))
+        events,done=self.run_command(op='files',files=rows)
+        self.assertTrue(done['complete'])
+        self.assertEqual([len(batch) for batch in self.batches],[64,64,2])
+        self.assertCountEqual([e['path'] for e in events if e['kind']=='file'],
+                              [r['path'] for r in rows])
+
     def test_quiet_pass_reuses_placement_but_in_place_growth_is_detected(self):
         path=self.root/'file'
         path.write_bytes(b'x')
@@ -51,6 +63,52 @@ class ProbeTests(unittest.TestCase):
         events,done=self.run_command(op='files',files=files)
         self.assertEqual(len(self.queries),1)
         self.assertEqual(events[0]['logical'],10000)
+
+    def test_file_owner_comes_from_lstat_for_snapshots_levels_and_reuse(self):
+        path=self.root/'data'
+        path.write_bytes(b'data')
+        owner=path.stat().st_uid
+        with patch('frce_dashboard.index_probe.os.getuid',return_value=owner+1):
+            files,stamp=self.snapshot()
+            levels,_=self.run_command(op='levels',scopes=[
+                dict(path=str(self.root),service=True,shallow=True)])
+            self.queries.clear()
+            reused,_=self.run_command(op='files',files=[dict(files[0],uid=owner+1)])
+        self.assertNotIn(':uid=',stamp)
+        for record in (files[0],levels[0],reused[0]):
+            self.assertEqual(record['uid'],owner)
+            self.assertTrue(record['stamp'].endswith(':uid='+str(owner)))
+        self.assertTrue(reused[0]['reused'])
+        self.assertEqual(self.queries,[])
+
+    def test_legacy_stamp_gains_owner_during_reuse_without_placement_check(self):
+        path=self.root/'data'
+        path.write_bytes(b'data')
+        files,_=self.snapshot()
+        previous=files[0].copy()
+        previous.pop('uid',None)
+        previous['stamp']=previous['stamp'].split(':uid=')[0]
+        self.queries.clear()
+        events,done=self.run_command(op='files',files=[previous])
+        self.assertTrue(done['complete'])
+        self.assertTrue(events[0]['reused'])
+        self.assertEqual(events[0]['verified'],previous['verified'])
+        self.assertEqual(events[0]['uid'],path.stat().st_uid)
+        self.assertEqual(events[0]['stamp'],files[0]['stamp'])
+        self.assertEqual(self.queries,[])
+
+    def test_changed_file_owner_invalidates_reuse(self):
+        path=self.root/'data'
+        path.write_bytes(b'data')
+        files,_=self.snapshot()
+        owner=path.stat().st_uid
+        previous=dict(files[0],uid=owner+1,stamp=files[0]['stamp'].split(':uid=')[0]+':uid='+str(owner+1))
+        self.queries.clear()
+        events,done=self.run_command(op='files',files=[previous])
+        self.assertTrue(done['complete'])
+        self.assertFalse(events[0]['reused'])
+        self.assertEqual(events[0]['uid'],owner)
+        self.assertEqual(self.queries,[str(path)])
 
     def test_new_nested_directories_and_changed_namespace_are_discovered(self):
         _,before=self.snapshot()

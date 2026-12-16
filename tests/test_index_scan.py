@@ -1,11 +1,12 @@
 from pathlib import Path
+import json
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from frce_dashboard.folder_index import FolderIndex
 from frce_dashboard.index_probe import Inspector
-from frce_dashboard.index_scan import collect_indexed
+from frce_dashboard.index_scan import batches, collect_indexed
 
 
 class CollectionTests(unittest.TestCase):
@@ -66,6 +67,68 @@ class CollectionTests(unittest.TestCase):
         (child/'new').write_bytes(b'new')
         self.collect()
         self.assertEqual({Path(r['path']).name for r in self.index.files()},{'file','new'})
+
+    def test_background_updates_known_files_without_repeating_the_initial_walk(self):
+        child=self.root/'child'
+        child.mkdir()
+        (child/'a').write_bytes(b'abc')
+        (self.root/'b').write_bytes(b'def')
+        self.timeout_path=str(child)
+        with self.assertRaises(TimeoutError):
+            self.collect()
+        self.timeout_path=None
+        self.queries.clear()
+        # Simulate previously indexed files with no owner stamp.
+        with self.index.connect() as db:
+            db.execute("UPDATE entries SET stamp=SUBSTR(stamp,1,INSTR(stamp,':uid=')-1)")
+            db.execute('UPDATE directories SET checked_at=100 WHERE checked_at IS NOT NULL')
+        collect_indexed({},self.index,lambda:False,self.events.append,budget=600,hints=[],
+                        preflight_fn=self.preflight,session_factory=self.factory)
+        self.assertEqual(self.queries,[str(child/'a')])
+        self.assertEqual(len(list(self.index.files())),2)
+        self.assertTrue(all(':uid=' in f['stamp'] for f in self.index.files()))
+        self.assertFalse(self.index.status()['active'])
+        self.assertTrue(self.events[-1]['batch_checked']>=2)
+
+    def test_background_disconnect_keeps_pending_work_and_last_verified_data(self):
+        def unavailable(*args):
+            raise OSError('transient connection loss')
+        with self.assertRaises(OSError):
+            collect_indexed({},self.index,lambda:False,self.events.append,budget=600,hints=[],
+                            preflight_fn=self.preflight,session_factory=unavailable)
+        self.assertEqual(self.index.status()['pending'],1)
+        self.assertEqual(self.index.status()['completed'],0)
+        self.assertTrue(self.index.status()['active'])
+
+    def test_reuse_requests_fit_the_ssh_protocol_even_for_long_unicode_paths(self):
+        rows=[dict(path='目录'*200+str(i)) for i in range(550)]
+        requests=list(batches(rows,512))
+        self.assertEqual([r for batch in requests for r in batch],rows)
+        self.assertTrue(all(len(json.dumps(dict(op='files',files=batch)))<1000000 for batch in requests))
+        self.assertEqual([len(b) for b in batches([{}]*513,512)],[512,1])
+
+    def test_slow_folder_shows_live_checks_without_counting_them_twice(self):
+        for name in ('a','b'):
+            (self.root/name).write_bytes(b'data')
+        clock=[0.]
+        def slow(*args):
+            session=self.factory(*args)
+            request=session.request
+            def pulse(command):
+                if command['op']=='snapshot':
+                    for n in (1,3):
+                        clock[0]+=10
+                        yield dict(kind='heartbeat',inflight_files=n)
+                yield from request(command)
+            session.request=pulse
+            return session
+        with patch('frce_dashboard.index_scan.time.monotonic',side_effect=lambda:clock[0]):
+            collect_indexed({},self.index,lambda:False,self.events.append,budget=600,hints=[],
+                            preflight_fn=self.preflight,session_factory=slow)
+        progress=[e for e in self.events if e['kind']=='progress']
+        self.assertEqual([e['files'] for e in progress if not e['completed']],[0,1,3])
+        self.assertEqual(progress[-1]['files'],4)
+        self.assertEqual(self.index.cycle_info()['metrics']['files_checked'],4)
 
     def test_timeout_resumes_remaining_directories_without_restarting_completed_root(self):
         child=self.root/'child'

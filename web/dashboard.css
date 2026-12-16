@@ -32,6 +32,9 @@
 }
 .folder-controls {padding-bottom: 12px;}
 .folder-controls .help {margin-right: auto;}
+.folder-background-control {display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer;}
+.folder-background-control input {accent-color: var(--blue);}
+.owner-reconciliation {padding-left: 10px; border-left: 3px solid var(--line);}
 #folder-levels {color: var(--blue); background: var(--soft-blue); border-color: var(--blue); font-weight: 650;}
 #folder-levels:not(:disabled):hover {text-decoration: underline;}
 #folder-level-summary {padding: 18px; margin-top: 14px; background: var(--bg); border-radius: var(--radius); overflow-wrap: anywhere;}

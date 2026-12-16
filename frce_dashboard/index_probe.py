@@ -16,8 +16,11 @@ if __package__:
 
 
 def signature(info):
-    return ':'.join(str(value) for value in (info.st_dev,info.st_ino,info.st_mode,
+    stamp=':'.join(str(value) for value in (info.st_dev,info.st_ino,info.st_mode,
         info.st_size,info.st_blocks,info.st_nlink,info.st_mtime_ns,info.st_ctime_ns))
+    if stat.S_ISREG(info.st_mode):
+        stamp+=':uid='+str(info.st_uid)
+    return stamp
 
 
 class Inspector:
@@ -47,7 +50,7 @@ class Inspector:
         if not stat.S_ISREG(info.st_mode) or info.st_dev!=self.root_info.st_dev:
             raise ValueError('File type or filesystem changed')
         return dict(path=path,identity=str(info.st_dev)+':'+str(info.st_ino),allocated=info.st_blocks*512,
-                    logical=info.st_size,modified=info.st_mtime,stamp=signature(info))
+                    logical=info.st_size,modified=info.st_mtime,uid=info.st_uid,stamp=signature(info))
 
     def verify(self,records,emit):
         if not records:
@@ -191,22 +194,28 @@ class Inspector:
                                 pass
                         emit(dict(kind='directory',path=path,state='missing' if missing else 'error',message=str(exc)))
             elif op=='files':
-                if len(command['files'])>64:
+                if len(command['files'])>512:
                     raise ValueError('File batch exceeds limit')
                 changed=[]
                 for previous in command['files']:
                     try:
                         current=self.file(previous['path'])
-                        if current['stamp']==previous['stamp']:
+                        # Older file stamps already cover inode and ctime. Upgrade
+                        # a match using the owner from this stat, retaining placement.
+                        if (current['stamp']==previous['stamp'] or
+                                current['stamp'].rpartition(':uid=')[0]==previous['stamp']):
                             self.metrics['reused_files']+=1
-                            emit(dict(previous,kind='file',reused=True))
+                            emit(dict(previous,kind='file',reused=True,uid=current['uid'],stamp=current['stamp']))
                         else:
                             changed.append(current)
                     except FileNotFoundError:
                         pass  # Parent stamp is revalidated before committing the directory.
                     except (OSError,ValueError) as exc:
                         emit(dict(kind='gap',path=os.path.dirname(previous['path']),message=str(exc)))
-                self.verify(changed,emit)
+                # Amortize round trips for cache hits without enlarging
+                # placement requests for files that actually changed.
+                for start in range(0,len(changed),64):
+                    self.verify(changed[start:start+64],emit)
             elif op in ('snapshot','validate'):
                 path=command['path']
                 before=self.directory(path)
@@ -232,6 +241,8 @@ class Inspector:
         except (OSError,ValueError,subprocess.SubprocessError) as exc:
             emit(dict(kind='gap',path=command.get('path',self.root),message=str(exc)))
         result['metrics']=self.metrics
+        # The next heartbeat must not repeat checks in a completed response.
+        self.metrics={}
         return result
 
 
@@ -241,8 +252,13 @@ def run_index_probe(settings,placements=None,verify_mount=True):
     output_lock=threading.Lock()
     commands=queue.Queue(maxsize=2)
     active=[]
+    inspector=None
     def emit(event):
         with output_lock:
+            if event['kind']=='heartbeat':
+                # Sample under the output lock so a late pulse cannot arrive
+                # after the corresponding command's final totals.
+                event['inflight_files']=getattr(inspector,'metrics',{}).get('files_checked',0)
             print(json.dumps(event,ensure_ascii=True),flush=True)
     def stop(*unused):
         raise SystemExit(2)

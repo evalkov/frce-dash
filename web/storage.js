@@ -20,9 +20,31 @@ export function usageDifference(accounts,folders) {
   return difference>0n ? `Accounts report ${bytes(difference)} more.` : `The folder map shows ${bytes(-difference)} more.`;
 }
 
+export function ownerReconciliation(ownership,rows) {
+  if(!ownership?.owner_bytes || ownership.unknown_owner_bytes==null) return null;
+  const uid=value=>/^[0-9]+$/.test(String(value)) ? BigInt(value).toString() : null;
+  const reported=new Set((rows || []).map(row=>uid(row.id)).filter(value=>value!==null));
+  let mapped=0n, other=0n, unknown=BigInt(ownership.unknown_owner_bytes);
+  for(const [owner,value] of Object.entries(ownership.owner_bytes)) {
+    const id=uid(owner), amount=BigInt(value);
+    if(id===null) unknown+=amount;
+    else if(reported.has(id)) mapped+=amount;
+    else other+=amount;
+  }
+  return {mapped_bytes:String(mapped),other_bytes:String(other),unknown_bytes:String(unknown)};
+}
+
+function ownerSummary(rows) {
+  const coverage=ownerReconciliation(folderOwnership,rows);
+  return el('p',{id:'account-owner-reconciliation',class:'help owner-reconciliation'},coverage ?
+    `Mapped to reported owners ${bytes(coverage.mapped_bytes)} · other owners ${bytes(coverage.other_bytes)} · owner unknown ${bytes(coverage.unknown_bytes)}. `+
+      'This covers only the subset measured in saved path data. No quota difference is assigned to folders.' :
+    'Owner details are unavailable for this saved path snapshot. No quota difference is assigned to folders.');
+}
+
 // The map and the quota subtotal cover overlapping sets of files. Keep the
 // original totals independent even while the folder view is zoomed in.
-let accountSnapshot=null, folderTotal=null, chartSignature='';
+let accountSnapshot=null, folderTotal=null, folderOwnership=null, chartSignature='';
 function compareUsage() {
   const accounts=accountSnapshot?.sections.quotas.data?.usage_1?.used_bytes;
   document.getElementById('account-total').textContent=bytes(accounts);
@@ -30,9 +52,10 @@ function compareUsage() {
   document.getElementById('usage-comparison').textContent=usageDifference(accounts,folderTotal);
 }
 
-export function setFolderTotal(value) {
-  folderTotal=value;
+export function setFolderTotal(value,ownership) {
+  folderTotal=value;folderOwnership=ownership ?? null;
   compareUsage();
+  renderAccountView();
 }
 
 export function showUsageView(accounts) {
@@ -78,7 +101,7 @@ function renderAccountView() {
   const usage=section?.data?.usage_1;
   const service=section?.data?.pools?.['1']?.service?.name;
   const account=accountSnapshot?.account;
-  const signature=JSON.stringify([usage,account,service,usage ? null : section?.refreshing]);
+  const signature=JSON.stringify([usage,account,service,folderOwnership,usage ? null : section?.refreshing]);
   if(signature===chartSignature) return;
   chartSignature=signature;
   if(usage?.used_bytes==null || !usage.rows.length) {
@@ -99,6 +122,7 @@ function renderAccountView() {
         BigInt(used_bytes)>0n ? `${percent(row.used_bytes,used_bytes).toFixed(1)}%` : '—',
         signedBytes(row.delta)
       ]),'Pool 1 usage by reported account'),
+    ownerSummary(rows),
     muted('Only accounts with readings contribute to the total. The group quota overlaps these accounts and is excluded.'),
     el('p',{class:'folder-history'},'Account readings do not identify storage paths. Choose By folder to explore three levels of saved measurements.'));
   const chart=BigInt(used_bytes)>0n ? renderAccountSunburst(owners,used_bytes) : muted('Reported usage is zero.');

@@ -197,6 +197,31 @@ class HTTPTests(unittest.TestCase):
             start_levels.assert_called_once_with()
             start_recursive.assert_not_called()
 
+    def test_background_api_is_opt_in_and_never_accepts_client_paths(self):
+        from frce_dashboard.folders import FolderMonitor
+        monitor = FolderMonitor(self.dashboard.config, Path(self.folder.name))
+        self.dashboard.folders = monitor
+        self.addCleanup(monitor.close)
+        endpoint = '/api/folders/background'
+        _, session = self.request('GET', '/api/session')
+        headers = {'Origin':self.origin,'X-Dashboard-Token':json.loads(session)['token']}
+        self.assertEqual(self.request('POST',endpoint,'{"enabled":true}')[0],403)
+        for invalid in ['{}','{"enabled":1}','{"continue":false}','{"continue":1}',
+                        '{"enabled":true,"path":"/tmp"}','{"enabled":true,"continue":true}']:
+            with self.subTest(body=invalid):
+                self.assertEqual(self.request('POST',endpoint,invalid,headers)[0],400)
+        code,result = self.request('POST',endpoint,'{"continue":true}',headers)
+        self.assertEqual((code,json.loads(result)), (202,{'started':False}))
+        self.assertFalse(monitor.background_path.exists())
+        hint=monitor.history.root+'/cryoem/recent'
+        self.dashboard._snapshot['sections']['quotas']['data']={'project_hints':{'rows':[{'path':hint}]}}
+        with patch.object(monitor,'background',return_value=True) as background:
+            code,result = self.request('POST',endpoint,'{"enabled":true}',headers)
+            self.assertEqual((code,json.loads(result)),(202,{'started':True}))
+            background.assert_called_once_with(True,hints=[hint])
+        self.assertEqual(self.request('POST',endpoint,'{"enabled":false}',headers)[0],202)
+        self.assertFalse(monitor.view()['background']['enabled'])
+
 
 if __name__ == '__main__':
     unittest.main()

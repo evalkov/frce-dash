@@ -56,7 +56,11 @@ account's share. Refresh updates the readings without starting a folder scan.
 **By folder** shows saved sizes under `/mnt/beegfs/valkov`. The difference
 between the two totals cannot be assigned to a particular folder. Quotas
 include files elsewhere, and the map may have gaps or include other owners.
-The panel keeps both totals visible when you zoom in.
+The panel keeps both totals visible when you zoom in. Under **By account**,
+the ownership summary divides mapped bytes among reported accounts, other
+owners and files whose owner has yet to be checked. It compares the actual
+numeric file owner with the reported account IDs. The account used to read
+the path does not establish file ownership.
 
 ## Detailed folder inventory
 
@@ -66,9 +70,31 @@ in both views. For example, `cryoem/project/job` opens a summary of the
 job's saved allocation, file count and recent activity. Use **Up** or the
 breadcrumbs to return. Paths can be copied directly.
 
-**Folder scans run only on request.** Opening the dashboard, pressing **Refresh**,
-selecting a folder, enabling **Auto-refresh** or returning to a tab reads saved
-folder data without starting or resuming an inventory.
+By default, the dashboard reads saved folder data. **Refresh** and
+**Auto-refresh** control the fast status checks. Use the separate
+**Background updates** checkbox under **By folder** to keep building the
+folder map. This choice persists across tabs and local service restarts.
+
+- Each background batch uses up to **10 minutes** for collection. Local
+  publication and connection cleanup can take additional time. A visible
+  dashboard can request the next batch after a one-minute break. The wait is
+  15 minutes after a failure and one day after finishing a cycle. A hidden
+  page does not start another batch. **Stop background updates** turns off
+  continuation and leaves completed directory work on disk.
+- The worker resumes the existing queue. It mixes recent directory activity,
+  busy CryoSPARC projects, the largest backlogs and large allocations whose
+  owner is unknown. Eight of each 32 selections go to the oldest waiting
+  folders, when available. Queue size measures outstanding work in folders,
+  not bytes. Later background cycles reuse verified placements for unchanged
+  files. A change in Pool 1 membership requires fresh placement checks.
+- A background check can visit deeper directories. It rolls their recorded
+  bytes into level three. The page continues to read the last published map
+  while new observations are processed. A batch aims to save an initial map
+  after one minute, then at four-minute intervals and at the end. A single
+  slow folder can delay a checkpoint. The dashboard shows coverage gaps
+  and keeps net changes unknown where the observations cannot be compared.
+
+Turn off background updates to use the manual controls.
 
 - **Scan 3 levels** checks direct files from the root through level 3 using
   both lab and CryoSPARC access. It never opens a fourth-level directory.
@@ -76,7 +102,9 @@ folder data without starting or resuming an inventory.
   take additional time. If the deadline interrupts collection and the saved
   folder list fits in a request, the dashboard publishes a first estimate
   and continues once for up to 215 seconds. **Stop 3-level scan** retains
-  the last published map. The recursive work queue stays untouched.
+  the last published map. The recursive work queue stays untouched. A later
+  partial check retains the latest successful reading of each unchecked
+  folder until a newer listing supersedes it.
 - The map separates verified bytes from older local measurements. Files
   below level 3 and files in unchecked folders can contribute their last
   indexed sizes. These estimates can miss additions or retain deleted files.
@@ -97,7 +125,9 @@ appear at checkpoints. Unchecked or unreadable areas are listed in Coverage
 gaps. Completed directory work persists across local service restarts.
 
 Progress refreshes every 15 seconds while the page is visible. The three-level
-scan reports verified folders as it discovers them. The deep scan shows
+scan reports verified folders as it discovers them. During a background
+update the file counter includes checks in the current folder, even while
+the folder count is unchanged. The deep scan shows
 processed folders out of the discovered total, the current path, file
 metadata checks, reused placements, and placement checks. The total grows as
 nested folders are discovered. Older scans still report top-level folder
@@ -212,7 +242,9 @@ and byte count. Each dashboard configuration has its own history.
 Folder observations live in a separate `folders-<scope>/history.sqlite` beneath
 that cache directory. Directory history is pruned to 30 days when scans are
 saved. The adjacent private `index.sqlite` retains the latest directory and file
-metadata, placement verification dates, and unfinished work across scans.
+metadata, owner IDs where observed, placement verification dates, and
+unfinished work across scans. A compact cache in `history.sqlite` retains
+the last successful shallow listings. `background.json` stores the opt-in.
 Temporary history records support deduplication during publication and are
 removed after it finishes. Progress and cancellation files are also private.
 

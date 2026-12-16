@@ -8,6 +8,17 @@ import sqlite3
 import time
 
 
+def file_uid(stamp):
+    """Decode an observed file owner. Older stamps have no ownership evidence."""
+    if isinstance(stamp,str):
+        _,suffix,value=stamp.rpartition(':uid=')
+        if suffix and len(value)<=10 and value.isascii() and value.isdecimal():
+            uid=int(value)
+            if uid<2**32:
+                return uid
+    return None
+
+
 class FolderIndex:
     def __init__(self,path,root):
         self.path,self.root=path,root.rstrip('/')
@@ -61,12 +72,13 @@ class FolderIndex:
     def _save(db,state):
         db.execute("INSERT OR REPLACE INTO metadata VALUES ('cycle',?)",(json.dumps(state),))
 
-    def status(self):
+    def status(self,quick=False):
         with self.connect() as db:
             state=self._state(db)
             state['pending']=db.execute('SELECT COUNT(*) FROM pending').fetchone()[0]
             state['total']=state.get('completed',0)+state['pending']
-            state['known_directories']=db.execute('SELECT COUNT(*) FROM directories').fetchone()[0]
+            if not quick:
+                state['known_directories']=db.execute('SELECT COUNT(*) FROM directories').fetchone()[0]
             return state
 
     def cycle_info(self):
@@ -74,7 +86,7 @@ class FolderIndex:
         with self.connect() as db:
             return self._state(db)
 
-    def begin(self,targets,scopes,full=False,now=None):
+    def begin(self,targets,scopes,full=False,now=None,background=False):
         now=time.time() if now is None else now
         targets=sorted(set(targets))
         with self.connect() as db:
@@ -93,7 +105,8 @@ class FolderIndex:
                 roots.append(path)
             resume=state.get('active') and not changed and not (full and state['mode']!='full')
             if not resume:
-                mode='full' if full or changed or not state.get('last_full_at') or now-state['last_full_at']>=7*86400 else 'incremental'
+                weekly=not background and state.get('last_full_at') and now-state['last_full_at']>=7*86400
+                mode='full' if full or changed or not state.get('last_full_at') or weekly else 'incremental'
                 state=dict(active=True,mode=mode,started=now,completed=0,targets=targets,
                            last_full_at=state.get('last_full_at'),last_full_complete=state.get('last_full_complete',False),
                            metrics={})
@@ -110,7 +123,7 @@ class FolderIndex:
             db.execute('DELETE FROM staged_files')
             db.execute('DELETE FROM staged_children')
             self._save(db,state)
-        return self.status()
+        return self.status(quick=background)
 
     def tasks(self,limit=64):
         with self.connect() as db:
@@ -142,8 +155,17 @@ class FolderIndex:
                 raise ValueError('Invalid indexed file allocation')
             if r['placement'] not in ('pool1','watch'):
                 raise ValueError('Invalid indexed placement')
+            stamp=str(r['stamp'])
+            uid=r.get('uid')
+            if uid is not None:
+                if type(uid) is not int or not 0<=uid<2**32:
+                    raise ValueError('Invalid indexed file owner')
+                if ':uid=' not in stamp:
+                    stamp+=':uid='+str(uid)
+                elif file_uid(stamp)!=uid:
+                    raise ValueError('Indexed file owner disagrees with its stamp')
             rows.append((path,self.active,str(r['identity']),int(r['allocated']),int(r['logical']),
-                         float(r['modified']),str(r['stamp']),r['placement'],float(r['verified'])))
+                         float(r['modified']),stamp,r['placement'],float(r['verified'])))
         with self.connect() as db:
             db.executemany('INSERT OR REPLACE INTO staged_files VALUES (?,?,?,?,?,?,?,?,?)',rows)
 
@@ -162,7 +184,7 @@ class FolderIndex:
             db.execute(f'DELETE FROM {table} WHERE path=? OR (path>=? AND path<?)',parameters)
         return count
 
-    def commit(self,path,stamp,full,listed,now=None):
+    def commit(self,path,stamp,full,listed,now=None,enqueue_existing=True):
         now=time.time() if now is None else now
         if self.active!=path:
             raise ValueError('Directory staging mismatch')
@@ -177,9 +199,12 @@ class FolderIndex:
                     if child not in children or (identity is not None and identity!=children[child]):
                         removed+=self._remove(db,child)
                 for child,identity in children.items():
-                    db.execute('INSERT OR IGNORE INTO directories VALUES (?,?,?,0,?,?,NULL,NULL,NULL)',
-                               (child,path,directory['scope'],directory['service'],identity))
-                    db.execute('INSERT OR IGNORE INTO pending(path) VALUES (?)',(child,))
+                    inserted=db.execute('INSERT OR IGNORE INTO directories VALUES (?,?,?,0,?,?,NULL,NULL,NULL)',
+                                        (child,path,directory['scope'],directory['service'],identity)).rowcount
+                    # A priority pass can finish a child before listing its parent.
+                    # Keep the existing queue position or completion in that case.
+                    if enqueue_existing or inserted:
+                        db.execute('INSERT OR IGNORE INTO pending(path) VALUES (?)',(child,))
             db.execute('DELETE FROM entries WHERE parent=?',(path,))
             db.execute('INSERT INTO entries SELECT * FROM staged_files')
             db.execute('UPDATE directories SET stamp=?,checked_at=?,full_at=CASE WHEN ? THEN ? ELSE full_at END WHERE path=?',

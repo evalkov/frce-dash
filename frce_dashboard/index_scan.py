@@ -43,7 +43,7 @@ class IndexSession:
         if self.stopped():
             raise ScanCancelled()
         if time.monotonic()>=self.deadline:
-            raise TimeoutError('Folder update reached its two-hour budget; unfinished directories can resume')
+            raise TimeoutError('Folder update reached its time limit')
 
     def read(self):
         while True:
@@ -103,16 +103,21 @@ class IndexSession:
 
 def batches(rows,size=64):
     batch=[]
+    encoded=0
     for row in rows:
-        batch.append(row)
-        if len(batch)==size:
+        # A long path can expand considerably when encoded for the SSH stream.
+        length=len(json.dumps(row,ensure_ascii=True))+2
+        if batch and (len(batch)>=size or encoded+length>950000):
             yield batch
             batch=[]
+            encoded=0
+        batch.append(row)
+        encoded+=length
     if batch:
         yield batch
 
 
-def update_directory(index,session,task,observed,full,emit):
+def update_directory(index,session,task,observed,full,progress,priority=False):
     path=task['path']
     listed=full or not task['full_at'] or task['stamp']!=observed['stamp']
     index.stage(path)
@@ -136,7 +141,7 @@ def update_directory(index,session,task,observed,full,emit):
                 if len(messages)<20:
                     messages.append(event['message'])
             elif kind=='heartbeat':
-                emit(event)
+                progress(path,inflight=event.get('inflight_files',0))
             elif kind=='done':
                 result=event
                 index.metrics(event['metrics'])
@@ -146,7 +151,7 @@ def update_directory(index,session,task,observed,full,emit):
     if listed:
         result=consume(dict(op='snapshot',path=path,shallow=bool(task['shallow'])))
     else:
-        for batch in batches(index.files(path)):
+        for batch in batches(index.files(path),512 if priority else 64):
             consume(dict(op='files',files=batch))
         # A vanished cached file is a deletion only if its enclosing namespace
         # remains unchanged and accessible through this final check.
@@ -156,36 +161,44 @@ def update_directory(index,session,task,observed,full,emit):
     else:
         index.stage_files(files)
         index.stage_children(children)
-        index.commit(path,result['stamp'],listed,listed)
+        index.commit(path,result['stamp'],listed,listed,enqueue_existing=not priority)
 
 
 def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
-                    session_factory=IndexSession,budget=7200):
+                    session_factory=IndexSession,budget=7200,hints=None):
     deadline=time.monotonic()+budget
     targets,discovery=preflight_fn(config)
     if discovery['gaps']:
         raise ValueError('Lab folder discovery is incomplete: '+discovery['gaps'][0]['message'])
-    cycle=index.begin(targets,discovery['scopes'],full)
-    last_checkpoint=0
+    priority=hints is not None
+    cycle=index.begin(targets,discovery['scopes'],full,background=priority)
+    if priority:
+        from .priority import PriorityQueue
+        work=PriorityQueue(index,hints)
+    else:
+        work=index
+    batch_checked=0
+    next_checkpoint=time.monotonic()+60 if priority else 0
     last_progress=float('-inf')
     with ExitStack() as stack:
         sessions={}
-        def progress(path,force=False):
+        def progress(path,force=False,inflight=0):
             nonlocal last_progress
             now=time.monotonic()
             # Counting the full queue and persisting progress for every directory
             # overwhelms cheap metadata checks on a large index.
-            if not force and now-last_progress<2:
+            if (not force or priority) and now-last_progress<(5 if priority else 2):
                 return
             last_progress=now
-            state=index.status()
+            state=index.status(quick=priority)
             emit(dict(kind='progress',path=path,completed=state['completed'],total=state['total'],
-                      mode=state['mode'],unit='directories',files=state['metrics'].get('files_checked',0),
+                      batch_checked=batch_checked,
+                      mode=state['mode'],unit='directories',files=state['metrics'].get('files_checked',0)+inflight,
                       reused_files=state['metrics'].get('reused_files',0),
                       placement_files=state['metrics'].get('placement_files',0),
                       bootstrap=not state.get('last_full_at')))
         def account(service,selected):
-            nonlocal last_checkpoint
+            nonlocal next_checkpoint,batch_checked
             if service not in sessions:
                 sessions[service]=stack.enter_context(session_factory(config,discovery['host'],targets,service,stopped,deadline))
             session=sessions[service]
@@ -198,6 +211,8 @@ def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
                 elif event['kind']=='heartbeat':
                     emit(event)
             for task in selected:
+                if stopped():
+                    raise ScanCancelled()
                 path=task['path']
                 if not index.is_pending(path):
                     continue
@@ -210,10 +225,15 @@ def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
                 elif observed['state']=='error':
                     index.fail(path,observed['message'])
                 else:
-                    update_directory(index,session,task,observed,cycle['mode']=='full',emit)
-                if time.monotonic()-last_checkpoint>=60:
-                    emit(dict(kind='indexed_checkpoint'))
-                    last_checkpoint=time.monotonic()
+                    # Priority work can revisit a completed directory while the
+                    # original full cycle is still filling gaps elsewhere.
+                    verify=cycle['mode']=='full' and (not priority or (task['full_at'] or 0)<cycle['started'])
+                    update_directory(index,session,task,observed,verify,progress,priority)
+                batch_checked+=1
+                now=time.monotonic()
+                if now>=next_checkpoint and (not priority or deadline-now>30):
+                    emit(dict(kind='indexed_checkpoint',batch_checked=batch_checked))
+                    next_checkpoint=time.monotonic()+(240 if priority else 60)
                 progress(path)
             progress(selected[-1]['path'],force=True)
         unavailable=set()
@@ -223,8 +243,8 @@ def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
                 if stopped():
                     return
                 if time.monotonic()>=deadline:
-                    raise TimeoutError('Folder update reached its two-hour budget; unfinished directories can resume')
-                tasks=index.tasks()
+                    raise TimeoutError('Folder update reached its time limit')
+                tasks=work.tasks()
                 if not tasks:
                     break
                 for service in {bool(task['service']) for task in tasks}:
@@ -240,6 +260,12 @@ def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
                         failed=sessions.pop(service,None)
                         if failed:
                             failed.close()
+                        if priority:
+                            # A disconnected stream cannot prove an entire
+                            # account is missing. Keep its pending rows.
+                            if time.monotonic()>=deadline-2:
+                                raise TimeoutError('Background collection reached its time limit') from exc
+                            raise
                         unavailable.add(service)
                         index.fail_account(service,str(exc))
                         progress(index.root,force=True)
@@ -247,6 +273,7 @@ def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
             progress(index.root,force=True)
             return
         except TimeoutError:
+            last_progress=float('-inf')
             progress(index.root,force=True)
             raise
     if not stopped():
@@ -260,4 +287,5 @@ def collect_indexed(config,index,stopped,emit,full=False,preflight_fn=preflight,
         if new_discovery['gaps'] or scope_keys(discovery)!=scope_keys(new_discovery):
             index.fail(index.root,'Lab folder discovery changed during collection; another update is required')
         index.finish()
+        last_progress=float('-inf')
         progress(index.root,force=True)

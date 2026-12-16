@@ -102,7 +102,8 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
             supplied = self.headers.get('X-Dashboard-Token', '')
             if not self.allowed_host() or origin not in valid_origins or not secrets.compare_digest(supplied, token):
                 return self.send_json(403, {'error': 'Refresh requires the local dashboard session'})
-            if self.path not in ('/api/refresh', '/api/folders/scan', '/api/folders/cancel', '/api/folders/levels'):
+            if self.path not in ('/api/refresh', '/api/folders/scan', '/api/folders/cancel', '/api/folders/levels',
+                                 '/api/folders/background'):
                 return self.send_json(404, {'error': 'Not found'})
             try:
                 size = int(self.headers.get('Content-Length', '0'))
@@ -110,12 +111,22 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                     return self.send_json(413, {'error': 'Request too large'})
                 data = json.loads(self.rfile.read(size) or b'{}')
                 if self.path.startswith('/api/folders/'):
-                    if (not isinstance(data, dict) or set(data) - {'force','full'} or
-                            not all(isinstance(data.get(key,False),bool) for key in ('force','full'))):
-                        raise ValueError('Invalid folder action')
                     if not getattr(dashboard, 'folders', None):
                         return self.send_json(503, {'error':'Folder inventory is unavailable'})
                     dashboard.touch()
+                    if self.path.endswith('/background'):
+                        if (not isinstance(data, dict) or len(data)!=1 or
+                                not (type(data.get('enabled')) is bool or data.get('continue') is True)):
+                            raise ValueError('Specify enabled or request continuation')
+                        # Only trust previously sampled paths from this service.
+                        quotas=dashboard.snapshot()['sections']['quotas'].get('data') or {}
+                        recent=quotas.get('project_hints') or {}
+                        hints=[row['path'] for row in recent.get('rows',[])[:5]]
+                        started=dashboard.folders.background(data.get('enabled'),hints=hints)
+                        return self.send_json(202,{'started':started})
+                    if (not isinstance(data, dict) or set(data) - {'force','full'} or
+                            not all(isinstance(data.get(key,False),bool) for key in ('force','full'))):
+                        raise ValueError('Invalid folder action')
                     if self.path.endswith('/levels'):
                         if data != {'force':True}:
                             raise ValueError('A three-level scan requires a manual request')
