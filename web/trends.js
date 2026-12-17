@@ -119,13 +119,13 @@ export function dayDetail(series,hours) {
 function sourceList(status,state,dates) {
   const observed=status.sections.filesystems.data?.locations;
   const rows=observed?.length ? observed : status.storage_locations || [];
-  const pools=state.history ? ['1','2'].map(id=>({
+  const pools=state.history && !state.locations ? ['1','2'].map(id=>({
     id:'pool-'+id,key:state.owner.startsWith('member-') ? 'member-'+id+'-'+state.owner.slice(7) : id+'-'+state.owner,
     name:id==='1' ? 'Pool 1 · SSD' : 'Pool 2 · Capacity',
     group:'quotas',check:(state.owner==='lab' ? 'group_' : state.owner.startsWith('member') ? 'members_' : 'users_')+id,
     reported:status.sections.quotas.data?.['members_'+id]?.rows?.length
   })) : [];
-  const locations=rows.map(row=>{
+  const locations=(state.locations ? rows : []).map(row=>{
     const key='fs-'+row.id;
     // A failed first check can leave only the configured path. Keep it
     // selectable without treating an unknown filesystem as a local disk.
@@ -189,22 +189,23 @@ function picker({pools,locations},state,choose) {
     Object.entries(state.labels).map(([key,title])=>el('option',{value:key,selected:state.owner===key},title))) :
     options.length>1 && el('div',{class:'job-options',role:'group','aria-label':'BeeGFS ownership'},options);
   return el('div',{class:'trend-picker'+(state.history?'':' capacity-only')},
-    state.history && el('div',{class:'trend-group'},
+    !state.locations && state.history && el('div',{class:'trend-group ownership-picker'},
       el('div',{class:'trend-heading'},el('h3',{},'BeeGFS ownership'),owner,el('span',{},'Net change')),
-      pools.map(button),formerStorage(state,choose)),
-    (locations.length || state.history) && el('div',{class:'trend-group',id:'storage-content'},
+      el('div',{class:'pool-options'},pools.map(button)),formerStorage(state,choose)),
+    state.locations && el('div',{class:'trend-group',id:'storage-content'},
       el('div',{class:'trend-heading'+(state.capacity?' storage-columns':'')},
         el('h3',{},state.capacity ? 'Locations' : 'Network locations'),
         state.capacity && el('span',{class:'storage-used-title'},'Used'),
         state.capacity && el('span',{},'Available'),state.history && el('span',{},'Net change')),
       locations.length ? locations.map(button) : el('p',{class:'help'},'Waiting for filesystem readings.')),
-    state.capacity && policySource());
+    state.locations && state.capacity && policySource());
 }
 
 function sourceNote(source,state) {
   if(source.group==='quotas') {
     if(state.owner==='lab') return 'Files owned by the lab group across this pool. Group ownership can overlap individual accounts.';
-    if(state.owner==='members') return (source.reported==null ? 'Reported accounts' :
+    if(state.owner==='members') return source.id==='pool-1' && !document.getElementById('usage-breakdown').hidden ?
+      'Only readings with the same set of accounts are compared.' : (source.reported==null ? 'Reported accounts' :
       source.reported+' of '+state.size+' accounts reported')+'. Only readings with the same set of accounts are compared.';
     if(state.owner.startsWith('member-') || state.owner.startsWith('unknown-'))
       return 'Account ownership across the pool, including files outside the lab folder. Group ownership is counted separately.';
@@ -212,7 +213,7 @@ function sourceNote(source,state) {
     return 'Files owned by '+who+' across this pool.';
   }
   if(source.check==='beegfs' || source.row.filesystem_type==='beegfs')
-    return 'Space used by all BeeGFS users. Choose a pool under BeeGFS ownership for account usage.';
+    return 'Space used by all BeeGFS users. See By account for ownership across each pool.';
   if(source.check==='home' || (!source.row.filesystem_type && !source.series.last)) return '';
   return source.tracked ? 'Space used by everyone on this share.' : 'Capacity only. No history is collected for this disk.';
 }
@@ -350,8 +351,13 @@ function chart(source,state) {
     const hourly=state.range==='24h';
     const detail=!hourly && days.length===1 && dayDetail(source.series,samplesFor(snapshot,state,source,snapshot.storage_hours));
     const coverage=days.length+' of '+dates.length+(hourly?' hours':' days')+' measured';
+    // Only suppress a repeated subtotal for the identical account scope and reading.
+    const usage=snapshot.sections.quotas.data?.usage_1;
+    const repeated=source.id==='pool-1' && !document.getElementById('usage-breakdown').hidden &&
+      (state.owner==='members' && usage?.source==='members_1' || snapshot.personal_only) &&
+      usage?.observed_at===last.observed_at && usage?.used_bytes===last.used_bytes;
     content.append(el('div',{class:'trend-summary'},
-      el('div',{},el('strong',{id:'trends-current',title:dateTime(last.observed_at)},bytes(last.used_bytes)),' used'),
+      el('div',{hidden:repeated},el('strong',{id:'trends-current',title:dateTime(last.observed_at)},bytes(last.used_bytes)),' used'),
       el('span',{},detail && 'Hourly · '+label(last.date)+' · ',coverage)),
       usageChart(detail || source.series,state),readingTable(detail ? detail.days : days,hourly || Boolean(detail)));
     if(change==null) content.append(el('p',{class:'help'},'Net change needs a second reading.'));
@@ -365,18 +371,63 @@ function chart(source,state) {
 const views=new Map();
 let view={range:'7d',owner:'you',id:'pool-1',pool:'pool-1',date:null};
 let selected,signature,snapshot,online=true;
+let locations=false, personal=false, historyEnabled=true, capacityEnabled=true;
+
+function setContext() {
+  view.locations=locations;
+  view.history=historyEnabled;
+  view.capacity=locations && capacityEnabled;
+  if(personal) {
+    const own=Object.values(view.accounts).find(row=>row.owner);
+    view.owner=own && view.lab ? ownerKey(own) : 'you';
+    view.pool='pool-1';
+    personal=false;
+  }
+  view.id=locations ? view.location : view.pool;
+}
+
+export function showTrendView(showLocations,showPersonal,history,capacity) {
+  const changed=locations!==showLocations;
+  locations=showLocations;
+  personal=showPersonal;
+  historyEnabled=history;
+  capacityEnabled=capacity;
+  if(!snapshot) return;
+  if(changed || personal) view.date=null;
+  setContext();
+  draw();
+}
+
+// A row click inspects storage only. It must not change the jobs or history scope.
+export function storageOwnerAction(row) {
+  if(!view.history || !view.accounts) return null;
+  const owner=Object.entries(view.accounts).find(([,m])=>
+    m.name===row.name && m.id!=null && m.id===row.id)?.[0];
+  if(!owner || !view.labels[owner]) return null;
+  return ()=>{
+    Object.assign(view,{id:'pool-1',pool:'pool-1',owner,date:null});
+    draw();
+    const chart=document.getElementById('storage-selection');
+    if(matchMedia('(max-width:900px)').matches) {
+      chart.focus({preventScroll:true});
+      chart.scrollIntoView();
+    }
+  };
+}
 
 function draw() {
   const dates=storageDates(view.range);
   const sources=sourceList(snapshot,view,dates);
-  const list=[...sources.pools,...sources.locations];
+  const list=view.locations ? sources.locations : sources.pools;
   selected=list.find(s=>s.id===view.id) || list[0];
   view.id=selected?.id;
+  if(view.locations) view.location=view.id;
   const focus=document.activeElement?.id;
   const open=byId('days')?.open;
   const mount=selected?.row && document.getElementById('location-'+selected.check);
   const choose=(id,owner=view.owner)=>{
     if(id.startsWith('pool-')) view.pool=id;
+    else view.location=id;
     const choosingAccount=document.activeElement?.id==='trends-owner';
     Object.assign(view,{id,owner,date:null});
     draw();
@@ -387,12 +438,13 @@ function draw() {
   };
   const format=view.range==='24h' ? fullHour : fullDate;
   byId('scope').textContent=view.history ? format.formatRange(new Date(dates[0]),new Date(dates.at(-1)))+
-    ' · Eastern time · Change in used space' : 'Select a location for its path, quota and permissions.';
+    ' · ET' : 'Select a location for its path, quota and permissions.';
   const controls=byId('controls');
   if(controls) controls.querySelector('.job-options').hidden=!view.history;
   const capacityStamp=document.getElementById('storage-stamp');
   if(capacityStamp) capacityStamp.hidden=!view.capacity;
   byId('content').replaceChildren(picker(sources,view,choose),chart(selected,view));
+  syncOwnerHighlight();
   if(byId('days')) byId('days').open=Boolean(open);
   if(mount?.open && document.getElementById(mount.id)) document.getElementById(mount.id).open=true;
   if(focus?.startsWith('trends-')) document.getElementById(focus)?.focus({preventScroll:true});
@@ -403,6 +455,13 @@ function draw() {
   }
   updateTrendsAge(snapshot,online);
   updateScratchAge(snapshot,online);
+}
+
+export function syncOwnerHighlight() {
+  const owner=view.accounts?.[view.owner];
+  for(const row of document.querySelectorAll('[data-storage-owner]')) {
+    row.setAttribute('aria-pressed',String(view.pool==='pool-1' && row.dataset.storageOwner===owner?.name));
+  }
 }
 
 export function updateTrendsAge(status,connected) {
@@ -431,20 +490,19 @@ export function renderTrends(status,model,member,resetAccount=false) {
   const profile=profileKey(status);
   if(!views.has(profile)) views.set(profile,{range:preferredRange(status,'storage_range','7d',['24h','7d','30d','3m']),owner:'you',id:'pool-1',pool:'pool-1',date:null});
   if(view!==views.get(profile)) {view=views.get(profile);signature=null;selected=null;}
-  const hidden=status.preferences?.hidden || [];
-  view.history=!hidden.includes('trends') || globalThis.location?.hash==='#trends-panel';
-  view.capacity=!hidden.includes('storage') || !view.history;
   const rows=model.storageRows;
   view.lab=!status.personal_only && Boolean(rows.length);
   view.size=rows.length;
   view.accounts=Object.fromEntries(rows.map(m=>[ownerKey(m),m]));
   view.labels=status.personal_only ? {you:'You'} : view.lab ? {members:'Lab accounts',...Object.fromEntries(rows.map(m=>
     [ownerKey(m),m.label+(m.former ? ' · former' : m.owner ? ' · you' : '')])),lab:'Lab group · GID'} : Object.fromEntries(Object.entries(owners).filter(([key])=>key!=='service' || hasService(status)));
+  if(view.lab && !rows.some(m=>m.owner)) view.labels.you='You';
   const scope=view.lab ? member ? ownerKey(member) : 'members' : 'you';
   if(resetAccount || view.scope!==scope || !view.labels[view.owner]) {
     const pool=preferredPool(member,'pool-1');
     Object.assign(view,{scope,owner:scope,pool,id:pool,date:null});
   }
+  setContext();
   const next=JSON.stringify([Math.floor(Date.now()/3600000),scope,view.labels,view.capacity,view.history,
     rows.map(row=>row.pools.map(p=>p.used?.toString())),status.storage_history,status.storage_hours,status.storage_locations,
     status.sections.filesystems.data,status.sections.filesystems.refreshing,status.scratch,

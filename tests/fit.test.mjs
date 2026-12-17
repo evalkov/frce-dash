@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fitAnalysis,fitPresets,renderFit,partitionLimits,chooseFitResource} from '../web/fit.js';
+import {fitAnalysis,fitPresets,renderFit,partitionLimits,chooseFitResource,pendingFitRequest,previewJobFit} from '../web/fit.js';
 
 const NOW=Date.now(), GIB=1024n**3n;
 const resource=(total,candidate=total)=>({total,allocated:total-candidate,candidate,unknown:0,unavailable:0});
@@ -359,5 +359,71 @@ test('fit requests use lowercase initial preferences and keep saved edits privat
     assert.equal(root.querySelector('#fit-cpus').value,'27');
   } finally {
     if(descriptor) Object.defineProperty(globalThis,'localStorage',descriptor);else delete globalThis.localStorage;
+  }
+}));
+
+const queued={pending:true,requested_nodes:1,requested_cpus:5,requested_gpus:2,
+  requested_gpu_types:{l40s:2},partition:'gpu',requested_memory_bytes:String(3n*GIB/2n)};
+
+test('queued requests use the requested CPU, GPU, partition and exact RAM including sub-GiB values',()=>{
+  const values=pendingFitRequest({...queued,cpus:100,gpus:9,gpu_types:{a100:9}});
+  assert.deepEqual(values,{cpuOnly:false,cpus:'5',gpus:'2',model:'l40s',partition:'gpu',memory:'1.5'});
+  const generic=pendingFitRequest({...queued,requested_gpu_types:{gpu:2}});
+  assert.equal(generic.model,'any');
+  const legacy=pendingFitRequest({pending:true,requested_nodes:1,cpus:2,gpus:0,partition:'norm',
+    requested_memory_bytes:String(GIB/2n)});
+  assert.equal(legacy.cpuOnly,true);
+  assert.equal(legacy.memory,'0.5');
+  const data=snapshot([node('enough',{memory_total_bytes:queued.requested_memory_bytes}),
+    node('short',{memory_total_bytes:String(3n*GIB/2n-1n)})]);
+  const fit=personal=>fitAnalysis(data,{...values,job:{personal}},true,NOW);
+  assert.deepEqual(fit(true).matches.map(n=>n.name),['enough']);
+  data.sections.policy.data.qos.gpu.cpu_limit=1;
+  assert.deepEqual(fit(true).blocked,['enough']);
+  assert.equal(fit(false).policy.hardwareOnly,true);
+  assert.equal(fit(false).matches.length,1,'Other users do not inherit personal Slurm policy');
+});
+
+test('job fit never guesses missing values or simplifies multi-node and mixed-model requests',()=>{
+  for(const fields of [{pending:false},{requested_nodes:2},{requested_nodes:undefined},{requested_cpus:null,cpus:1},
+    {requested_memory_bytes:0},{requested_memory_bytes:'invalid'},{partition:'gpu,norm'},
+    {partition:''},{requested_gpu_types:{}},{requested_gpu_types:{l40s:1,a100:1}},
+    {requested_gpu_types:{l40s:3}},{requested_gpu_types:{unknown:2}},{requested_gpus:null,gpus:0},
+    {requested_gpus:0},{requested_memory_bytes:null},{requested_cpus:0}]) {
+    assert.equal(pendingFitRequest({...queued,...fields}),null,JSON.stringify(fields));
+  }
+});
+
+test('inspecting and editing a queued job leaves both manual requests untouched',()=>withDocument(()=>{
+  const status={...snapshot(),profile_id:'pending-fit'};
+  const writes=[];
+  const saved=globalThis.localStorage;
+  globalThis.localStorage={getItem:()=>null,setItem:(...value)=>writes.push(value)};
+  try {
+    let root=renderFit(status,true);
+    const control=id=>root.querySelector('#fit-'+id);
+    control('cpus').listeners.input({target:{value:'11'}});
+    const before=writes.length;
+    for(const item of [queued,{...queued,requested_gpus:0,requested_gpu_types:{},partition:'norm'}]) {
+      previewJobFit(status,{request:pendingFitRequest(item),id:'#42',personal:true});
+      root=renderFit(status,true);
+      assert.equal(control('cpus').value,'5');
+      assert.equal(control('memory').value,'1.5');
+      assert.equal(control('partition').value,item.partition);
+      assert.equal(Boolean(control('gpus')),Boolean(item.requested_gpus));
+      control('cpus').listeners.input({target:{value:'14'}});
+      root=renderFit(status,true);
+      assert.equal(control('cpus').value,'14');
+      assert.match(control('job').textContent,/Edited from job #42/);
+      assert.equal(writes.length,before);
+      assert.equal(renderFit({...status,profile_id:'separate'},true).querySelector('#fit-job'),null);
+      control('restore').listeners.click();
+      assert.equal(control('job'),null);
+      assert.equal(control('cpus').value,'11');
+    }
+    assert.equal(writes.length,before);
+  } finally {
+    if(saved) globalThis.localStorage=saved;
+    else delete globalThis.localStorage;
   }
 }));

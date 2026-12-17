@@ -72,7 +72,7 @@ function usageCoverage(usage,status) {
     badge(`${usage.rows.length} of ${usage.requested} accounts reported`,usage.rows.length<usage.requested ? 'warning' : 'neutral');
 }
 
-function accountBreakdown(usage,account,service) {
+function accountBreakdown(usage,account,service,ownerAction) {
   const {used_bytes,baseline_at}=usage;
   const since=baseline_at ? 'Since '+dateTime(baseline_at) : '';
   const rows=rankedAccounts(usage);
@@ -91,8 +91,12 @@ function accountBreakdown(usage,account,service) {
       band.append(segment);
       segments.push([segment,index]);
     }
+    const inspect=ownerAction?.(row);
     return [
-      el('span',{class:'bee-owner',title:row.name},
+      el(inspect ? 'button' : 'span',inspect ? {
+        type:'button',id:'usage-owner-'+row.id,'data-storage-owner':row.name,class:'bee-owner',
+        title:'View Pool 1 history for '+row.name,'aria-controls':'storage-selection',onclick:inspect
+      } : {class:'bee-owner',title:row.name},
         el('span',{class:'bee-key','aria-hidden':'true',style:{backgroundColor:color}}),name),
       bytes(row.used_bytes),el('span',{class:'usage-share'},label),
       el('span',{class:BigInt(row.delta || 0)>0n ? 'usage-increase' : '',
@@ -138,7 +142,7 @@ function projectHints(data) {
     el('div',{class:'hint-paths'},entries.length ? entries : 'No recent directory changes in the sample.'));
 }
 
-export function renderUsage(snapshot) {
+export function renderUsage(snapshot,ownerAction) {
   const section=snapshot.sections.quotas, data=section.data, usage=data?.usage_1;
   const summary=document.getElementById('usage-summary');
   const distribution=document.getElementById('usage-distribution');
@@ -148,7 +152,7 @@ export function renderUsage(snapshot) {
   document.getElementById('usage-title').textContent=snapshot.personal_only ? 'Pool 1 · My account' : 'Pool 1 · Lab accounts';
   // The legacy level scanner has its own activity report. Saved inventories
   // have a single full explorer, with no second chart or folder list here.
-  document.getElementById('project-column').hidden=modern || !folders;
+  if(modern || !folders) document.getElementById('project-column').hidden=true;
   accountUsage=usage;
   compareUsage();
   document.getElementById('project-hints').replaceChildren(modern ? '' : projectHints(data));
@@ -173,7 +177,7 @@ export function renderUsage(snapshot) {
     matched<usage.rows.length && ` · ${matched} matched account${matched===1 ? '' : 's'}`) :
     muted(usage.history_error ? 'Account history unavailable.' : 'Waiting for comparable account readings.');
   summary.replaceChildren(totals,change);
-  distribution.replaceChildren(...(usage.rows.length>1 ? accountBreakdown(usage,snapshot.account,service) : []));
+  distribution.replaceChildren(...(usage.rows.length>1 ? accountBreakdown(usage,snapshot.account,service,ownerAction) : []));
   if(usage.rows.length===1 && !snapshot.personal_only) summary.append(muted(ownerName(usage.rows[0],service,snapshot.account)));
   if(!folders) distribution.append(muted('Add a BeeGFS folder in Settings → Profile & lab to explore storage by folder.'));
   else if(!modern) distribution.append(el('p',{class:'help usage-source-note'},'Refresh checks accounts. ',

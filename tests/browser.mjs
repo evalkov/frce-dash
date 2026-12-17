@@ -223,13 +223,17 @@ async function viewport(width,height) {
   await evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))');
 }
 async function click(selector) {
-  let rect=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,viewport:innerHeight}})()`);
-  assert(rect,`Missing click target ${selector}`);
-  if(rect.y<0 || rect.y+rect.height>rect.viewport) {
-    await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:5,y:Math.min(300,rect.viewport-10),deltaX:0,deltaY:rect.y-100});
-    await delay(100);
-    rect=await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()`);
-  }
+  const rect=await evaluate(`(()=>{
+    const e=document.querySelector(${JSON.stringify(selector)});
+    if(!e || !e.getClientRects().length) return null;
+    const header=document.querySelector('.masthead');
+    const top=e.closest('.masthead,dialog') ? 0 : header.getBoundingClientRect().bottom;
+    const bounds=e.getBoundingClientRect();
+    if(bounds.top<top || bounds.bottom>innerHeight || e.closest('dialog')) e.scrollIntoView({block:'center',behavior:'instant'});
+    const r=e.getBoundingClientRect();
+    return {x:r.x,y:r.y,width:r.width,height:r.height};
+  })()`);
+  assert(rect,`Missing or hidden click target ${selector}`);
   const point={x:rect.x+Math.min(rect.width/2,40),y:rect.y+Math.min(rect.height/2,20),button:'left',clickCount:1};
   await send('Input.dispatchMouseEvent',{type:'mousePressed',...point});
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',...point});
@@ -238,6 +242,34 @@ async function key(key,code=key) {
   const virtualKey={ArrowDown:40,ArrowUp:38,ArrowLeft:37,ArrowRight:39,Enter:13,Escape:27,Tab:9,Home:36,End:35,' ':32}[key] || 0;
   await send('Input.dispatchKeyEvent',{type:key==='Enter' ? 'keyDown' : 'rawKeyDown',key,code,windowsVirtualKeyCode:virtualKey,...(key==='Enter' ? {text:'\r',unmodifiedText:'\r'} : {})});
   await send('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:virtualKey});
+}
+
+async function storageTab(name) {
+  const selector='#storage-tab-'+name;
+  await click(selector);
+  await until("document.querySelector('"+selector+"').getAttribute('aria-selected')==='true'");
+}
+async function closeTool() {
+  if(await evaluate("document.getElementById('tool-dialog').open")) {
+    await key('Escape');
+    await until("!document.getElementById('tool-dialog').open");
+  }
+}
+async function showView(name) {
+  await closeTool();
+  if(name==='failures' || name==='runway') {
+    const forecast=name==='runway';
+    if(forecast) await storageTab('overview');
+    const selector=forecast ? '#forecast-toggle' : '#failures-toggle';
+    if(!await evaluate("document.querySelector('"+selector+"').parentElement.open")) await click(selector);
+    else await evaluate("document.querySelector('"+selector+"').scrollIntoView()");
+    await until("document.querySelector('"+selector+"').parentElement.open");
+  } else {
+    await click('#plan-'+name);
+    if(['alerts','reports'].includes(name))
+      await until("document.querySelector('#tool-dialog[open] #"+name+"')");
+    else await until("document.querySelector('#plan-"+name+"').getAttribute('aria-pressed')==='true'");
+  }
 }
 
 const folderViewVisible="document.querySelector('#folders-content')?.getClientRects().length>0";
@@ -401,9 +433,10 @@ try {
   assert(!requests.some(r=>/\/api\/(folders|project-activity)/.test(r.url)),'Personal mode requested a folder');
   await screenshot('personal-dashboard',true);
   for(const page of ['queue','efficiency','failures','reports']) {
-    await click('#plan-'+page);
-    assert.doesNotMatch(await evaluate("document.querySelector('#planner-panel').innerText"),/Whole lab|Lab accounts|Lab queue|Lab job|Monthly lab|CryoSPARC/);
+    await showView(page);
+    assert.doesNotMatch(await evaluate("document.querySelector('#tool-dialog[open]')?.innerText || (document.querySelector('#planner-panel').innerText+document.querySelector('#history-failures').innerText)"),/Whole lab|Lab accounts|Lab queue|Lab job|Monthly lab|CryoSPARC/);
   }
+  await closeTool();
   await click('#plan-fit');
   await click('#open-settings');
   await until("document.querySelector('#settings-profile')");
@@ -444,6 +477,8 @@ try {
   assert.equal(rootDifference,'The folder map shows 3.0 GiB more.');
   assert.equal(requests.filter(r=>new URL(r.url).pathname==='/api/inventory').length,1,
     'The account comparison reuses the explorer request');
+  await click('#inventory-link');
+  await until("document.querySelector('#storage-tab-folders[aria-selected=true]') && document.querySelector('#inventory-link[aria-current]')");
   await evaluate("document.querySelector('#inventory-gaps-summary').focus()");
   await key('Enter');
   await until("document.querySelectorAll('#inventory-gap-list code').length===2");
@@ -464,8 +499,8 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('.scan-rings').length"),1);
   assert.equal(await evaluate("document.querySelector('#project-column').hidden"),true);
   assert.equal(await evaluate("document.querySelector('#folders-panel, #account-content, .account-sector, a[href=\"#account-sunburst\"]')"),null);
-  await click('#beegfs-link');
-  await until("location.hash==='#usage-panel' && document.querySelector('#usage-panel .bee-band')");
+  await click('#storage-link');
+  await until("location.hash==='#storage-panel' && document.querySelector('#storage-accounts .bee-band') && !document.getElementById('usage-panel').hidden");
   assert.equal(await evaluate("document.querySelectorAll('#usage-panel .bee-gauge').length"),3);
   assert.equal(await evaluate("document.querySelectorAll('#usage-panel .health-tile').length"),4);
   assert.equal(await evaluate("document.querySelector('#usage-panel .scan-rings, #usage-panel .scan-row, #usage-panel .scan-gaps')"),null);
@@ -494,8 +529,9 @@ try {
   await until("document.querySelectorAll('#bee-target-list tbody tr').length===13");
   await click('#bee-target-list-summary');
   await click('#health-targets-summary');
-  await click('#pool1-inventory');
-  await until("document.querySelector('#pool1-inventory').getAttribute('aria-pressed')==='true'");
+  // An old folder bookmark must switch a mounted All pools chart to Pool 1.
+  await evaluate("location.hash='#folders-panel'");
+  await until("location.hash==='#pool1-inventory' && document.querySelector('#storage-tab-folders[aria-selected=true]') && document.querySelector('#pool1-inventory[aria-pressed=true]')");
   assert.doesNotMatch(await evaluate("document.querySelector('.scan-totals').innerText"),/6.0 GiB/);
   assert.match(await evaluate("document.querySelector('.scan-gaps').textContent"),/51 inaccessible paths.*1 file with unverified placement/);
   assert.equal(await evaluate("document.querySelector('#inventory-gaps').open"),false);
@@ -538,15 +574,16 @@ try {
   await until("document.querySelector('.scan-crumbs strong')?.textContent==="+JSON.stringify(rootPath));
   await click('#open-settings');
   await until("document.querySelector('#show-inventory')");
-  assert.equal(await evaluate("document.querySelectorAll('.bee-settings input').length"),3);
+  assert.equal(await evaluate("document.querySelectorAll('.panel-order .order-row').length"),5);
   assert.equal(await evaluate("document.querySelector('#move-health-1, #move-pool-1')"),null);
   assert.equal(await evaluate("document.querySelector('#move-trends-1')"),null);
-  assert.equal(await evaluate("document.querySelectorAll('.storage-settings input').length"),2);
+  assert.equal(await evaluate("document.querySelectorAll('.storage-settings input').length"),6);
   assert.equal(await evaluate("document.querySelectorAll('.history-settings input').length"),2);
   assert.equal(await evaluate("document.querySelector('#move-efficiency-1')"),null);
   assert.equal(await evaluate("document.querySelector('#show-folders')"),null,'No empty explorer setting');
-  await click('#move-inventory-1');
-  assert.equal(await evaluate("document.querySelector('#show-inventory').closest('.order-row').previousElementSibling.querySelector('input').id"),'show-storage');
+  assert.equal(await evaluate("document.querySelector('#move-inventory-1, #move-storage-1')"),null);
+  await click('#move-usage--1');
+  assert.equal(await evaluate("document.querySelector('#show-inventory').closest('.order-row').previousElementSibling.querySelector('input').id"),'show-compute');
   await key('Escape');
   await until("!document.querySelector('#settings').open");
   assert(!requests.some(r=>/\/api\/(folders|project-activity|inventory\/pool1)/.test(r.url)),
@@ -557,7 +594,7 @@ try {
   assert.match(await evaluate("document.querySelector('#inventory-details').textContent"),/328 regular files/);
   assert.match(await evaluate("document.querySelector('.scan-rings').getAttribute('aria-label')"),/^Pool 1/);
   assert.equal(await evaluate("document.querySelector('#folders-content')"),null);
-  assert.equal(await evaluate("document.querySelector('#usage-panel').hidden"),false);
+  assert.equal(await evaluate("document.querySelector('#storage-folders').hidden"),false);
   await click('#pool1-update');
   await until("!document.querySelector('#pool1-confirm').hidden");
   await click('#pool1-dismiss');
@@ -567,7 +604,12 @@ try {
   for(const width of [320,390,601,768,1024,1241,1440]) {
     await viewport(width,900);
     assert.equal(await evaluate("document.querySelector('#inventory-panel').scrollWidth<=document.querySelector('#inventory-panel').clientWidth"),true);
-    assert.equal(await evaluate("['#usage-panel','.bee-capacity','#usage-accounts','#usage-distribution','.masthead'].every(sel=>{const e=document.querySelector(sel);return e.scrollWidth<=e.clientWidth})"),true,'BeeGFS fits '+width+'px');
+    for(const [view,selectors] of [['overview',['#usage-panel','.bee-capacity']],['accounts',['#usage-accounts','#usage-distribution']],['folders',['#inventory-panel']]]) {
+      await storageTab(view);
+      const parts=JSON.stringify(['#storage-panel','.masthead',...selectors]);
+      assert.equal(await evaluate(parts+".every(sel=>{const e=document.querySelector(sel);return e.clientWidth>0 && e.scrollWidth<=e.clientWidth+1})"),true,view+' fits '+width+'px');
+    }
+    assert.equal(await evaluate("document.querySelector('#pool1-inventory').getAttribute('aria-pressed')"),'true');
   }
   await click('#inventory-files');
   await until("document.querySelector('.scan-row-name strong')?.textContent==='0-new'");
@@ -664,7 +706,7 @@ try {
   for(let i=0;i<6;i++) accounts.rows.push({id:310+i,name:i===0 ? 'member_with_a_long_username' : 'member'+i,
     used_bytes:i===5 ? String(1024n**4n) : '0',delta:'0'});
   await send('Page.navigate',{url:url+'/?accounts#account-sunburst'});
-  await until("location.hash==='#usage-panel' && document.querySelector('#usage-show-all') && !document.querySelector('#usage-panel').hidden");
+  await until("location.hash==='#usage-breakdown' && document.querySelector('#usage-show-all') && !document.querySelector('#storage-accounts').hidden");
   assert.equal(await evaluate(reportedRows),6);
   assert.equal(await evaluate("document.querySelector('#usage-accounts .usage-share').textContent"),'50.0%',
     'Shares include reported owners beyond the first six');
@@ -712,10 +754,17 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('.masthead nav a:is([href=\"#compute-panel\"],[href=\"#planner-panel\"])').length"),1);
   assert.equal(await evaluate("['compute-panel','fit-planner'].every(id=>document.getElementById(id).offsetWidth>0)"),true);
   assert.equal(await evaluate("document.querySelectorAll('main > #trends-panel, main > #storage-panel').length"),1);
+  assert.equal(await evaluate("document.querySelectorAll('main > .panel').length"),5);
+  assert.equal(await evaluate("document.querySelectorAll('#planner-options button').length"),4);
+  assert.equal(await evaluate("document.querySelectorAll('#storage-views [role=tab]').length"),4);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#overview a')].slice(-2).map(a=>a.hash)"),['#pool-panel','#my-storage']);
+  await storageTab('locations');
   assert.equal(await evaluate("document.querySelectorAll('#storage-panel #storage-content .storage-source').length >= 5"),true);
   assert.equal(await evaluate("document.querySelectorAll('#storage-panel #trends-fs-home').length"),1);
   assert.equal(await evaluate("document.querySelectorAll('#storage-panel .trend-source[aria-pressed=true]').length"),1);
   assert.equal(await evaluate("document.querySelector('#beegfs-health-status').textContent"),'Healthy checks');
+  await storageTab('overview');
+  await evaluate('scrollTo(0,0)');
   await screenshot('dashboard-desktop');
   await screenshot('dashboard-full',true);
   await checkContrast();
@@ -734,17 +783,19 @@ try {
   assert.equal(await evaluate(reportedRows),2);
   assert.equal(await evaluate("document.querySelector('#usage-accounts .usage-totals strong').textContent"),'3.0 TiB');
   assert.match(await evaluate("document.querySelector('#usage-comparison').textContent"),/\b(more|less|equal)\b/i);
-  await evaluate("document.querySelector('#usage-panel').scrollIntoView()");
+  await storageTab('accounts');
+  await evaluate("document.querySelector('#storage-panel').scrollIntoView()");
   await screenshot('pool1-accounts');
   for(const width of [1024,768,320]) {
     await viewport(width,900);
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'),true,`Account table overflows at ${width}px`);
   }
   await viewport(1440,900);
+  await storageTab('folders');
   await until(folderViewVisible);
   assert.equal(scanRequested(),false,'Reading the account table must not initiate a scan');
   await click('#planner-link');
-  await until("Math.abs(document.getElementById('planner-panel').getBoundingClientRect().top)<24");
+  await until("Math.abs(document.getElementById('planner-panel').getBoundingClientRect().top-document.querySelector('.masthead').getBoundingClientRect().bottom)<24");
   await screenshot('availability-and-fit');
   await evaluate("document.querySelector('[data-fit-kind=model][value=h200]').focus()");
   await key('Enter');
@@ -759,11 +810,11 @@ try {
   await click('#plan-queue');
   assert.equal(await evaluate("document.getElementById('compute-panel').offsetWidth"),0);
   await click('#metric-cpus-available');
-  await until("document.getElementById('plan-fit').getAttribute('aria-pressed')==='true' && Math.abs(document.getElementById('planner-panel').getBoundingClientRect().top)<24");
+  await until("document.getElementById('plan-fit').getAttribute('aria-pressed')==='true' && Math.abs(document.getElementById('planner-panel').getBoundingClientRect().top-document.querySelector('.masthead').getBoundingClientRect().bottom)<24");
   assert.equal(await evaluate("document.getElementById('fit-model').value"),'h200','Returning from Queue waits keeps the request');
   await viewport(320,900);
   await click('#metric-gpus-available');
-  await until("Math.abs(document.getElementById('planner-panel').getBoundingClientRect().top)<24");
+  await until("Math.abs(document.getElementById('planner-panel').getBoundingClientRect().top-document.querySelector('.masthead').getBoundingClientRect().bottom)<24");
   await click('#jump-fit');
   assert.equal(await evaluate('document.activeElement.id'),'fit-gpu');
   await viewport(1440,900);
@@ -821,6 +872,7 @@ try {
   assert.equal(await evaluate("document.querySelector('.gpu-ceilings').textContent.includes('L40S 22')"),true);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('#compute-policy tbody tr')[1].cells].map(cell=>cell.textContent)"),
     ['L40S','22','26','22']);
+  await storageTab('locations');
   await click('#trends-fs-beegfs');
   assert.match(await evaluate("document.querySelector('#storage-selection .trend-note').textContent"),/all BeeGFS users/);
   await click('#trends-fs-home');
@@ -851,6 +903,7 @@ try {
   await until("document.querySelector('#policy-freshness') && !document.querySelector('#gpu-combined')");
   assert.match(await evaluate("document.getElementById('fit-policy').innerText"),/Policy unverified/);
   assert.equal(await evaluate("document.querySelector('#scratch-estimate')"),null);
+  await storageTab('accounts');
   await click('#trends-pool-1');
   await until("document.querySelector('#trends-pool-1[aria-pressed=true]')");
   assert.equal(await evaluate("document.querySelector('#storage-selection .storage-path')"),null,
@@ -1163,6 +1216,7 @@ try {
         'The daily table contains measured dates only');
     };
     await click('#refresh');
+    await storageTab('accounts');
     await until("document.querySelectorAll('#trends-days tbody tr').length===7 && /16(?:[.,]0)?\\s*GiB/.test(document.getElementById('trends-current')?.textContent || '')");
     assert.equal(await evaluate("document.getElementById('trends-7d').getAttribute('aria-pressed')"),'true');
     assert.equal(await evaluate("document.getElementById('trends-you').getAttribute('aria-pressed')"),'true');
@@ -1206,6 +1260,7 @@ try {
     await until("/cached/i.test(document.getElementById('trends-stamp').textContent)");
     await verifyTrend(16,8,7);
 
+    await storageTab('locations');
     await selectTrend('fs-scratch');
     await verifyTrend(26,8,6);
     await evaluate("document.getElementById('trends-cursor').focus()");
@@ -1231,6 +1286,7 @@ try {
     fixture=freshFixture(baseline);
     await click('#refresh');
     await until("document.getElementById('connection').textContent==='Sources current'");
+    await storageTab('accounts');
     await selectTrend('pool-1');
     await selectTrend('you');
     await selectTrend('7d');
@@ -1298,7 +1354,8 @@ try {
     assert.equal(await size('lab-total-pool-2'),1020*gib,'Former members remain included in reported storage totals');
     assert.equal(await evaluate("document.getElementById('lab-table').textContent.includes('Former One') || document.getElementById('lab-table').textContent.includes('former1')"),false,
       'A storage-only former member must not appear in the current lab table');
-    for(const id of ['jobs-account','history-account']) {
+    await storageTab('accounts');
+    for(const id of ['jobs-account','history-account','header-account']) {
       assert.equal(await evaluate(`Array.from(document.getElementById('${id}').options).some(option=>option.value==='former1' || option.textContent.includes('Former One'))`),false,
         'Former members are excluded from '+id);
     }
@@ -1307,10 +1364,27 @@ try {
     assert.equal(await number('history-gpu-total'),labHours,'Stale nonzero former history must not enter the whole-lab chart');
     assert.equal(await evaluate("Boolean(document.querySelector('#trends-owner option[value=\"member-505\"]'))"),true,
       'Storage selection retains the former member by numeric UID');
+    await click('#usage-owner-101');
+    assert.equal(await evaluate("document.getElementById('trends-owner').value"),'member-101');
+    assert.equal(await evaluate("document.getElementById('header-account').value"),'');
+    assert.equal(await size('trends-current'),10*gib);
     await click('#trends-pool-1');
     await evaluate("(()=>{const owner=document.getElementById('trends-owner');owner.value='member-505';owner.dispatchEvent(new Event('change',{bubbles:true}));})()");
     await until("document.getElementById('trends-owner').value==='member-505' && document.getElementById('trends-pool-2').getAttribute('aria-pressed')==='true'");
     assert.equal(await size('trends-current'),20*gib,'The former member opens its only reported storage pool');
+    await click('#overview a[href="#pool-panel"]');
+    await until("!document.getElementById('usage-panel').hidden && document.querySelector('#storage-link[aria-current]')");
+    await click('#overview a[href="#my-storage"]');
+    await until("document.getElementById('trends-owner').value==='member-101' && document.querySelector('#trends-pool-1[aria-pressed=true]')");
+    assert.equal(await size('trends-current'),10*gib);
+    assert.equal(await evaluate("document.getElementById('header-account').value"),'');
+    await evaluate("document.getElementById('storage-tab-accounts').focus()");
+    await key('End');
+    assert.equal(await evaluate('document.activeElement.id'),'storage-tab-locations');
+    await key('Home');
+    assert.equal(await evaluate('document.activeElement.id'),'storage-tab-overview');
+    await key('ArrowRight');
+    assert.equal(await evaluate('document.activeElement.id'),'storage-tab-accounts');
     assert.equal(await number('history-gpu-total'),labHours,'Storage-only selection must leave current-member compute history unchanged');
     await selectLab('all');
     assert.equal(await evaluate("document.getElementById('jobs-member-demo1').textContent.includes('Demo1 running fixture')"),true);
@@ -1330,6 +1404,7 @@ try {
     assert(selectedJobs.includes('Demo1 running fixture') && selectedJobs.includes('Demo1 pending fixture'));
     assert(!selectedJobs.includes(unsafeJobName) && !selectedJobs.includes('CryoSPARC refinement'),'Member selection isolates its jobs');
     assert.equal(await number('history-gpu-total'),calendar.gpu*3);
+    assert.equal(await evaluate("document.getElementById('header-account').value"),'demo1');
     assert.equal(await size('trends-current'),30*gib,'Member selection uses its saved Pool 1 series');
     await selectLab('member-demo2');
     assert.equal(await number('history-gpu-total'),0,'A successful account history with no records is zero usage');
@@ -1341,6 +1416,9 @@ try {
     assert.equal(await size('trends-current'),400*gib,'Reselecting an account returns to its reported pool');
     await selectLab('all');
     assert.equal(await number('history-gpu-total'),labHours,'All members restores the lab history');
+    await evaluate("(()=>{const picker=document.getElementById('header-account');picker.value='demo2';picker.dispatchEvent(new Event('change'));})()");
+    assert.deepEqual(await evaluate("['jobs-account','history-account'].map(id=>document.getElementById(id).value)"),['demo2','demo2']);
+    await selectLab('all');
     assert.equal(await evaluate("document.getElementById('jobs-content').innerText.includes('Demo1 running fixture') && document.getElementById('jobs-content').innerText.includes('CryoSPARC refinement')"),true);
     await viewport(320,900);
     assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'Lab dashboard overflows at 320px');
@@ -1356,19 +1434,15 @@ try {
       assert.equal(await evaluate("document.querySelector('a[href=\"#planner-panel\"]')!==null"),true);
       assert.equal(await evaluate("document.getElementById('sampling-enabled').checked"),false);
       assert.deepEqual(mockedSampling,[]);
-      const plan=async view=>{
-        await click('#plan-'+view);
-        await until(`document.getElementById('plan-${view}').getAttribute('aria-pressed')==='true'`);
-      };
-      await plan('failures');
+      await showView('failures');
       assert.equal(await evaluate("document.getElementById('failures-total').textContent"),'—');
-      await plan('queue');
+      await showView('queue');
       assert.match(await evaluate("document.getElementById('queue-history').textContent"),/unavailable/i);
-      await plan('efficiency');
+      await showView('efficiency');
       assert.match(await evaluate("document.getElementById('balance').textContent"),/unavailable/);
       await click('#efficiency-all');
       assert.equal(await evaluate("document.getElementById('efficiency-completed').textContent"),'—');
-      await plan('failures');
+      await showView('failures');
       const bucket=(account,gpus,n,seconds)=>({account,partition:'gpu',model:'a100',gpus,
         started:n,waits:[[seconds,n]],submission_waits:[[seconds+120,n]],efficiency:{
           completed:n,cpu_jobs:n,cpu_seconds:n*25,cpu_allocated_seconds:n*100,
@@ -1472,6 +1546,21 @@ try {
       assert.match(await evaluate("document.getElementById('job-cryosparc-201-main-eligible').textContent"),/not established/i);
       await click('#job-personal-101-main-toggle');
       assert.match(await evaluate("document.getElementById('jobs-personal').innerText"),/64.0 GiB RAM/);
+      assert.equal(await evaluate("document.querySelector('#job-personal-100-main-fit,#job-cryosparc-201-main-fit')"),null,
+        'Running and incomplete job requests cannot be checked as single-node requests');
+      const savedRequests=()=>evaluate("Object.fromEntries(Object.entries(localStorage).filter(([k])=>k.startsWith('frce-fit-v1-')))");
+      const savedRequest=await savedRequests();
+      await click('#job-personal-101-main-fit');
+      await until("document.activeElement.id==='fit-job' && document.querySelector('#plan-fit[aria-pressed=true]')");
+      assert.match(await evaluate("document.getElementById('fit-job').textContent"),/job #101/);
+      assert.deepEqual(await evaluate("['partition','model','gpus','cpus','memory'].map(k=>document.getElementById('fit-'+k).value)"),
+        ['gpu','a100','2','4','64']);
+      assert.match(await evaluate("document.getElementById('fit-nodes')?.textContent"),/balancefixture/);
+      await screenshot('queued-job-fit');
+      await evaluate("document.getElementById('fit-cpus').value='3';document.getElementById('fit-cpus').dispatchEvent(new Event('input'))");
+      assert.deepEqual(await savedRequests(),savedRequest);
+      await click('#fit-restore');
+      assert.equal(await evaluate("document.getElementById('fit-job')"),null);
       await click('#job-personal-101-main-compare');
       await until("document.getElementById('queue-gpus')?.value==='2'");
       assert.deepEqual(await evaluate("['account','partition','model','gpus'].map(k=>document.getElementById('queue-'+k).value)"),['','gpu','a100','2']);
@@ -1492,7 +1581,7 @@ try {
       assert.equal(await evaluate("document.querySelector('#queue-coverage').textContent.includes('1 of 1')"),true);
       assert.equal(await choose('queue-model','a100'),'a100');
       assert.equal(await choose('queue-partition','gpu'),'gpu');
-      await plan('efficiency');
+      await showView('efficiency');
       assert.equal(await number('efficiency-completed'),5,'Exclude stale, former accounts');
       assert.match(await evaluate("document.getElementById('efficiency-cpu').innerText"),/25%/);
       assert.match(await evaluate("document.getElementById('efficiency-memory').innerText"),/50%/);
@@ -1516,10 +1605,10 @@ try {
       assert.match(await evaluate("document.querySelector('#balance-examples').textContent"),/balancefixture/);
       await click('#efficiency-history');
       computeFixture.own.rows[0]=priorJob;
-      await plan('fit');
+      await showView('fit');
       await evaluate("(()=>{const e=document.getElementById('fit-preset'); e.value='large'; e.dispatchEvent(new Event('change'));})()");
       assert.deepEqual(await evaluate("['gpus','cpus','memory'].map(k=>document.getElementById('fit-'+k).value)"),['4','32','256']);
-      await plan('availability');
+      await showView('availability');
       assert.equal(await evaluate("document.querySelectorAll('.gpu-cell').length"),168);
       assert.equal(await evaluate("document.querySelectorAll('.gpu-cell.heat-missing').length"),166);
       assert.match(await evaluate("document.getElementById('gpu-hour-0').getAttribute('aria-label')"),/0[.]0 available/);
@@ -1534,15 +1623,16 @@ try {
       }
       assert.deepEqual(mockedSampling,[{enabled:true},{enabled:false}]);
       assert.equal(await evaluate("document.getElementById('gpu-history-model').value"),'l40s');
-      await plan('runway');
+      await showView('runway');
       assert.equal(await evaluate("document.getElementById('runway-pool-1').dataset.state"),'growing');
-      await plan('reports');
+      await showView('reports');
       assert.equal(await evaluate("document.querySelector('#report-failures').textContent"),'—','Legacy rolling totals cannot supply a month');
       for(const [index,reading] of [fixture.sections.history.data,...readings].entries()) {
         for(const day of reading.days) day.failures={};
         reading.days.at(-1).failures={TIMEOUT:index+1};
       }
-      await click('#refresh');
+      // Exercise a background update with the modal open.
+      await evaluate("document.getElementById('refresh').click()");
       await until("document.getElementById('report-failures')?.textContent==='10'");
       const month=fixture.sections.history.data.end.slice(0,7);
       const gpuHours=fixture.sections.history.data.days.filter(day=>day.date.startsWith(month))
@@ -1554,7 +1644,7 @@ try {
       const previous=await evaluate("document.querySelector('#report-month').options[1].value");
       await choose('report-month',previous);
       assert.equal(await number('report-failures'),0);
-      await plan('alerts');
+      await showView('alerts');
       assert.equal(await evaluate("document.querySelectorAll('#alert-rules input:checked').length"),0);
       await evaluate("document.getElementById('alert-pool').focus()");
       await key(' ','Space');
@@ -1562,7 +1652,7 @@ try {
       await click('#alert-save');
       await until("document.querySelectorAll('#alert-events li').length===1");
       assert.match(await evaluate("document.querySelector('#open-alerts').textContent"),/Pool 1/);
-      await plan('reports');
+      await showView('reports');
       assert.equal(await evaluate("document.querySelector('#report-month').value"),previous);
       await choose('report-month',month);
       // Capture the actual Blob and link without saving a report in the user's Downloads folder.
@@ -1579,8 +1669,26 @@ try {
       assert.equal(download.filename,`frce-lab-${month}.csv`);
       assert.match(download.content,/compute_total/);
       assert.doesNotMatch(download.content,/\/mnt\/|\/home\/|Demo1 running|onerror/);
+      // Emulate the print lifecycle without opening a system dialog.
+      await send('Emulation.setEmulatedMedia',{media:'print'});
+      try {
+        assert.deepEqual(await evaluate(`(()=>{
+          const saved=window.print;
+          let contents;
+          try {
+            window.print=()=>{contents=['main','.masthead','#tool-dialog','#report-body','#report-compute','#report-storage','#report-individual']
+              .map(selector=>!!document.querySelector(selector)?.getClientRects().length)};
+            document.getElementById('report-print').click();
+            window.dispatchEvent(new Event('afterprint'));
+            return [...contents,!!document.querySelector('#reports #report-body')];
+          } finally { window.print=saved; }
+        })()`),[false,false,false,true,true,true,false,true],'Print only the report, then restore the dialog');
+      } finally {await send('Emulation.setEmulatedMedia',{media:'screen'});}
+      await closeTool();
+      assert.equal(await evaluate('document.activeElement.id'),'plan-reports');
       await click('#open-alerts');
-      await until("document.getElementById('plan-alerts').getAttribute('aria-pressed')==='true'");
+      await until("document.querySelector('#tool-dialog[open] #alerts')");
+      assert.equal(await evaluate("document.getElementById('alert-count').textContent"),'1');
       await click('#alert-clear');
       await until("!document.getElementById('open-alerts')");
       await click('#alert-save');
@@ -1591,7 +1699,7 @@ try {
       for(const width of [320,768,1024,1440]) {
         await viewport(width,900);
         for(const view of ['availability','runway','failures','queue','efficiency','alerts','reports','fit']) {
-          await plan(view);
+          await showView(view);
           assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth && document.getElementById('planner-panel').scrollWidth<=document.getElementById('planner-panel').clientWidth"),true,
             `Planner ${view} overflow at ${width}px`);
         }
@@ -1603,15 +1711,15 @@ try {
       fixture.sections.beegfs.data.checks.storage_targets.state='error';
       await click('#refresh');
       await until("/cached/i.test(document.getElementById('fit-stamp').textContent)");
-      await plan('runway');
+      await showView('runway');
       assert.equal(await evaluate("document.getElementById('runway-pool-1').dataset.state"),'cached');
-      await plan('failures');
+      await showView('failures');
       assert.equal(await number('failures-total'),17);
-      await plan('queue');
+      await showView('queue');
       assert.match(await evaluate("document.getElementById('queue-stamp').textContent"),/cached/i);
       assert.equal(await evaluate("document.getElementById('queue-gpus').value"),'4');
       assert.equal(await evaluate("document.getElementById('queue-median').textContent"),'7m 0s');
-      await plan('efficiency');
+      await showView('efficiency');
       assert.match(await evaluate("document.getElementById('balance-stamp').textContent"),/cached/i);
       assert.equal(await number('balance-limited'),4);
       await click('#efficiency-all');
@@ -1621,7 +1729,7 @@ try {
       fixture.sections.planning.collection_state='ok';
       nodes.state='ok';
       fixture.sections.beegfs.data.checks.storage_targets.state='ok';
-      await plan('fit');
+      await showView('fit');
     }
     // The cluster queue is synthetic, aggregated, and independent of lab selection.
     {
@@ -1762,7 +1870,9 @@ try {
     await until("document.querySelector('#project-content .folder-link')");
     assert.equal(await evaluate("document.getElementById('jobs-member-demo1')"),null,'Restoring the owner-only fixture removes lab member details');
   }
+  await storageTab('accounts');
   assert.match(await evaluate("document.querySelector('#usage-accounts').innerText"),/3.0 TiB[\s\S]*2 of 3[\s\S]*\+1.0 GiB[\s\S]*CryoSPARC[\s\S]*—/);
+  await storageTab('folders');
   assert.match(await evaluate("document.querySelector('#project-content').innerText"),/Partial[\s\S]*1.0 GiB/);
   assert.equal(await evaluate("document.querySelector('#project-content').innerText.includes('+1.0 GiB')"),false);
   assert.equal(await evaluate("document.querySelector('#project-content .folder-link').textContent"),'projects/alpha/J1');
@@ -1776,15 +1886,17 @@ try {
   await until("document.querySelector('#project-content .folder-link')?.textContent==='projects/alpha'");
   assert.equal(requests.some(r=>r.url.endsWith('/api/folders/scan')),false);
   assert.equal(await evaluate("document.querySelector('#usage-accounts .usage-totals strong').textContent"),'3.0 TiB');
+  await storageTab('accounts');
   await click('#usage-scopes summary');
   await until("document.querySelector('#usage-scopes').open");
   assert.match(await evaluate("document.querySelector('#account-owner-reconciliation').textContent"),
     /Mapped to reported owners 1.0 TiB.*other owners 1.0 TiB.*owner unknown 1.0 TiB.*subset.*saved path data/);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('#usage-accounts .usage-share')].map(s=>s.textContent)"),
     ['66.7%','33.3%'],'Only reported accounts contribute to the subtotal');
-  await evaluate("location.hash='#usage-panel'");
+  await evaluate("location.hash='#storage-accounts'");
   await send('Page.reload');
-  await until("document.querySelector('#usage-accounts tbody tr') && Math.abs(document.querySelector('#usage-panel').getBoundingClientRect().top)<12");
+  await until("document.querySelector('#usage-accounts tbody tr') && !document.querySelector('#storage-accounts').hidden && document.querySelector('#storage-panel').getBoundingClientRect().top<innerHeight");
+  await storageTab('folders');
   await click('#project-level-2');
   await until("document.querySelector('#project-content .folder-link')?.textContent==='projects/alpha'");
   await click('#project-content .folder-link');
@@ -2150,6 +2262,7 @@ try {
   await until("document.querySelector('#compute-content').textContent.includes('No Slurm reading')");
   assert.equal(await evaluate("document.querySelector('#gpu-combined')===null"),true);
   assert.match(await evaluate("document.querySelector('#hardware-inventory-summary').textContent"),/incomplete/);
+  await storageTab('locations');
   await click('#trends-fs-scratch');
   assert.match(await evaluate("document.querySelector('#storage-panel').textContent"),/5 TB per user/);
   assert.match(await evaluate("document.querySelector('#metric-cpus-available .metric-value').textContent"),/—/);
@@ -2185,6 +2298,7 @@ try {
   assert.equal(await evaluate("document.querySelector('#auto-refresh').checked"),false);
   await delay(150);
   await click('#partition-picker-summary');
+  await storageTab('overview');
   await click('#health-targets-summary');
   const focus=await evaluate('document.activeElement.id'), scroll=await evaluate('scrollY');
   const posts=requests.filter(r=>r.method==='POST').length;
@@ -2289,7 +2403,7 @@ try {
     await until("document.getElementById('cluster-partition')");
     assert.deepEqual(await evaluate("['accounts-panel','lab-panel','cluster-panel','account-views'].map(id=>!!document.getElementById(id).getClientRects().length)"),visible,
       'Account layout with hidden '+hidden.join(',')+' and bookmark '+hash);
-    if(hash) await until("Math.abs(document.getElementById('accounts-panel').getBoundingClientRect().top)<24");
+    if(hash) await until("Math.abs(document.getElementById('accounts-panel').getBoundingClientRect().top-document.querySelector('.masthead').getBoundingClientRect().bottom)<24");
     if(hash==='#cluster-panel' && !hidden.length) {
       await click('.masthead a[href="#accounts-panel"]');
       await until("location.hash==='#accounts-panel' && !document.getElementById('cluster-panel').hidden");
@@ -2310,7 +2424,7 @@ try {
     await until("document.getElementById('gpu-model')");
     assert.deepEqual(await evaluate("['planner-panel','compute-panel','planner-fit','planner-options'].map(id=>!!document.getElementById(id).getClientRects().length)"),
       visible,'Planner layout with hidden '+hidden.join(',')+' and bookmark '+bookmark);
-    if(bookmark) await until("Math.abs(document.getElementById('planner-panel').getBoundingClientRect().top)<24");
+    if(bookmark) await until("Math.abs(document.getElementById('planner-panel').getBoundingClientRect().top-document.querySelector('.masthead').getBoundingClientRect().bottom)<24");
     if(bookmark.endsWith('queue#planner-panel')) assert.equal(await evaluate("document.getElementById('plan-queue').getAttribute('aria-pressed')"),'true');
   }
   // Existing per-chart preferences remain independent after the panels merge.
@@ -2324,21 +2438,72 @@ try {
     await send('Page.navigate',{url:url+'/?layout='+hidden.join('-')+(hash ? '-bookmark' : '')+hash});
     await until("document.querySelector('#le-workload')");
     assert.deepEqual(await evaluate("['history-panel','allocation-panel','efficiency-panel'].map(id=>!!document.getElementById(id).getClientRects().length)"),visible);
-    if(hash) await until("Math.abs(document.getElementById('history-panel').getBoundingClientRect().top)<24");
+    if(hash) {
+      // A short final pair of sections may fit before the heading reaches the header.
+      await until("document.querySelector('.masthead nav a[href=\"#history-panel\"][aria-current]')");
+      assert.equal(await evaluate(`(()=>{
+        const rect=document.getElementById('history-panel').getBoundingClientRect();
+        const header=document.querySelector('.masthead').getBoundingClientRect().bottom;
+        return rect.top>=header && (rect.top-header<24 ||
+          rect.bottom<=innerHeight && scrollY+innerHeight>=document.documentElement.scrollHeight-2);
+      })()`),true,'The target is below the header and aligned or fully visible at the bottom');
+    }
   }
+  // Older bookmarks reveal the appropriate child, even if the layout hid it.
+  const allStorage=['health','pool','usage','inventory','folders','storage','trends'];
+  const hiddenBefore=structuredClone(fixture.preferences.hidden);
+  for(const [hidden,hash,selected] of [
+    [allStorage,'',null],
+    [allStorage,'#my-storage','accounts'],
+    [allStorage,'#pool-panel','overview'],
+    [allStorage,'#health-panel','overview'],
+    [allStorage,'#trends-panel','accounts'],
+    [allStorage,'#storage-locations','locations'],
+    [allStorage,'#folders-panel','folders'],
+    [['health','pool'],'','accounts'],
+    [['health','pool','usage','trends'],'','folders'],
+    [['health','pool','usage','trends','folders'],'','locations']
+  ]) {
+    fixture.preferences.hidden=hidden;
+    await send('Page.navigate',{url:url+'/?storage-layout='+hidden.join('-')+'&view='+hash.slice(1)+hash});
+    await until("document.getElementById('gpu-model')");
+    assert.equal(await evaluate("document.getElementById('storage-panel').hidden"),!selected);
+    assert.equal(await evaluate("document.querySelector('#storage-views [aria-selected=true]')?.id ?? null"),
+      selected ? 'storage-tab-'+selected : null,'Storage bookmark '+hash+' with hidden '+hidden.join(','));
+    if(hash) assert.equal(await evaluate("!!document.querySelector(location.hash).getClientRects().length"),true);
+  }
+  fixture.preferences.hidden=hiddenBefore;
+  for(const [view,target] of [['runway','#storage-forecast[open]'],['failures','#history-failures[open]'],
+    ['alerts','#tool-dialog[open] #alerts'],['reports','#tool-dialog[open] #reports']]) {
+    await send('Page.navigate',{url:url+'/?planner='+view+'#planner-panel'});
+    await until("document.querySelector('"+target+"')?.offsetHeight>0");
+    assert.equal(await evaluate("new URLSearchParams(location.search).has('planner')"),false);
+    await closeTool();
+  }
+  await click('#open-settings');
+  await until("document.querySelector('#settings-monitor')");
+  await click('#settings-monitor');
+  await click('#settings-alerts');
+  await until("document.querySelector('#tool-dialog[open] #alerts')");
+  await closeTool();
+  await click('#open-settings');
+  await until("document.querySelector('#settings-monitor')");
+  await click('#settings-monitor');
+  await click('#settings-sampling');
+  await until("document.activeElement.id==='sampling-enabled' && document.querySelector('#plan-availability[aria-pressed=true]')");
   const unexpectedErrors=errors.filter(error=>!error.includes('net::ERR_CONNECTION_REFUSED'));
   assert.deepEqual(unexpectedErrors,[],'Only the deliberate offline fixture may produce network errors');
   const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,usageRenderMs,folderSummaryMs,
     fixtures:['first launch','personal profile','optional team, folder and shares','policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return','background opt-in and due continuation','background stop while waiting and running','hidden-tab authentication race','stop during continuation authentication','verified and cached background measurements','saved owner reconciliation','personal and CryoSPARC job rows','job GPU devices and folder provenance','literal unsafe job names and paths','keyboard job state filters','empty versus unavailable job readings','job readings without node availability','cached and legacy job readings','responsive jobs layout'],
     historyFixtures:['92 consecutive personal days','three-month and shorter-range hour totals','weekly and daily buckets','one accessible shared date cursor','keyboard date and synchronized resource detail','cached history after failed refresh','unavailable history remains unknown','successful zero-hour reading','narrow weekly and daily graphics'],
     beegfsFixtures:['shared free rings','target map keyboard controls','full quota details','account shares',
-      'scan gaps','single inventory request','root comparison through folder and pool changes','no implicit scan','grouped settings'],
+      'four storage views','sticky links and account selector','hidden tabs and legacy bookmarks','scan gaps','single inventory request','root comparison through folder and pool changes','no implicit scan','grouped settings'],
     storageHistoryFixtures:['seven Eastern calendar dates and older reading','range-specific first-to-last growth','independent owner and pool scopes','decreasing service usage','network shares','calendar cursor through missing day','cached source retains measured values','missing series stays unknown','320px storage history'],
     labFixtures:['isolated membership','nonduplicated lab compute and quota totals','independent lab history ranges','keyboard member selection','member jobs and history and storage','zero history versus missing member quota','former storage included without stale compute history','former UID selects its reported pool','all-member reset','responsive recovery'],
     clusterFixtures:['synthetic users only','aggregation across partitions','descending CPU sort','search independent totals','partition allocation and pending totals','lab filter independence','no job details in aggregate queue','cached failure and unknown first reading','recovery and 320px layout','account share by roster and selection','keyboard scope switching','saved visibility and account bookmarks'],
     plannerFixtures:['availability and job fit','CPU-only and GPU shortcuts','saved layout and bookmarks','presets and saved settings','keyboard GPU heatmap','observed zero and gaps','model filter','session opt-in and off','storage growth and cached readings','current lab failures by end time','missing reports','responsive layouts'],
-    queueEfficiencyFixtures:['pending ages','held request','RAM request','median and 90th percentile','eligibility vs submission','filter persistence','current member coverage','CPU and memory ratios','GPU telemetry gap','cached and absent planning history'],
-    alertReportFixtures:['opt-in and disable','keyboard activation','threshold and banner','deduplication after clearing','legacy daily gaps','CSV download','monthly totals','storage-only former accounts','month selection'],
+    queueEfficiencyFixtures:['queued job fit preview and saved request restoration','pending ages','held request','RAM request','median and 90th percentile','eligibility vs submission','filter persistence','current member coverage','CPU and memory ratios','GPU telemetry gap','cached and absent planning history'],
+    alertReportFixtures:['header dialogs','print layout and focus return','opt-in and disable','keyboard activation','threshold and banner','deduplication after clearing','legacy daily gaps','CSV download','monthly totals','storage-only former accounts','month selection'],
     requestFixtures:['per-account capacity','RAM limits below a share threshold','threshold changes','full CPU request','running vs completed','stale node inventory'],
     performance:performanceMetrics.metrics.filter(m=>['TaskDuration','ScriptDuration','LayoutDuration','JSHeapUsedSize'].includes(m.name))};
   await fs.writeFile(path.join(results,'browser-results.json'),JSON.stringify(report,null,2)+'\n');

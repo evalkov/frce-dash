@@ -97,7 +97,12 @@ function updateInbox() {
   if(latest) banner.append(el('button',{id:'open-alerts',type:'button'},
     el('strong',{},events.length===1 ? '1 alert' : events.length+' alerts'),
     el('span',{},latest.title,' · ',latest.message,' · ',observedTime(latest.at)),'View alerts →'));
-  byId('plan-alerts').textContent='Alerts'+(events.length ? ' ('+events.length+')' : '');
+  const count=byId('alert-count');
+  count.hidden=!events.length;
+  count.textContent=events.length || '';
+  const label=events.length ? 'Alerts ('+events.length+')' : 'Alerts';
+  byId('plan-alerts').title=label;
+  byId('plan-alerts').setAttribute('aria-label',label);
   if(root) fillInbox();
 }
 
@@ -202,8 +207,8 @@ export function renderAlerts() {
       form.elements.namedItem('end').setCustomValidity('');
       root.querySelector('#alert-feedback').textContent='Unsaved changes';
     }});
-    root=el('section',{id:'alerts','aria-labelledby':'alerts-title'},
-      el('div',{class:'alert-intro'},el('h3',{id:'alerts-title'},'Local alerts'),
+    root=el('section',{id:'alerts','aria-labelledby':'tool-title'},
+      el('div',{class:'alert-intro'},
         el('p',{class:'help'},'Checks run while this dashboard is visible. Rules and the last 20 alerts stay in this browser at this address.'),
         el('p',{id:'alert-temporary',class:'help warning-text',hidden:true},'Browser storage unavailable. Changes will only last in this tab.')),
       el('div',{class:'alert-layout'},form,

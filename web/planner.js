@@ -1,23 +1,19 @@
-import {dateTime, fresh} from './ui.js';
+import {dateTime, ageKey} from './ui.js';
 import {readingStatus} from './jobs.js';
-import {chooseFitResource,renderFit} from './fit.js';
+import {chooseFitResource,renderFit,previewJobFit} from './fit.js';
 import {renderAvailability} from './availability.js';
-import {renderRunway} from './runway.js';
-import {renderFailures} from './failures.js';
 import {compareRequest, renderQueue} from './queue.js';
 import {renderEfficiency} from './efficiency.js';
-import {checkAlerts, renderAlerts} from './alerts.js';
-import {renderReports} from './reports.js';
 
 const views = {fit:renderFit, queue:renderQueue, efficiency:renderEfficiency,
-  availability:renderAvailability, runway:renderRunway, failures:renderFailures,
-  alerts:renderAlerts, reports:renderReports};
+  availability:renderAvailability};
 const byId = id => document.getElementById(id);
 let active = 'fit', snapshot, connected, freshness, changing = false, changeFailed = false;
 let withCapacity=true, withTools=true;
 
 function arrange() {
   byId('planner-panel').hidden=!withCapacity && !withTools;
+  byId('planner-link').hidden=!withCapacity && !withTools;
   byId('planner-title').textContent=withTools ? 'Resource planner' : 'CPU & GPU availability';
   byId('planner-link').textContent=withTools ? 'Planner' : 'Availability';
   byId('planner-link').setAttribute('href',withTools ? '#planner-panel' : '#compute-panel');
@@ -69,25 +65,16 @@ function reflectRequest({cpuOnly,partition,model}) {
   }
 }
 
-function ageKey(status,online) {
+function plannerAge(status,online) {
   const sections=status.sections;
   const groups={fit:['policy'],queue:['planning','compute'],efficiency:['planning','compute'],
-    availability:[],runway:['beegfs','filesystems'],failures:['history','lab_history'],
-    alerts:[],reports:['history','lab_history','quotas','filesystems']};
-  const flags=[online,readingStatus(sections.compute,'nodes',online).fresh];
-  for(const name of groups[active]) {
-    const section=sections[name];
-    flags.push(Boolean(fresh(section)), Date.now()-Date.parse(section?.data?.observed_at)<=section?.cadence_seconds*2000);
-    for(const check of Object.values(section?.data?.checks || {})) {
-      flags.push(Date.now()-Date.parse(check.last_success_at)<=section.cadence_seconds*2000);
-    }
-  }
-  return flags.join();
+    availability:[]};
+  return [readingStatus(sections.compute,'nodes',online).fresh,ageKey(status,online,groups[active])].join();
 }
 
 function showSampling() {
   const sampling=snapshot?.sampling;
-  byId('sampling-controls').hidden=!withTools || !sampling;
+  byId('sampling-controls').hidden=!withTools || active!=='availability' || !sampling;
   if(!sampling) return;
   const input=byId('sampling-enabled'), message=byId('sampling-status');
   input.disabled=changing || !connected;
@@ -105,8 +92,7 @@ function showSampling() {
 export function renderPlanner(status,online,capacity) {
   snapshot=status;
   connected=online;
-  checkAlerts(status,online);
-  freshness=ageKey(status,online);
+  freshness=plannerAge(status,online);
   if(capacity) {
     byId('compute-filters').replaceChildren(...capacity.filters);
     byId('compute-content').replaceChildren(capacity.content);
@@ -125,8 +111,7 @@ export function renderPlanner(status,online,capacity) {
 }
 
 export function updatePlannerAge(status,online) {
-  checkAlerts(status,online);
-  if(freshness===ageKey(status,online)) return;
+  if(freshness===plannerAge(status,online)) return;
   const focus=document.activeElement?.id;
   const table=byId(active==='fit' ? 'planner-fit' : 'planner-other').querySelector('.table-scroll');
   renderPlanner(status,online);
@@ -165,16 +150,21 @@ export function initPlanner(setSampling) {
     const control=byId('fit-'+button.dataset.fitKind);
     control.focus({preventScroll:true});
     const bounds=fit.getBoundingClientRect();
-    if(bounds.top<0 || bounds.top+Math.min(bounds.height,360)>innerHeight) fit.scrollIntoView({block:'start'});
+    if(bounds.top<document.querySelector('.masthead').getBoundingClientRect().bottom || bounds.top+Math.min(bounds.height,360)>innerHeight) fit.scrollIntoView({block:'start'});
   });
-  byId('alerts-banner').addEventListener('click',event=>{
-    if(!event.target.closest('button')) return;
-    show('alerts');
-    byId('plan-alerts').focus({preventScroll:true});
-    byId('planner-panel').scrollIntoView();
+  byId('jobs-content').addEventListener('fit-request',event=>{
+    if(!snapshot) return;
+    previewJobFit(snapshot,event.detail);
+    revealPlannerView('planner-panel');
+    show('fit');
+    const fit=byId('fit-planner');
+    const paired=withCapacity && fit.getBoundingClientRect().left>byId('compute-panel').getBoundingClientRect().right;
+    (paired && innerHeight>=690 ? byId('planner-panel') : fit).scrollIntoView();
+    byId('fit-job').focus({preventScroll:true});
   });
   byId('jobs-content').addEventListener('compare-request',event=>{
     compareRequest(event.detail);
+    revealPlannerView('planner-panel');
     show('queue');
     byId('plan-queue').focus({preventScroll:true});
     byId('planner-panel').scrollIntoView();

@@ -13,29 +13,6 @@ main > .panel[hidden], #settings [hidden], .masthead a[hidden] {display:none;}
 :root[data-density=compact] .metric {gap:3px;}
 :root[data-density=compact] .metric-value {font-size:1.48em;}
 :root[data-density=compact] .panel h2 {font-size:18px;}
-#open-settings {
-  padding:0; display:grid; place-items:center; width:35px; height:35px; background:transparent;
-  border:1px solid transparent; border-radius:8px; color:#d7e2f3;
-}
-#open-settings:hover {background:#ffffff18;color:white;}
-.header-controls {gap:12px;white-space:nowrap;}
-#lab-name {display:inline-block;max-width:16ch;overflow:hidden;vertical-align:middle;text-overflow:ellipsis;}
-@media(max-width:1170px) {#lab-name {max-width:10ch;}}
-@media(max-width:600px) {
-  .header-controls {gap:6px;}
-  #lab-name {display:block;max-width:12ch;}
-  #open-settings {width:30px;height:31px;}
-  #open-settings svg {width:17px;}
-}
-@media(max-width:418px) {
-  #refresh-label {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
-  #refresh {min-width:33px;}
-}
-@media(max-width:350px) {
-  #lab-name {max-width:9ch;}
-  .header-controls {gap:4px;}
-  .auto-label {font-size:11px;}
-}
 body:has(#settings[open]) {overflow:hidden;}
 #settings {
   color:var(--ink); background:var(--surface); padding:0; border:1px solid var(--line);

@@ -6,7 +6,7 @@ import {initPlanner, renderPlanner, updatePlannerAge} from './planner.js';
 import {jobOverview, renderJobs, readingStatus} from './jobs.js';
 import {renderHistory, updateHistoryAge} from './history.js';
 import {renderLabEfficiency,updateEfficiencyAge} from './lab_efficiency.js';
-import {renderTrends, updateTrendsAge} from './trends.js';
+import {renderTrends, updateTrendsAge, storageOwnerAction, syncOwnerHighlight} from './trends.js';
 import {labModel, chartHistory, accountPicker, renderLab, updateLabAge} from './lab.js';
 import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderHealth, renderUsage, updateUsageAge, updateScratchAge} from './storage.js';
 import {startFolders, setFolderScope} from './folders.js';
@@ -14,6 +14,9 @@ import {syncInventory} from './inventory.js';
 import {initPoolScan} from './pool_scan.js';
 import {labName, labRoot, hasService, preferredGpu} from './scope.js';
 import {initSettings, applyLayout} from './settings.js';
+import {syncStorageViews} from './storage_views.js';
+import {initNavigation,followBookmark,updateNavigation} from './navigation.js';
+import {initUtilities,renderUtilities,updateUtilitiesAge} from './utilities.js';
 
 let token = null, status = null, pending = false, signature = '';
 let serviceOnline = false, reading = null;
@@ -24,27 +27,6 @@ const healthSummary = health => health.tone==='good' ? 'BeeGFS healthy' : 'BeeGF
 const computeAgeKey = () => [readingStatus(status.sections.compute,'nodes',serviceOnline).fresh,
   partitionLimits(status,'gpu',serviceOnline).fresh].join();
 
-// Keep bookmarks made when the account and folder charts shared a panel.
-function storageHash(hash) {
-  if(hash==='#account-sunburst') return '#usage-panel';
-  if(hash==='#folders-panel' && status) {
-    if(status.pool1_scan) return '#pool1-inventory';
-    if(!labRoot(status)) return '#usage-panel';
-  }
-  return hash;
-}
-window.addEventListener('hashchange',()=>{
-  const target=storageHash(location.hash);
-  if(target!==location.hash) location.replace(target);
-  if(target==='#trends-panel' && status) {
-    if(status.preferences?.hidden?.includes('trends')) render();
-    byId('storage-panel').scrollIntoView();
-  }
-  if(target==='#efficiency-panel') byId('history-panel').scrollIntoView();
-  if(target==='#compute-panel') byId('planner-panel').scrollIntoView();
-  if(['#lab-panel','#cluster-panel'].includes(target)) byId('accounts-panel').scrollIntoView();
-});
-
 function render(resetAccount=false) {
   if (!status) return;
   if (!view) {
@@ -53,14 +35,12 @@ function render(resetAccount=false) {
       period:prefs.range || '3m', personal:status.personal_only || prefs.scope==='personal'};
     byId('auto-refresh').checked=prefs.auto_refresh!==false;
     if(!labRoot(status) || status.pool1_scan) byId('folders-panel').remove();
-    const target=storageHash(location.hash);
-    const accountBookmark=location.hash==='#account-sunburst';
-    if(target!==location.hash) history.replaceState(history.state,'',target);
-    applyLayout(prefs,status.personal_only);
-    if(accountBookmark) byId('usage-breakdown').hidden=false;
+    applyLayout(status);
+    initNavigation(status);
   }
   byId('lab-name').textContent=labName(status);
   if(labRoot(status) && !status.pool1_scan) setFolderScope(status);
+  syncStorageViews(status);
   syncInventory(status);
   const opened = [...document.querySelectorAll('details[open]')].map(d => d.id);
   const focused = document.activeElement?.id;
@@ -75,6 +55,14 @@ function render(resetAccount=false) {
   const member=model.rows.find(r=>r.name===view.focus);
   if(!member) view.focus='';
   const select=name=>{view.personal=false;view.focus=name;view.jobs='all';view.collapsedJobs?.clear();render(true);};
+  const picker=accountPicker('header-account',model,member,select);
+  const context=byId('account-context');
+  if(picker) {
+    picker.title=picker.selectedOptions[0].textContent+' · Jobs and utilization history';
+    const current=byId('header-account');
+    if(!current?.isEqualNode(picker)) context.replaceChildren(picker);
+    else current.value=picker.value;
+  } else context.replaceChildren(el('span',{title:status.account},status.account));
   const needsRoster=model.rows.some(row=>!row.owner && !row.service);
   const jobs = needsRoster && !status.sections.compute.data?.lab ? null : jobOverview(status.sections.compute.data,status);
   const {pool, own} = poolSummary(status);
@@ -92,7 +80,7 @@ function render(resetAccount=false) {
       `${pool?.reported_count ?? '—'} of ${pool?.expected_count ?? '—'} SSD targets` +
       (poolCapacityLabel(pool)==='shared free' ? ' reporting' : ' · usable space unverified'), '#pool-panel', 'pool'),
     metric('Pool 1 · your usage', bytes(own?.used_bytes),
-      [el('span',{id:'account-label'},status.account),' · ',quotaLabel(own)], '#pool-panel','folder'));
+      [el('span',{id:'account-label'},status.account),' · ',quotaLabel(own)], '#my-storage','folder'));
   byId('lab-panel').replaceChildren(renderLab(status,model,view,render,select));
   byId('jobs-content').replaceChildren(renderJobs(status,view,render,model,member,accountPicker('jobs-account',model,member,select)));
   renderCluster(status,updateFreshness);
@@ -105,7 +93,9 @@ function render(resetAccount=false) {
   renderHistory(displayedHistory,account,status,(dates,inspection)=>
     renderLabEfficiency(status,serviceOnline,{dates,inspection,account:efficiencyAccount,select,members:model.rows}));
   renderTrends(status,model,member,resetAccount===true);
-  renderUsage(status);
+  renderUsage(status,storageOwnerAction);
+  syncOwnerHighlight();
+  renderUtilities(status,serviceOnline);
   byId('pool-content').replaceChildren(renderPool(status));
   // Keep the inspected target and table scroll position on unrelated updates.
   const healthKey=JSON.stringify([status.sections.beegfs,status.capacity_thresholds]);
@@ -135,6 +125,7 @@ function render(resetAccount=false) {
   if (focused && byId(focused)) byId(focused).focus({preventScroll:true});
   if (window.scrollY !== scroll) window.scrollTo({top:scroll,behavior:'instant'});
   updateFreshness();
+  updateNavigation();
 }
 
 function renderSources() {
@@ -182,6 +173,7 @@ function updateFreshness() {
   updateHistoryAge(displayedHistory,serviceOnline);
   updateEfficiencyAge(status,serviceOnline);
   updatePlannerAge(status,serviceOnline);
+  updateUtilitiesAge(status,serviceOnline);
   updateTrendsAge(status,serviceOnline);
   const quotaAge = byId('quota-age-qualifier');
   if (quotaAge) quotaAge.textContent=serviceOnline && fresh(status.sections.quotas) ? '' : ' · incomplete or cached check';
@@ -297,27 +289,22 @@ initPoolScan(async()=>{
   if(reading) await reading;
   await readStatus();
 });
+initUtilities();
 const initialHash=location.hash;
 // Cached panels and the folder controls should work even if the SSH refresh
 // session is still connecting. Fresh installations start only the setup wizard.
 const cached=document.documentElement.hasAttribute('data-setup') ? null :
   readStatus().then(()=>Promise.all([labRoot(status) && !status.pool1_scan && startFolders(),syncInventory(status)])).catch(disconnected);
 const firstRender=Promise.all([cached,refresh(true,true)]);
-if(['#usage-panel','#health-panel','#pool-panel','#account-sunburst','#folders-panel','#inventory-panel','#pool1-inventory','#accounts-panel','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
-  // The initial readings expand the panels above the browser's fragment target.
+if(initialHash) {
+  // Let a direct link settle after the first readings expand the panels above
+  // it. Never pull someone back if they have already started exploring.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {
     window.addEventListener(event,()=>interaction.abort(),{signal:interaction.signal,passive:true});
   }
   firstRender.then(()=>{
-    const target=storageHash(initialHash);
-    const id=target==='#pool1-inventory' ? 'inventory-panel' :
-      ['#lab-panel','#cluster-panel'].includes(target) ? 'accounts-panel' :
-      target==='#compute-panel' ? 'planner-panel' :
-      target==='#efficiency-panel' ? 'history-panel' :
-      target==='#trends-panel' ? 'storage-panel' :
-      ['#health-panel','#pool-panel'].includes(target) ? 'usage-panel' : target.slice(1);
-    if(!interaction.signal.aborted && location.hash===target) byId(id)?.scrollIntoView();
+    if(!interaction.signal.aborted) followBookmark();
     interaction.abort();
   });
 }

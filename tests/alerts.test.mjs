@@ -13,7 +13,7 @@ test('alerts isolate saved inboxes by profile and discard pending transactions f
     set textContent(value){this.text=value;this.children=[];}
   }
   const previous=new Map(['Node','window','document','navigator','localStorage'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]));
-  const nodes=new Map(['alerts-banner','plan-alerts'].map(key=>[key,new Element('div')]));
+  const nodes=new Map(['alerts-banner','plan-alerts','alert-count'].map(key=>[key,new Element('div')]));
   const saved=new Map(),readKeys=[],pending=[];
   const set=(key,value)=>Object.defineProperty(globalThis,key,{configurable:true,value});
   set('Node',Element);
@@ -37,8 +37,11 @@ test('alerts isolate saved inboxes by profile and discard pending transactions f
   pending.shift()();
   assert.deepEqual(readKeys,['frce-alerts-v1-two']);
   assert.match(nodes.get('alerts-banner').textContent,/Second profile/);
+  assert.equal(nodes.get('alert-count').hidden,false);
+  assert.equal(nodes.get('plan-alerts')['aria-label'],'Alerts (1)');
   assert.doesNotMatch(nodes.get('alerts-banner').textContent,/First profile/);
   checkAlerts({profile_id:'empty',config_id:'config'},true);
+  assert.equal(nodes.get('alert-count').hidden,true);
   assert.equal(nodes.get('alerts-banner').textContent,'','Previous inbox clears before the new profile acquires its lock');
   pending.shift()();
   assert.equal(nodes.get('alerts-banner').textContent,'');

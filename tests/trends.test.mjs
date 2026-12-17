@@ -107,7 +107,7 @@ function storageDom(t) {
   for(const key of ['scope','content','stamp','warning','24h','7d','30d','3m']) root.append(Object.assign(new Element('div'),{id:'trends-'+key}));
   const id=key=>root.all.find(n=>n.id==='trends-'+key);
   globalThis.Node=Element;
-  globalThis.document={activeElement:null,getElementById:key=>root.all.find(n=>n.id===key),
+  globalThis.document={activeElement:null,querySelectorAll:()=>[],getElementById:key=>root.all.find(n=>n.id===key),
     createElement:tag=>new Element(tag),createTextNode:text=>new Element('#text',text)};
   return {root,id};
 }
@@ -136,7 +136,11 @@ test('one location list respects the saved capacity and history visibility choic
     host:'transfer',total_bytes:'1000',used_bytes:'200',available_bytes:'800',readable:true,searchable:true,writable:true};
   const network={...local,id:'network',label:'Team export',path:'/network',filesystem_type:'nfs'};
   const sections={filesystems:{data:{locations:[local,network]}},quotas:{data:{}}};
-  const render=hidden=>renderTrends({profile_id:'storage-test',sections,preferences:{hidden}},{storageRows:[]},null);
+  const {showTrendView}=await import('../web/trends.js');
+  const render=hidden=>{
+    renderTrends({profile_id:'storage-test',sections,preferences:{hidden}},{storageRows:[]},null);
+    showTrendView(true,false,!hidden.includes('trends'),!hidden.includes('storage'));
+  };
   render(['trends']);
   assert.equal(id('pool-1'),undefined);
   assert.equal(id('fs-local')['aria-pressed'],'true');
@@ -144,7 +148,11 @@ test('one location list respects the saved capacity and history visibility choic
   assert.equal(id('change'),undefined);
   assert.equal(document.getElementById('copy-local').textContent,'Copy path');
   render(['storage']);
+  assert.equal(id('pool-1'),undefined);
+  showTrendView(false,false,true,false);
   assert.equal(id('pool-1')['aria-pressed'],'true');
+  assert.equal(id('fs-network'),undefined);
+  showTrendView(true,false,true,false);
   assert.equal(id('fs-local'),undefined);
   assert.equal(document.getElementById('copy-local'),undefined);
   assert.doesNotMatch(id('fs-network').textContent,/800 B/);

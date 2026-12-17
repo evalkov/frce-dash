@@ -124,10 +124,13 @@ function renderRow(row,threshold) {
       el('small',{},row.at ? ['Read ',observedTime(row.at)] : 'No reading')));
 }
 
-export function renderRunway(status,online) {
+export function renderRunway(status,online,caption=()=>{}) {
   const {threshold,rows}=runwayModel(status,online);
-  return el('section',{id:'runway','aria-labelledby':'runway-title'},
-    el('h3',{id:'runway-title'},'Storage runway'),
+  const urgent=rows.filter(row=>row.state==='reached' || row.etaDays!=null)
+    .sort((a,b)=>(a.etaDays ?? 0)-(b.etaDays ?? 0))[0];
+  caption(urgent ? urgent.name+' · '+outlook(urgent,threshold)+(urgent.state==='reached' ? '' : ' to '+threshold+'%') :
+    'Time to '+threshold+'% used · shared pools and network locations');
+  return el('section',{id:'runway','aria-labelledby':'forecast-toggle'},
     el('p',{class:'help'},'Estimated time to ',threshold,'% used if the past week’s net growth continues. ',
       'These totals cover all users.'),
     rows.length ? el('div',{class:'runway-heading','aria-hidden':'true'},el('span',{},'Shared capacity'),

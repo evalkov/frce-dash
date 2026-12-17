@@ -78,12 +78,17 @@ function content(model,status) {
     el('p',{class:'help'},'Counts attempts by end time at each hourly check. '+(hasService(status) ? 'Includes CryoSPARC jobs with a verified lab folder. ' : '')+'Excludes cancellations and requeues.'));
 }
 
-export function renderFailures(status,online) {
+export function renderFailures(status,online,caption=()=>{}) {
   const body=el('div',{'aria-live':'polite'});
   function show(key) {
     period=key;
     for(const button of buttons) button.setAttribute('aria-pressed',String(button.id==='failures-'+key));
-    body.replaceChildren(content(failureSummary(status,key,online),status));
+    const model=failureSummary(status,key,online);
+    const scope=status.personal_only ? 'My jobs' : 'Whole lab';
+    const total=model.total==null ? 'No readings' : count(model.total)+' failed '+(model.total===1 ? 'attempt' : 'attempts');
+    caption(scope+' · '+total+' · '+(key==='24h' ? 'last 24 hours' : 'last 7 days')+
+      (model.cached ? ' · cached' : model.partial && model.measured ? ' · partial' : ''));
+    body.replaceChildren(content(model,status));
   }
   const buttons=[['24h','24 hours'],['7d','7 days']].map(([key,label])=>
     el('button',{type:'button',id:'failures-'+key,onclick:()=>show(key)},label));

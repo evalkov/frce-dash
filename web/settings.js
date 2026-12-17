@@ -1,14 +1,18 @@
 import {el} from './ui.js';
-import {setupAccountViews,revealAccountView} from './accounts.js';
+import {setupAccountViews} from './accounts.js';
 import {setupPlannerViews,revealPlannerView} from './planner.js';
+import {setupStorageViews,storageBookmarkHidden} from './storage_views.js';
 
 const byId=id=>document.getElementById(id);
-// Keep the former availability position and both saved visibility choices.
-const layoutPanel=key=>key==='planner' ? null : byId(key==='lab' ? 'accounts-panel' : key==='compute' ? 'planner-panel' : key+'-panel');
+// Preserve saved order and individual visibility flags while moving the
+// related views as a single dashboard section.
+const layoutIds={lab:'accounts-panel',jobs:'jobs-panel',compute:'planner-panel',
+  history:'history-panel',usage:'storage-panel'};
+const layoutPanel=key=>layoutIds[key] && byId(layoutIds[key]);
 const sections={lab:'Usage by account',jobs:'Jobs',cluster:'Cluster usage by user',
   compute:'Resource planner',history:'Utilization history',efficiency:'Job efficiency',planner:'Job fit & tools',
-  trends:'Storage history',usage:'BeeGFS overview',pool:'Capacity & quotas',
-  inventory:'BeeGFS folders',folders:'Pool 1 folder explorer',storage:'Storage across FRCE',health:'BeeGFS health'};
+  trends:'Storage history',usage:'Storage',pool:'Capacity & quotas',
+  inventory:'BeeGFS folders',folders:'Pool 1 folder explorer',storage:'Locations',health:'BeeGFS health'};
 const pages={layout:'Dashboard',look:'Appearance',defaults:'Defaults',profile:'Profile & lab',
   storage:'Storage',monitor:'Monitoring'};
 const wizard=['profile','storage','defaults'];
@@ -26,35 +30,8 @@ function applyAppearance(prefs) {
 media.addEventListener('change',()=>applyAppearance(appearance));
 applyAppearance({});
 
-function reveal(id) {
-  const target=byId(id);
-  const panel=target?.closest('main > .panel');
-  if(!panel) return;
-  if(panel.id==='accounts-panel') return revealAccountView(id);
-  if(panel.id==='planner-panel') return revealPlannerView(id);
-  const part=id==='usage-panel' && panel.hidden ? byId('usage-breakdown') :
-    id==='history-panel' && panel.hidden ? byId('allocation-panel') : target.closest('[data-bee-part],[data-history-part]');
-  panel.hidden=false;
-  if(part) part.hidden=false;
-}
-
-// A direct link or an alert can reveal a hidden section for this visit.
-document.addEventListener('click',event=>{
-  const link=event.target.closest('a[href^="#"]');
-  if(link) reveal(link.hash.slice(1));
-  // Clicking the other overview count can target the same fragment. In
-  // that case the browser scrolls to the table without firing hashchange.
-  if(link?.hash==='#compute-panel' && location.hash===link.hash &&
-     !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-    event.preventDefault();
-    byId('planner-panel').focus({preventScroll:true});
-    byId('planner-panel').scrollIntoView();
-  }
-  if(event.target.closest('.queued-compare,#alerts-banner button')) reveal('planner-panel');
-},true);
-window.addEventListener('hashchange',()=>reveal(location.hash.slice(1)));
-
-export function applyLayout(prefs,personalOnly) {
+export function applyLayout(status) {
+  const {preferences:prefs={},personal_only:personalOnly}=status;
   applyAppearance(prefs);
   const marker=byId('source-details');
   for(const key of prefs.order || Object.keys(sections)) {
@@ -64,18 +41,18 @@ export function applyLayout(prefs,personalOnly) {
       setupAccountViews(prefs.hidden || [],personalOnly);
     } else if(key==='compute') {
       setupPlannerViews(prefs.hidden || []);
-    } else if(key==='usage' || key==='history') {
+    } else if(key==='usage') {
+      setupStorageViews(status);
+    } else if(key==='history') {
       // Move each section as a unit while honoring existing visibility choices.
-      const parts=[...panel.querySelectorAll('[data-bee-part],[data-history-part]')];
-      for(const part of parts) part.hidden=Boolean(prefs.hidden?.includes(part.dataset.beePart || part.dataset.historyPart));
+      const parts=[...panel.querySelectorAll('[data-history-part]')];
+      for(const part of parts) part.hidden=Boolean(prefs.hidden?.includes(part.dataset.historyPart));
       panel.hidden=parts.every(part=>part.hidden);
-    } else if(key==='storage') {
-      panel.hidden=Boolean(prefs.hidden?.includes('storage') && prefs.hidden.includes('trends'));
     } else panel.hidden=Boolean(prefs.hidden?.includes(key));
     marker.before(panel);
   }
-  for(const link of document.querySelectorAll('.masthead nav a')) link.hidden=byId(link.hash.slice(1)).hidden;
-  reveal(location.hash.slice(1));
+  for(const link of document.querySelectorAll('.masthead nav a:not(#inventory-link)'))
+    link.hidden=byId(link.hash.slice(1)).closest('main > .panel').hidden;
 }
 
 const help=(text)=>el('p',{class:'help'},text);
@@ -175,10 +152,11 @@ export function initSettings(getToken,getStatus) {
             toggle('compute','CPU & GPU availability'),toggle('planner',sections.planner)) :
           name==='history' ? el('fieldset',{class:'history-settings'},el('legend',{},sections[name]),
             toggle('history','Allocated hours'),toggle('efficiency',sections.efficiency)) :
-          name==='storage' ? el('fieldset',{class:'storage-settings'},el('legend',{},sections[name]),
-            toggle('storage','Capacity & access'),toggle('trends','Usage history')) :
-          name==='usage' ? el('fieldset',{class:'bee-settings'},el('legend',{},sections[name]),
-            toggle('health','Health'),toggle('pool',sections.pool),toggle('usage','Pool 1 accounts')) :
+          name==='usage' ? el('fieldset',{class:'storage-settings'},el('legend',{},sections[name]),
+            toggle('health','BeeGFS health'),toggle('pool','Capacity, quotas & forecast'),
+            toggle('usage','Pool 1 accounts'),toggle('inventory','BeeGFS folders'),
+            byId('folders-panel') && toggle('folders','Pool 1 explorer'),
+            toggle('storage','Locations & access'),toggle('trends','Usage history')) :
             toggle(name,sections[name]),
           [-1,1].map(delta=>button('move-'+name+'-'+delta,delta===1?'↓':'↑',()=>move(delta),
             {'aria-label':'Move '+sections[name]+(delta===1?' down':' up'),disabled:!visible[index+delta]})));
@@ -302,10 +280,11 @@ export function initSettings(getToken,getStatus) {
     const seconds={type:'number',min:15,max:86400,step:1};
     const schedule=data.schedule;
     const alerts=button('settings-alerts','Configure alerts',()=>{
-      dismiss();reveal('planner-panel');byId('plan-alerts').click();byId('planner-panel').scrollIntoView();
+      dismiss();byId('plan-alerts').click();
     });
     const sampling=button('settings-sampling','Background sampling',()=>{
-      dismiss();reveal('planner-panel');byId('sampling-controls').scrollIntoView({block:'center'});
+      dismiss();revealPlannerView('planner-panel');byId('plan-availability').click();
+      byId('sampling-controls').scrollIntoView({block:'center'});
       byId('sampling-enabled').focus({preventScroll:true});
     });
     return [title('Refresh intervals'),help('Seconds between checks while auto-refresh is on. Use 15 to 86,400 seconds.'),
@@ -328,7 +307,7 @@ export function initSettings(getToken,getStatus) {
             } catch(error) { message.textContent=error.message; }
             finally {lock(false);}
           })] : help('Available after setup in the standard Mac installation.'),
-      title('Planner controls'),help('These open the planner and discard unsaved settings.'),
+      title('Alerts & sampling'),help('Opening either control closes Settings and discards unsaved changes.'),
       el('div',{class:'settings-links'},alerts,sampling)];
   }
   const renderers={layout:dashboard,look,defaults,profile,storage,monitor};
@@ -397,6 +376,9 @@ export function initSettings(getToken,getStatus) {
         history.replaceState(history.state,'',!hidden.includes('planner') ? '#planner-panel' :
           !hidden.includes('compute') ? '#compute-panel' : '#overview');
       }
+      if(storageBookmarkHidden(location.hash,hidden)) history.replaceState(history.state,'','#overview');
+      if(['#history-panel','#history-failures','#efficiency-panel'].includes(location.hash) &&
+         hidden.includes('history') && hidden.includes('efficiency')) history.replaceState(history.state,'','#overview');
       location.reload();
     } catch(error) {lock(false);message.textContent=error.message;}
   };

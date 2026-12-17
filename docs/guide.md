@@ -7,6 +7,10 @@ For help with a specific task, jump to [utilization history](#utilization-histor
 
 Double-click **[Open FRCE Dashboard.command](../Open%20FRCE%20Dashboard.command)** to start the local service and open the dashboard in your browser. Use the launcher again after a long break.
 
+The top bar stays in view as you scroll. Its account selector follows you
+through **Jobs** and **Utilization**. The bell opens alerts, and **Export**
+opens the monthly report.
+
 Choose **Accounts** to open **Usage by account**. Switch between **Lab**
 (**My account** on a personal profile) and **Cluster**. Each view keeps its
 filters when you switch. In **Settings → Dashboard**, you can move the
@@ -48,7 +52,7 @@ rosters on the owner's computer.
    monitor under `/mnt/`. Choose your opening view and select **Open dashboard**.
    Discovery does not search for network shares or guess a project path.
 
-Open **Settings** with the gear beside Refresh. Use **Profile & lab →
+Open **Settings** with the gear in the top bar. Use **Profile & lab →
 Detect account** after changing your SSH login. An account selected in
 the lab table only filters the displayed readings. Selecting it never
 changes SSH credentials, home directory, or personal quotas.
@@ -60,7 +64,7 @@ changes SSH credentials, home directory, or personal quotas.
 | Defaults | Start on your account or the whole lab, choose a GPU model, history ranges and partitions, and set auto-refresh. |
 | Profile & lab | Verify the login, set the lab name, group, service account and BeeGFS path, and manage former members for storage. |
 | Storage | Check personal paths and add or remove additional network shares. |
-| Monitoring | Change source intervals and low-space thresholds. Manage the optional Mac scratch schedule or open planner alerts and background sampling. |
+| Monitoring | Change source intervals and low-space thresholds. Manage the optional Mac scratch schedule or open alerts and background sampling. |
 
 **Save changes** reloads the dashboard. The daily scratch control applies
 separately and can start a due measurement. A Pool 1 job stays with the
@@ -93,7 +97,7 @@ use. The dashboard does not subtract current allocations from this figure.
 Other account and job rules may apply. Missing or stale policies leave the
 current limit unverified. Published GPU limits never fill in missing data.
 
-**Storage across FRCE** places the
+**Storage → Locations** places the
 [FRCE storage guide](https://ncifrederick.cancer.gov/staff/FRCE/Documentation/SystemInformation/StorageFRCE)
 beside measured directory, export and disk capacities. Home
 capacity is reported in GiB separately from the guide's GB units.
@@ -106,7 +110,7 @@ the website or running additional cluster commands.
 
 ### Daily personal scratch estimate
 
-In **Storage across FRCE → Shared scratch**, the **Used** and **Available**
+In **Storage → Locations → Shared scratch**, the **Used** and **Available**
 columns cover the entire export. The personal estimate uses the allocated blocks owned by
 your UID under `/scratch/cluster_scratch/<account>`. The dashboard subtracts
 that number from FRCE's published 5 TB default, using decimal TB for this
@@ -155,6 +159,13 @@ date in both. Selecting a week highlights those days on the efficiency
 chart and shows the last day's reading. For a closer look, choose any
 day on that line. In **Settings → Dashboard** you can hide either chart
 or move the panel as a unit.
+
+Expand **Job failures** to see failed attempts by cause and current account
+in the 24 hours or seven days ending at each hourly accounting check.
+The failure period is independent of the chart range. Only CryoSPARC
+jobs with lab folder evidence qualify. Attempts are deduplicated by
+Slurm database index. Steps, cancellations and requeues are excluded.
+A missing or incomplete report is flagged separately.
 
 <a id="compute-history"></a>
 
@@ -223,6 +234,13 @@ partition. Adjust the request to see the matching nodes. Filtering the
 availability tables leaves your request alone. A match cannot guarantee
 a start time, GPU memory, software compatibility or service-account access.
 
+In **Jobs**, expand a pending single-node job and choose **Check fit** to
+preview its request. Edits affect the preview only. **My saved request**
+restores your manual settings. The shortcut needs a single partition,
+known CPU and memory requests, and either no GPUs or one GPU type.
+For another user's job, only hardware is checked. Their Slurm limits
+may differ from yours.
+
 In **Settings → Dashboard**, move the planner as one section or hide
 **CPU & GPU availability** or **Job fit & tools** independently.
 The other planner views keep their own filters.
@@ -236,7 +254,7 @@ The other planner views keep their own filters.
   after Slurm recorded eligibility, or **Submission** to include earlier
   holds and dependencies. Counts show how many starts had valid dates.
   The longest waits still in progress are absent from these statistics.
-- **Efficiency** compares GPU requests with the capacity of the nodes
+- **Request sizing** compares GPU requests with the capacity of the nodes
   that ran them. Choose successful jobs from the last seven days or
   running jobs. **All allocations** retains the seven-day CPU and GPU
   breakdown with measured CPU time, batch memory peaks, GPU-hours and
@@ -248,34 +266,10 @@ The other planner views keep their own filters.
   interval contributes its last complete reading. Stripes indicate gaps.
   Peak comparisons require readings on at least two distinct dates for the
   same weekday and hour. Observations start when this version runs.
-- **Storage runway** estimates how long shared BeeGFS pools and network
-  shares would take to reach the configured critical threshold, initially
-  95% used. The calculation divides the space remaining to that threshold
-  by net growth per day over the last seven Eastern calendar days. It uses
-  the actual time between readings, requires three measured dates spanning
-  at least 48 hours and excludes stale or incomplete data. These figures
-  include all users. A lab account's quota and growth are separate.
-- **Job failures** counts failed attempts by cause and current account
-  in the 24 hours or seven days ending at each hourly accounting check.
-  Only CryoSPARC jobs with lab folder evidence qualify. Attempts are
-  deduplicated by Slurm database index. Steps, cancellations and requeues
-  are excluded. A missing or incomplete report is flagged separately.
-- **Alerts** lets you watch for a GPU request that fits one node, a
-  shared BeeGFS pool reaching a chosen percentage used, or new lab job
-  failures. Check the rules you want and choose **Save rules**. All start
-  off. Set optional quiet hours in Eastern time, including overnight.
-  **Turn all off** stops every rule immediately.
-- **Reports** shows whole-lab totals for the selected Eastern calendar
-  month, regardless of the account filter elsewhere on the dashboard.
-  **Download CSV** includes exact allocation seconds, decimal hours,
-  failures by cause, storage changes in bytes and coverage for each
-  account and source. **Print summary** opens a report-only print view
-  that you can save as PDF. Both exports include account labels and
-  exclude live job details and paths.
 
 ### Reviewing GPU requests
 
-The Efficiency panel compares CPU, RAM and GPU shares on single-node
+**Request sizing** compares CPU, RAM and GPU shares on single-node
 jobs. The account rows count jobs. The request details group identical
 resource requests and grants across nodes with the same capacity.
 Running requests keep their individual job IDs and assigned nodes.
@@ -300,10 +294,16 @@ GPU idleness or prove that another job was delayed.
 See [GPU request checks](verification.md#compute-and-jobs) and the
 [CPU and RAM definitions](verification.md#compute-and-jobs).
 
-### Local alerts
+## Local alerts
+
+Select the **bell** in the top bar to watch for a GPU request that fits one node, a
+shared BeeGFS pool reaching a chosen percentage used, or new lab job
+failures. Check the rules you want and choose **Save rules**. All start
+off. Set optional quiet hours in Eastern time, including overnight.
+**Turn all off** stops every rule immediately.
 
 Checks run while this dashboard is visible and use the ordinary source
-refreshes. Alerts appear above the lab table and in **Alerts**. The
+refreshes. The bell shows how many alerts are in the inbox. The
 browser saves rules, recent observation state and up to 20 alerts for
 this dashboard address and configuration. Switching browsers, changing
 ports or clearing site data can reset these settings. If browser storage
@@ -318,7 +318,15 @@ condition still qualifies. The first complete failure check establishes
 a baseline. Later hourly checks compare failure counts by completion
 second over the previous 24 hours. Longer gaps can miss attempts.
 
-### Monthly reports
+## Monthly reports
+
+Choose **Export** in the top bar to see totals for the selected Eastern calendar
+month, regardless of the account filter elsewhere on the dashboard.
+**Download CSV** includes exact allocation seconds, decimal hours,
+failures by cause, storage changes in bytes and coverage for each
+account and source. **Print summary** opens a report-only print view
+that you can save as PDF. Both exports include account labels and
+exclude live job details and paths.
 
 The current month runs through today. The three preceding calendar
 months can include a partial first month because compute history spans
@@ -335,17 +343,25 @@ Former members appear only under storage. Shared filesystem figures
 include other users. Avoid adding these rows to lab account totals.
 See [alert and report checks](verification.md#alerts-and-reports).
 
-### Sampling and storage estimates
+## Sampling and storage estimates
 
-Runway history starts fresh when a network share changes identity or
+**Storage → Overview → Growth forecast** estimates how long shared BeeGFS pools and network
+shares would take to reach the configured critical threshold, initially
+95% used. The calculation divides the space remaining to that threshold
+by net growth per day over the last seven Eastern calendar days. It uses
+the actual time between readings, requires three measured dates spanning
+at least 48 hours and excludes stale or incomplete data. These figures
+include all users. A lab account's quota and growth are separate.
+
+Forecast history starts fresh when a network share changes identity or
 capacity or a pool changes target membership or node placement. BeeGFS
-reports rounded sizes. The planner tolerates changes of at most 1 GiB
+reports rounded sizes. The forecast tolerates changes of at most 1 GiB
 and 0.01% per target relative to its first measurement. It suppresses
 forecasts for net changes within 0.2 GiB per target. Older usage-only
 measurements lack the inventory evidence needed to establish comparable
 capacity. Network estimates exclude reserved blocks.
 
-**Sample while the page is closed** is optional and starts off. Enabling
+In **Planner → GPU patterns**, **Sample while the page is closed** starts off. Enabling
 it keeps this local service running while the Mac is awake. After the
 page goes idle it checks only Slurm nodes and BeeGFS pools, targets and
 mirror groups every 15 minutes. The samples update history without
@@ -366,7 +382,7 @@ need a path inside the configured BeeGFS folder.
 
 Use **Profile & lab → Former members** to add a former login and its
 verified numeric UID. These entries contribute to storage only. You can
-review them in **Storage across FRCE → Former members**. The dashboard omits
+review them in **Storage → By account → Former members**. The dashboard omits
 ambiguous identities.
 
 ## Cluster usage by user
@@ -416,7 +432,8 @@ inventory retain their own observation times.
   allocated resources. GPU numbers are local to each node.
 - Select a job or press **Enter** on its row to see the partition and
   full folder path. Pending jobs also show the resource request, why the
-  job is waiting and when it became eligible, if known. **Compare waits**
+  job is waiting and when it became eligible, if known. **Check fit**
+  previews matching nodes when the request is available. **Compare waits**
   opens similar requests in the planner.
 - The copy button copies the full path, even when the row shows only the
   folder name. Personal jobs use the Slurm working directory. For
@@ -436,15 +453,20 @@ See the [Slurm and browser checks](verification.md#compute-and-jobs).
 
 ## Storage history
 
-In **Storage across FRCE**, select a pool or location to see its usage
-chart. **Used** and **Available** show the latest capacity check.
-**Net change** shows how much used space grew or shrank between the first and
-last readings in the selected range. Select a location to copy its path,
-check its quota or expand **Mount & permissions**. The transfer host's
-local disk has a capacity reading only.
+In **Storage → By account**, choose a BeeGFS pool and an owner to see
+their usage over time. Select a name in the Pool 1 table to open that
+account’s chart. This leaves the account in the top bar unchanged.
+
+In **Storage → Locations**, select a location to copy its path, check its
+quota or expand **Mount & permissions**. **Used** and **Available** show
+the latest capacity check. The transfer host's local disk has a capacity
+reading only.
+
+In both views, **Net change** shows how much used space grew or shrank
+between the first and last readings in the selected range.
 
 The panel moves as one section in **Settings → Dashboard**. You can hide
-**Capacity & access** or **Usage history** independently.
+**Locations & access** or **Usage history** independently.
 
 The default **7 days** view, **30 days** and **3 months** show the last
 reading each day. If just one day has readings, the chart shows that day
@@ -478,7 +500,7 @@ checks with synthetic readings.
 
 ## BeeGFS storage
 
-Choose **BeeGFS** in the top bar for a quick check. Each ring shows
+Choose **Storage → Overview** for a quick check. Each ring shows
 the percentage free in one shared pool, with the amount of free space
 beside it. A raw reading means usable space is uncertain.
 Open **Target map** to inspect individual targets with the arrow keys.
@@ -490,8 +512,8 @@ Use **Settings → Dashboard** to move the overview or hide individual parts.
 
 ## Pool 1 accounts and folders
 
-For a personal profile, **My account** shows your Pool 1 usage. Add a
-BeeGFS folder in **Profile & lab** to enable the folder map and inventory.
+Open **Storage → By account** for Pool 1 ownership, or **Folders** for
+the saved map. Add a BeeGFS folder in **Profile & lab** to enable the map.
 
 **Lab accounts** shows the Pool 1 space owned by the lab accounts BeeGFS
 reported, including CryoSPARC when available. It checks the configured owner's

@@ -45,3 +45,10 @@
   .fit-heading .job-options {width:100%;}
   .fit-heading button {flex:1;}
 }
+.fit-preview {
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;
+  background:var(--soft-blue);border-radius:8px;font-size:13px;padding:10px 12px;margin-bottom:12px;overflow-wrap:anywhere;
+}
+.fit-preview strong {color:var(--blue);}
+.fit-preview .help {font-size:12px;margin-top:3px;}
+.fit-preview button {color:var(--blue);font-weight:550;padding:6px 10px;font-size:12px;}

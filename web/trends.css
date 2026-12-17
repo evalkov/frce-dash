@@ -1,7 +1,6 @@
-/* One list controls both the capacity details and the history chart. */
+/* Account ownership and location readings share a chart and range controls. */
 #storage-panel [hidden] {display:none;}
 #storage-panel .panel-heading {align-items:center;flex-wrap:wrap;padding-bottom:12px;}
-#trends-panel {scroll-margin-top:100px;}
 #trends-scope {margin-top:4px;}
 #trends-controls {display:grid;justify-items:end;gap:4px;}
 #storage-stamp,#trends-stamp {max-width:none;}

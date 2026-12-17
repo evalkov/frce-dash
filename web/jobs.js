@@ -1,3 +1,4 @@
+import {pendingFitRequest} from './fit.js';
 import {hasService,labName} from './scope.js';
 import {el, count, age, dateTime, bytes} from './ui.js';
 
@@ -119,7 +120,8 @@ function queueLabel(reason) {
   return reason;
 }
 
-function queuedDetail(job,id,when,timing) {
+function queuedDetail(job,id,when,timing,personal,number) {
+  const request=pendingFitRequest(job);
   const submitted=queueAge(timing.submitted), eligible=queueAge(timing.eligible);
   return el('div',{id:id+'-queue',class:'queued-detail',role:'group','aria-label':`Queue details for job ${job.id ?? 'unknown'}`,
     'data-observed-at':when || '',title:when ? 'Queue ages as of '+dateTime(when) : 'Queue observation time unavailable'},
@@ -131,11 +133,16 @@ function queuedDetail(job,id,when,timing) {
     el('span',{class:'queued-explanation'},queueReason(job.reason),
       job.reason && job.reason!=='None' && job.reason!==queueLabel(job.reason) ?
         el('code',{id:id+'-reason',title:'Slurm pending reason'},job.reason) : null),
-    el('button',{id:id+'-compare',class:'queued-compare',type:'button','aria-controls':'planner-panel',
-      'aria-label':`Compare waits for job ${job.id ?? 'request'} with similar lab requests`,
-      title:'Compare the partition, requested GPU model and GPU count across the lab',
-      onclick:event=>event.currentTarget.dispatchEvent(new CustomEvent('compare-request',{bubbles:true,
-        detail:{partition:job.partition,gpus:job.gpus,gpu_types:job.gpu_types}}))},'Compare waits ↓'));
+    el('div',{class:'queued-actions'},
+      request && el('button',{id:id+'-fit',type:'button','aria-controls':'planner-fit',
+        'aria-label':'Check fit for job '+number,title:'Check available nodes using this request',
+        onclick:event=>event.currentTarget.dispatchEvent(new CustomEvent('fit-request',{bubbles:true,
+          detail:{request,id:'#'+number,when,personal}}))},'Check fit ↓'),
+      el('button',{id:id+'-compare',class:'queued-compare',type:'button','aria-controls':'planner-panel',
+        'aria-label':`Compare waits for job ${job.id ?? 'request'} with similar lab requests`,
+        title:'Compare the partition, requested GPU model and GPU count across the lab',
+        onclick:event=>event.currentTarget.dispatchEvent(new CustomEvent('compare-request',{bubbles:true,
+          detail:{partition:job.partition,gpus:job.gpus,gpu_types:job.gpu_types}}))},'Compare waits ↓')));
 }
 
 function requestedMemory(job) {
@@ -175,7 +182,7 @@ function copyFolder(job,id) {
   return el('div',{class:'job-copy-action'},button,feedback);
 }
 
-function jobFacts(job,id,when,timing,source) {
+function jobFacts(job,id,when,timing,source,personal,number) {
   const nodes=Number.isSafeInteger(job.requested_nodes) && job.requested_nodes>0 ?
     quantity(job.requested_nodes,'node') : 'Node count not reported';
   const start=epoch(job.start_time);
@@ -188,7 +195,7 @@ function jobFacts(job,id,when,timing,source) {
       job.folder ? fact(source,el('code',{class:'job-path'},job.folder)) : fact('Folder','Unavailable'),
       job.workdir && job.folder && job.workdir!==job.folder ?
         fact('Launch directory',el('code',{class:'job-path'},job.workdir)) : null),
-    job.pending ? queuedDetail(job,id,when,timing) : null);
+    job.pending ? queuedDetail(job,id,when,timing,personal,number) : null);
 }
 
 function jobEntry(job,group,when,index) {
@@ -220,7 +227,7 @@ function jobEntry(job,group,when,index) {
           job.pending ? el('span',{class:'job-sr'},'Wait reason ') : null,placement),
         el('span',{class:'job-folder',title:job.folder ? source+' · '+job.folder : 'Folder unavailable'},
           job.folder ? el('bdi',{dir:'ltr'},folderLabel(job)) : '—')),
-      jobFacts(job,id,when,timing,source)),
+      jobFacts(job,id,when,timing,source,group==='personal',number)),
     job.folder ? copyFolder(job,id) : null);
 }
 

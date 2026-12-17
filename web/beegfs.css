@@ -1,5 +1,5 @@
 /* One BeeGFS overview, with independent readings and timestamps. */
-#usage-panel {
+#storage-panel {
   --bee-pad:24px;
   --bee-arc:#198474;
   --bee-track:var(--usage-track);
@@ -11,7 +11,7 @@
   --bee-owner-5:#b65c6c;
   --bee-owner-6:#8593a6;
 }
-:root[data-mode=dark] #usage-panel {
+:root[data-mode=dark] #storage-panel {
   --bee-arc:#64c5b2;
   --bee-owner-0:#719bea;
   --bee-owner-1:#50bca6;
@@ -21,19 +21,65 @@
   --bee-owner-5:#e88598;
   --bee-owner-6:#9cadbf;
 }
-#usage-panel [hidden] {display:none;}
-#usage-panel .source-stamp {max-width:none;}
-#usage-panel:has(#health-panel[hidden] + #pool-panel[hidden]) #pool-stamp {display:none;}
-.bee-heading {
-  display:flex;align-items:baseline;justify-content:space-between;gap:2px 12px;flex-wrap:wrap;
-  padding:18px var(--bee-pad) 12px;
-}
-#health-panel,#pool-panel {padding-inline:var(--bee-pad);scroll-margin-top:62px;}
+#storage-panel .source-stamp {max-width:none;}
+.storage-heading {justify-content:flex-start;gap:10px 18px;}
+#storage-panel .storage-heading {padding-bottom:16px;}
+#pool-stamp {margin-left:auto;}
+#health-panel,#pool-panel {padding-inline:var(--bee-pad);}
 #health-panel {padding-bottom:14px;}
 #pool-panel {padding-bottom:18px;}
-#usage-panel :is(.help,.warning-text) {overflow-wrap:anywhere;}
-#usage-panel .badge {white-space:normal;}
-#usage-breakdown {border-top:1px solid var(--line);}
+#storage-panel :is(.help,.warning-text) {overflow-wrap:anywhere;}
+#storage-panel .badge {white-space:normal;}
+#storage-accounts,#storage-locations,#storage-folders {border-top:1px solid var(--line);}
+#storage-accounts {display:grid;grid-template-columns:minmax(0,43%) minmax(0,1fr);}
+#storage-accounts:has(> [hidden]) {grid-template-columns:minmax(0,1fr);}
+#usage-breakdown,#my-storage {min-width:0;}
+#usage-breakdown:not([hidden]) + #my-storage {border-left:1px solid var(--line);}
+#storage-trends .panel-heading {gap:6px 12px;padding-block:14px 10px;}
+#my-storage #trends-content {grid-template-columns:minmax(0,1fr);gap:14px;padding-top:12px;}
+#my-storage .trend-body {padding:0;border:0;}
+#my-storage .trend-heading {padding-inline:0;}
+#my-storage .trend-heading h3 {font-size:15px;}
+#my-storage .trend-title h3 {font-size:15px;}
+#my-storage .trend-title {gap:5px 12px;}
+#my-storage .trend-note {margin-bottom:8px;font-size:12px;}
+.pool-options {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+.pool-options button {border:1px solid var(--line);font-weight:550;}
+#storage-accounts .pool-options button[aria-pressed=true] {border-color:var(--blue);box-shadow:none;}
+#usage-distribution button.bee-owner {
+  color:var(--blue);background:none;border:none;padding:4px 0;text-align:left;
+  overflow-wrap:anywhere;font-size:inherit;font-weight:550;
+}
+#usage-distribution button.bee-owner:hover {text-decoration:underline;}
+#usage-distribution tr:has([aria-pressed=true]) {background:var(--soft-blue);}
+#usage-distribution tr:has([aria-pressed=true]) .bee-owner {font-weight:700;}
+#storage-views button {min-width:0;}
+#storage-panel .storage-heading {padding-inline:var(--bee-pad);}
+#inventory-title {font-size:16px;}
+@media(max-width:1050px) {
+  .pool-options .trend-source {flex-wrap:wrap;gap:0 6px;}
+  #storage-panel .storage-heading {gap:8px 12px;}
+  #storage-views button {padding-inline:12px;}
+}
+@media(max-width:900px) {
+  #storage-accounts {grid-template-columns:minmax(0,1fr);}
+  #usage-breakdown:not([hidden]) + #my-storage {border:0;border-top:1px solid var(--line);}
+  #usage-accounts {padding-bottom:12px;}
+}
+@media(max-width:660px) {
+  #storage-views {order:2;width:100%;}
+  #storage-views button {flex:auto;padding:6px 4px;font-size:13px;}
+}
+@media(max-width:490px) {
+  #storage-panel .storage-heading {padding:12px;}
+  #storage-views button {font-size:12px;padding-inline:2px;}
+  .pool-options .trend-source {display:grid;justify-items:start;}
+  .pool-options .trend-source span {text-align:left;}
+  #my-storage .panel-heading,#my-storage .panel-content {padding-inline:12px;}
+}
+@media(max-width:380px) {
+  #storage-views {display:grid;grid-template-columns:repeat(2,1fr);}
+}
 
 /* Health and quota summaries double as controls for the precise readings. */
 #health-targets>summary,.bee-quotas>summary {
@@ -122,50 +168,13 @@ summary:hover .bee-more {text-decoration:underline;text-underline-offset:3px;}
 .bee-owner {display:inline-flex;align-items:center;gap:8px;max-width:100%;}
 .bee-key {display:inline-block;flex:none;width:10px;height:10px;border-radius:3px;}
 .usage-share {font-weight:600;}
-#usage-accounts:has(+ #project-column[hidden]) {grid-column:1/-1;}
 #usage-distribution {min-width:0;}
-#usage-accounts:has(+ #project-column[hidden]) #usage-distribution {container-type:inline-size;}
 #usage-distribution:empty {display:none;}
 .account-summary {min-width:0;}
-@media(min-width:921px) {
-  #usage-accounts:has(+ #project-column[hidden]):has(#usage-distribution:not(:empty)) {
-    display:grid;grid-template-columns:minmax(300px,29%) minmax(0,1fr);
-    align-items:center;gap:clamp(24px,3vw,48px);
-  }
-  #usage-accounts:has(+ #project-column[hidden]) .bee-band {margin-top:0;}
-}
-
-/* Present the same account rows as a legend where there is room.
-   The column headings remain available to screen readers. */
-@container (min-width:540px) {
-  #usage-distribution .table-scroll {margin:10px 0 0;}
-  #usage-distribution table {display:block;}
-  #usage-distribution thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;}
-  #usage-distribution tbody {
-    display:grid;grid-template-columns:repeat(auto-fit,minmax(16%,1fr));
-  }
-  #usage-distribution tr {
-    display:grid;grid-template-columns:auto 1fr;align-content:start;gap:3px 8px;
-    min-width:0;padding:6px 12px;border-radius:6px;
-  }
-  #usage-distribution tr:first-child {padding-left:0;}
-  #usage-distribution tr:last-child {padding-right:0;}
-  #usage-accounts #usage-distribution td {min-width:0;border:0;padding:0;text-align:left;}
-  #usage-distribution td:first-child {grid-column:1/-1;font-weight:550;}
-  #usage-distribution td:nth-child(2) {font-weight:650;}
-  #usage-accounts #usage-distribution td:nth-child(3) {font-size:12px;}
-  #usage-distribution .usage-share {font-weight:450;color:var(--muted);}
-  #usage-accounts #usage-distribution td:last-child {grid-column:1/-1;font-size:12px;color:var(--muted);}
-  #usage-distribution .bee-owner {gap:6px;}
-  #usage-distribution .usage-increase {font-weight:550;}
-}
-@container (min-width:540px) and (max-width:870px) {
-  #usage-distribution tr {grid-template-columns:1fr;padding-inline:5px;}
-}
-:root[data-density=compact] :is(.bee-heading,.usage-column) {padding-block:12px;}
+:root[data-density=compact] .usage-column {padding-block:12px;}
 :root[data-density=compact] .bee-capacity {margin-bottom:12px;}
 @media(max-width:1150px) {
-  #usage-panel {--bee-pad:18px;}
+  #storage-panel {--bee-pad:18px;}
   .bee-pool+.bee-pool {padding-left:14px;}
   .bee-pool {padding-right:6px;}
   .bee-pool-reading .help {font-size:12px;}
@@ -183,7 +192,7 @@ summary:hover .bee-more {text-decoration:underline;text-underline-offset:3px;}
   .bee-group {padding-left:12px;}
 }
 @media(max-width:720px) {
-  #usage-panel {--bee-pad:16px;}
+  #storage-panel {--bee-pad:16px;}
   .health-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}
   .health-tile {flex-wrap:nowrap;font-size:12px;}
   .bee-capacity {grid-template-columns:minmax(0,1fr);gap:10px;margin-bottom:14px;}
@@ -200,16 +209,14 @@ summary:hover .bee-more {text-decoration:underline;text-underline-offset:3px;}
   .bee-target {min-width:18px;}
 }
 @media(max-width:540px) {
-  .bee-heading {padding-block:14px 8px;}
   .health-tile {display:grid;grid-template-columns:auto 1fr;gap:0 6px;align-items:center;}
   .health-tile strong {grid-column:2;font-size:14px;}
   .usage-totals strong {font-size:26px;}
   .usage-heading h3 {font-size:16px;}
 }
 @media(max-width:360px) {
-  #usage-panel {--bee-pad:12px;}
+  #storage-panel {--bee-pad:12px;}
   .bee-owner {gap:4px;}
-  #usage-panel :is(.source-stamp, .bee-heading h2) {letter-spacing:-.4px;}
-  .bee-heading h2 {font-size:18px;}
+  #storage-panel .source-stamp {letter-spacing:-.4px;}
   .bee-key {width:8px;height:8px;}
 }

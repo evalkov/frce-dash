@@ -299,13 +299,11 @@ function explorer(versions,root,initial,restore) {
   });
 }
 
-window.addEventListener('hashchange',()=>{
-  if(location.hash==='#pool1-inventory' || location.hash==='#inventory-panel') {
-    const pool=location.hash==='#pool1-inventory' || !latest?.inventory_version ? '1' : 'all';
-    if(pool!==activePool) selectPool?.(pool);
-    if(!byId('inventory-panel').hidden) byId('inventory-panel').scrollIntoView();
-  }
-});
+export function followInventoryBookmark(id) {
+  if(id!=='pool1-inventory' && id!=='inventory-panel') return;
+  const pool=id==='pool1-inventory' || !latest?.inventory_version ? '1' : 'all';
+  if(pool!==activePool) selectPool?.(pool);
+}
 
 export function syncInventory(status) {
   latest=status;
@@ -327,9 +325,6 @@ export function syncInventory(status) {
   const scroll=byId('inventory-list')?.scrollTop || 0;
   savedView=null;
   for(const id of ['inventory-content','inventory-notice','inventory-stamp']) byId(id).replaceChildren();
-  const enabled=available && !status.preferences?.hidden?.includes('inventory');
-  byId('inventory-link').hidden=!enabled;
-  byId('inventory-panel').hidden=!available || (!enabled && !['#inventory-panel','#pool1-inventory'].includes(location.hash));
   if(status.pool1_scan) setFolderTotal(null);
   if(!available) return load=null;
   poolButton('all').hidden=!versions.all;

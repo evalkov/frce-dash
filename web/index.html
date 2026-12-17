@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="/settings.css">
   <link rel="stylesheet" href="/inventory.css">
   <link rel="stylesheet" href="/beegfs.css">
+  <link rel="stylesheet" href="/navigation.css">
   <script type="module" src="/dashboard.js"></script>
 </head>
 <body>
@@ -34,20 +35,28 @@
     <div class="brand">
       <h1>FRCE <span id="lab-name">Dashboard</span></h1>
     </div>
+    <div id="account-context"></div>
     <nav aria-label="Jump to">
       <a href="#accounts-panel">Accounts</a>
       <a href="#jobs-panel">Jobs</a>
       <a href="#planner-panel" id="planner-link">Planner</a>
       <a href="#history-panel">Utilization</a>
-      <a href="#usage-panel" id="beegfs-link">BeeGFS</a>
-      <a href="#inventory-panel" id="inventory-link" hidden>Folders</a>
-      <a href="#storage-panel">Storage</a>
+      <a href="#storage-panel" id="storage-link">Storage</a>
+      <a href="#storage-folders" id="inventory-link" hidden>Folders</a>
     </nav>
     <div class="header-controls">
-      <label class="auto-label"><input id="auto-refresh" type="checkbox" checked> Auto-refresh</label>
+      <label class="auto-label"><input id="auto-refresh" type="checkbox" checked aria-label="Auto-refresh" title="Auto-refresh"> <span>Auto-refresh</span></label>
       <button id="refresh" type="button">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="M20 4v6h-6M20 10A8 8 0 1 0 19 16"/></svg>
         <span id="refresh-label">Refresh</span>
+      </button>
+      <button type="button" id="plan-alerts" class="header-icon" aria-haspopup="dialog" aria-label="Alerts" title="Alerts" disabled>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 17h17c-2.5-2.5-2.5-5-2.5-8a6 6 0 0 0-12 0c0 3 0 5.5-2.5 8ZM10 20a2.3 2.3 0 0 0 4 0M12 2V1"/></svg>
+        <span id="alert-count" hidden></span>
+      </button>
+      <button type="button" id="plan-reports" class="header-icon" aria-haspopup="dialog" aria-label="Export monthly report" title="Export monthly report" disabled>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+        <span>Export</span>
       </button>
       <button type="button" id="open-settings" aria-haspopup="dialog" aria-label="Settings" title="Settings">
         <svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
@@ -71,7 +80,7 @@
     <section class="panel" id="accounts-panel" aria-labelledby="accounts-title">
       <div class="panel-heading accounts-heading">
         <h2 id="accounts-title">Usage by account</h2>
-        <div id="account-views" role="tablist" aria-label="Account scope">
+        <div id="account-views" class="scope-tabs" role="tablist" aria-label="Account scope">
           <button type="button" id="accounts-lab" role="tab" aria-selected="true" aria-controls="lab-panel">Lab</button>
           <button type="button" id="accounts-cluster" role="tab" aria-selected="false" aria-controls="cluster-panel" tabindex="-1">Cluster</button>
         </div>
@@ -94,12 +103,8 @@
         <div class="job-options" id="planner-options" role="group" aria-label="Planning view">
           <button type="button" id="plan-fit" aria-controls="planner-content" aria-pressed="true">Availability &amp; fit</button>
           <button type="button" id="plan-queue" aria-controls="planner-content" aria-pressed="false">Queue waits</button>
-          <button type="button" id="plan-efficiency" aria-controls="planner-content" aria-pressed="false">Efficiency</button>
+          <button type="button" id="plan-efficiency" aria-controls="planner-content" aria-pressed="false">Request sizing</button>
           <button type="button" id="plan-availability" aria-controls="planner-content" aria-pressed="false">GPU patterns</button>
-          <button type="button" id="plan-runway" aria-controls="planner-content" aria-pressed="false">Storage runway</button>
-          <button type="button" id="plan-failures" aria-controls="planner-content" aria-pressed="false">Job failures</button>
-          <button type="button" id="plan-alerts" aria-controls="planner-content" aria-pressed="false">Alerts</button>
-          <button type="button" id="plan-reports" aria-controls="planner-content" aria-pressed="false">Reports</button>
         </div>
       </div>
       <div id="planner-content" class="panel-content" role="region" aria-labelledby="plan-fit">
@@ -164,102 +169,126 @@
         </div>
         <div id="history-breakdown"></div>
         <div id="efficiency-extras"></div>
+        <details id="history-failures" class="section-detail">
+          <summary id="failures-toggle">Job failures <span id="failure-caption"></span></summary>
+          <div id="failure-details"></div>
+        </details>
       </div>
     </section>
-    <section class="panel" id="usage-panel" aria-labelledby="beegfs-title">
-      <div class="bee-heading">
-        <h2 id="beegfs-title">BeeGFS storage</h2>
+    <section class="panel" id="storage-panel" aria-labelledby="storage-title" tabindex="-1">
+      <div class="panel-heading storage-heading">
+        <h2 id="storage-title">Storage</h2>
+        <div id="storage-views" class="scope-tabs" role="tablist" aria-label="Storage views">
+          <button type="button" id="storage-tab-overview" role="tab" aria-selected="true" aria-controls="usage-panel">Overview</button>
+          <button type="button" id="storage-tab-accounts" role="tab" aria-selected="false" aria-controls="storage-accounts" tabindex="-1">By account</button>
+          <button type="button" id="storage-tab-folders" role="tab" aria-selected="false" aria-controls="storage-folders" tabindex="-1">By folder</button>
+          <button type="button" id="storage-tab-locations" role="tab" aria-selected="false" aria-controls="storage-locations" tabindex="-1">Locations</button>
+        </div>
         <span id="pool-stamp" class="source-stamp">Not checked</span>
       </div>
-      <div id="health-panel" data-bee-part="health" role="region" aria-label="BeeGFS health">
-        <div id="health-content"><p class="empty">Waiting for health checks…</p></div>
-      </div>
-      <div id="pool-panel" data-bee-part="pool" role="region" aria-label="Shared capacity and quotas">
-        <div id="pool-content"><p class="empty">Waiting for shared capacity…</p></div>
-      </div>
-      <div id="usage-breakdown" data-bee-part="usage">
-        <div id="usage-accounts" class="usage-column">
-          <div class="account-summary">
-            <div class="usage-heading"><h3 id="usage-title">Pool 1 · Accounts</h3><span id="usage-stamp" class="source-stamp"></span></div>
-            <div id="usage-summary"><p class="help">Checking BeeGFS account usage…</p></div>
-            <details id="usage-scopes" class="help" hidden>
-              <summary>How accounts and folders compare</summary>
-              <p><strong id="usage-comparison"></strong> Accounts cover files owned anywhere on Pool 1. The map counts readable Pool 1 files under your BeeGFS root, whoever owns them. These totals overlap.</p>
-              <div id="usage-owners"></div>
-            </details>
-          </div>
-          <div id="usage-distribution"></div>
+      <div id="usage-panel" role="tabpanel" aria-labelledby="storage-tab-overview">
+        <div id="health-panel" data-bee-part="health" role="region" aria-label="BeeGFS health">
+          <div id="health-content"><p class="empty">Waiting for health checks…</p></div>
         </div>
+        <div id="pool-panel" data-bee-part="pool" role="region" aria-label="Shared capacity and quotas">
+          <div id="pool-content"><p class="empty">Waiting for shared capacity…</p></div>
+        </div>
+        <details id="storage-forecast" class="section-detail">
+          <summary id="forecast-toggle">Growth forecast <span id="forecast-caption"></span></summary>
+          <div id="forecast-details"></div>
+        </details>
+      </div>
+      <div id="storage-accounts" role="tabpanel" aria-labelledby="storage-tab-accounts" hidden>
+        <div id="usage-breakdown" data-bee-part="usage">
+          <div id="usage-accounts" class="usage-column">
+            <div class="account-summary">
+              <div class="usage-heading"><h3 id="usage-title">Pool 1 · Accounts</h3><span id="usage-stamp" class="source-stamp"></span></div>
+              <div id="usage-summary"><p class="help">Checking BeeGFS account usage…</p></div>
+              <details id="usage-scopes" class="help" hidden>
+                <summary>How accounts and folders compare</summary>
+                <p><strong id="usage-comparison"></strong> Accounts cover files owned anywhere on Pool 1. The map counts readable Pool 1 files under your BeeGFS root, whoever owns them. These totals overlap.</p>
+                <div id="usage-owners"></div>
+              </details>
+            </div>
+            <div id="usage-distribution"></div>
+          </div>
+        </div>
+        <div id="my-storage">
+          <div id="storage-trends">
+            <div class="panel-heading">
+              <p id="trends-scope" class="help"></p>
+              <div id="trends-controls">
+                <div class="job-options" role="group" aria-label="Storage date range">
+                  <button type="button" id="trends-24h" aria-pressed="false">24 hours</button>
+                  <button type="button" id="trends-7d" aria-pressed="true">7 days</button>
+                  <button type="button" id="trends-30d" aria-pressed="false">30 days</button>
+                  <button type="button" id="trends-3m" aria-pressed="false">3 months</button>
+                </div>
+                <span id="storage-stamp" class="source-stamp"></span>
+              </div>
+            </div>
+            <div id="trends-panel" class="panel-content">
+              <p id="trends-warning" class="warning-text help" role="status"></p>
+              <div id="trends-content"><p class="empty">Reading storage locations…</p></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="storage-folders" role="tabpanel" aria-labelledby="storage-tab-folders" hidden>
         <div class="usage-column" id="project-column" hidden>
           <div id="project-content"><h3>Pool 1 · Saved folder sizes</h3><p class="help">Reading the latest folder snapshot…</p></div>
           <p id="project-warning" class="help warning-text"></p>
           <div id="project-hints" class="help"></div>
         </div>
-      </div>
-    </section>
-    <section class="panel" id="inventory-panel" aria-labelledby="inventory-title" hidden>
-      <div class="panel-heading">
-        <div class="scan-intro">
-          <div class="scan-heading">
-            <h2 id="inventory-title">BeeGFS folders</h2>
-            <div id="inventory-pools" class="scan-switch" role="group" aria-label="BeeGFS storage pool">
-              <button type="button" id="inventory-pool-all" aria-pressed="true">All pools <span></span></button>
-              <button type="button" id="pool1-inventory" aria-pressed="false">Pool 1 <span></span></button>
+        <section id="inventory-panel" aria-labelledby="inventory-title" hidden>
+          <div class="panel-heading">
+            <div class="scan-intro">
+              <div class="scan-heading">
+                <h3 id="inventory-title">BeeGFS folders</h3>
+                <div id="inventory-pools" class="scan-switch" role="group" aria-label="BeeGFS storage pool">
+                  <button type="button" id="inventory-pool-all" aria-pressed="true">All pools <span></span></button>
+                  <button type="button" id="pool1-inventory" aria-pressed="false">Pool 1 <span></span></button>
+                </div>
+              </div>
+              <div id="inventory-stamp" class="help"></div>
+            </div>
+            <div class="scan-actions">
+              <div id="inventory-metrics" class="scan-switch" role="group" aria-label="Size the sunburst by">
+                <button type="button" id="inventory-size" aria-pressed="true">Space</button>
+                <button type="button" id="inventory-files" aria-pressed="false">File count</button>
+              </div>
+              <button type="button" id="pool1-update" aria-controls="pool1-confirm" aria-expanded="false" hidden>Update Pool 1</button>
             </div>
           </div>
-          <div id="inventory-stamp" class="help"></div>
-        </div>
-        <div class="scan-actions">
-          <div id="inventory-metrics" class="scan-switch" role="group" aria-label="Size the sunburst by">
-            <button type="button" id="inventory-size" aria-pressed="true">Space</button>
-            <button type="button" id="inventory-files" aria-pressed="false">File count</button>
+          <div class="panel-content">
+            <div id="pool1-confirm" hidden>
+              <p>Submit one read-only Slurm job for <code id="pool1-root"></code>? It uses up to 16 CPUs to check file placement. You can close the dashboard while it runs.</p>
+              <button type="button" id="pool1-submit">Start Pool 1 scan</button>
+              <button type="button" id="pool1-dismiss">Cancel</button>
+            </div>
+            <div id="pool1-progress" role="status"></div>
+            <div id="pool1-error" role="alert"></div>
+            <div id="inventory-notice" role="status"></div>
+            <div id="inventory-content"></div>
           </div>
-          <button type="button" id="pool1-update" aria-controls="pool1-confirm" aria-expanded="false" hidden>Update Pool 1</button>
-        </div>
-      </div>
-      <div class="panel-content">
-        <div id="pool1-confirm" hidden>
-          <p>Submit one read-only Slurm job for <code id="pool1-root"></code>? It uses up to 16 CPUs to check file placement. You can close the dashboard while it runs.</p>
-          <button type="button" id="pool1-submit">Start Pool 1 scan</button>
-          <button type="button" id="pool1-dismiss">Cancel</button>
-        </div>
-        <div id="pool1-progress" role="status"></div>
-        <div id="pool1-error" role="alert"></div>
-        <div id="inventory-notice" role="status"></div>
-        <div id="inventory-content"></div>
-      </div>
-    </section>
-    <section class="panel" id="folders-panel" aria-labelledby="folders-title" hidden>
-      <div class="panel-heading">
-        <h2 id="folders-title">Pool 1 folder explorer</h2>
-        <span id="folders-stamp" class="source-stamp">Awaiting first inventory</span>
-      </div>
-      <div id="folders-content" class="panel-content"></div>
-    </section>
-    <section class="panel" id="storage-panel" aria-labelledby="storage-title">
-      <div class="panel-heading">
-        <div>
-          <h2 id="storage-title">Storage across FRCE</h2>
-          <p id="trends-scope" class="help"></p>
-        </div>
-        <div id="trends-controls">
-          <div class="job-options" role="group" aria-label="Storage date range">
-            <button type="button" id="trends-24h" aria-pressed="false">24 hours</button>
-            <button type="button" id="trends-7d" aria-pressed="true">7 days</button>
-            <button type="button" id="trends-30d" aria-pressed="false">30 days</button>
-            <button type="button" id="trends-3m" aria-pressed="false">3 months</button>
+        </section>
+        <section id="folders-panel" aria-labelledby="folders-title" hidden>
+          <div class="panel-heading">
+            <h3 id="folders-title">Pool 1 folder explorer</h3>
+            <span id="folders-stamp" class="source-stamp">Awaiting first inventory</span>
           </div>
-          <span id="storage-stamp" class="source-stamp"></span>
-        </div>
+          <div id="folders-content" class="panel-content"></div>
+        </section>
       </div>
-      <div id="trends-panel" class="panel-content">
-        <p id="trends-warning" class="warning-text help" role="status"></p>
-        <div id="trends-content"><p class="empty">Reading storage locations…</p></div>
-      </div>
+      <div id="storage-locations" role="tabpanel" aria-labelledby="storage-tab-locations" hidden></div>
     </section>
     <details class="sources" id="source-details"><summary id="source-details-summary">Collection details & freshness</summary><div id="sources-content"></div></details>
   </main>
   <footer><span>FRCE dashboard</span><span>Read-only · Source timestamps preserved · Folder inventories run separately</span></footer>
+  <dialog id="tool-dialog" aria-labelledby="tool-title">
+    <header><h2 id="tool-title"></h2><button type="button" id="tool-close" aria-label="Close" autofocus>×</button></header>
+    <div id="tool-content"></div>
+  </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
     <header><h2 id="settings-title">Settings</h2><button type="button" id="settings-close" aria-label="Close settings">×</button></header>
     <div class="settings-body">

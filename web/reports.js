@@ -23,9 +23,19 @@ function download(report) {
 }
 
 function printSummary() {
+  // A modal is fixed to the viewport in print, clipping longer reports.
+  // Print the actual report in document flow, then return it to the dialog.
+  const report=document.getElementById('report-body');
+  const parent=report.parentElement;
+  const restore=()=>{
+    document.body.classList.remove('print-report');
+    parent.append(report);
+    window.removeEventListener('afterprint',restore);
+  };
   document.body.classList.add('print-report');
-  window.addEventListener('afterprint',()=>document.body.classList.remove('print-report'),{once:true});
-  window.print();
+  document.body.append(report);
+  window.addEventListener('afterprint',restore,{once:true});
+  try { window.print(); } catch(error) { restore(); throw error; }
 }
 
 function summary({totals,accounts,storage,days,personal_only}) {
@@ -128,8 +138,8 @@ export function renderReports(status,online) {
   const month=el('select',{id:'report-month',onchange:event=>show(event.target.value)},
     months.map(key=>el('option',{value:key,selected:key===selected},monthTitle(key))));
   show(selected);
-  return el('section',{id:'reports','aria-labelledby':'reports-title'},
-    el('div',{class:'report-tools'},el('h3',{id:'reports-title'},status.personal_only ? 'Monthly report' : 'Monthly lab report'),
+  return el('section',{id:'reports','aria-labelledby':'tool-title'},
+    el('div',{class:'report-tools'},
       el('label',{},'Month ',month),
       el('button',{type:'button',id:'report-download',onclick:()=>download(report)},'Download CSV'),
       el('button',{type:'button',id:'report-print',onclick:printSummary},'Print summary')),

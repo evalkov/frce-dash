@@ -109,3 +109,18 @@ export function metric(label, value, detail, anchor, kind) {
     el('span', {class:'metric-label'}, icon, label), el('strong', {class:'metric-value'}, value),
     el('span', {class:'metric-detail'}, detail));
 }
+
+// Re-render time-sensitive results only when a section or one of its
+// independent checks crosses the freshness boundary.
+export function ageKey(status,online,groups) {
+  const flags=[online];
+  for(const name of groups) {
+    const section=status.sections[name];
+    if(!section) continue;
+    flags.push(Boolean(fresh(section)), Date.now()-Date.parse(section?.data?.observed_at)<=section?.cadence_seconds*2000);
+    for(const check of Object.values(section?.data?.checks || {})) {
+      flags.push(Date.now()-Date.parse(check.last_success_at)<=section.cadence_seconds*2000);
+    }
+  }
+  return flags.join();
+}

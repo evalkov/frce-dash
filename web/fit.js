@@ -9,6 +9,7 @@ export const fitPresets=Object.freeze({
   multi:{label:'8 GPUs · 64 CPUs',gpus:8,cpus:64,memory:512}
 });
 const views=new Map();
+let preview;
 function requestView(status) {
   const profile=profileKey(status), key='frce-fit-v1-'+profile;
   if(!views.has(profile)) {
@@ -35,14 +36,52 @@ function requestView(status) {
     } catch { /* Storage is optional. */ }
     views.set(profile,view);
   }
+  if(preview?.profile===profile) return {view:preview,save:()=>{preview.job.edited=true;}};
   return {view:views.get(profile),save:()=>{
     try { const {expanded,...request}=views.get(profile);localStorage.setItem(key,JSON.stringify(request)); } catch { /* Keep this profile in memory. */ }
   }};
 }
 
+// Only import requests that this single-node, single-model tool can express.
+// Older pending rows carried request counts in the ordinary allocation fields.
+export function pendingFitRequest(job) {
+  if(!job?.pending || job.requested_nodes!==1 || typeof job.partition!=='string' ||
+    !/^[a-z0-9_.-]{1,80}$/i.test(job.partition)) return null;
+  const field=name=>Object.hasOwn(job,'requested_'+name) ? job['requested_'+name] : job[name];
+  const cpus=field('cpus'), gpus=field('gpus'), types=field('gpu_types');
+  const ram=job.requested_memory_bytes;
+  if(!integer(cpus) || !cpus || cpus>65536 || !integer(gpus) || gpus>64 ||
+    !/^[0-9]{1,16}$/.test(String(ram)) || Number(ram)<=0 || Number(ram)>1048576*Number(GIB)) return null;
+  const models=Object.entries(types || {});
+  if(models.length!==(gpus ? 1 : 0)) return null;
+  let model='any';
+  if(gpus) {
+    const [key,total]=models[0];
+    if(!/^[a-z0-9_.-]{1,80}$/i.test(key) || total!==gpus || ['any','unknown'].includes(key.toLowerCase())) return null;
+    if(key.toLowerCase()!=='gpu') model=key.toLowerCase();
+  }
+  // Numbers this small are exact binary fractions in GiB. A 512 MiB
+  // request must still match when less than a whole GiB remains.
+  return {cpuOnly:!gpus,cpus:String(cpus),gpus:String(gpus),model,partition:job.partition,
+    memory:String(Number(ram)/Number(GIB))};
+}
+
+// Job previews and edits are tab-local. Never store the job or replace
+// either of the user's saved CPU and GPU requests.
+export function previewJobFit(status,{request,id,when,personal}) {
+  preview=null;
+  const {view}=requestView(status);
+  const {cpuOnly,partition,cpus,memory,gpus,model}=request;
+  preview={...view,profile:profileKey(status),expanded:false,cpuOnly,cpu:{...view.cpu},
+    job:{id,when,personal,edited:false}};
+  if(cpuOnly) preview.cpu={partition,cpus,memory};
+  else Object.assign(preview,{partition,cpus,memory,gpus,model,preset:'custom'});
+}
+
 // Availability shortcuts change the request only when the user picks a row.
 // Filtering the inventory never changes a request or its saved resource counts.
 export function chooseFitResource(status,kind,value) {
+  preview=null;
   const {view,save}=requestView(status);
   view.cpuOnly=kind==='partition';
   if(view.cpuOnly) view.cpu.partition=value;
@@ -131,6 +170,10 @@ export function fitAnalysis(status,request,online,now=Date.now()) {
   for(const [key,label,max] of [['gpus','GPUs',64],['cpus','CPUs',65536],['memory','RAM in GiB',1048576]]) {
     if(parsed.cpuOnly && key==='gpus') {parsed.gpus=0;continue;}
     const value=Number(request[key]);
+    if(key==='memory' && request.job && value>0 && value<=max && integer(value*Number(GIB))) {
+      parsed.memory=value;
+      continue;
+    }
     if(String(request[key] ?? '').trim()==='' || !integer(value) || value<1 || value>max) errors.push(`${label} must be a whole number from 1 to ${count(max)}.`);
     parsed[key]=value;
   }
@@ -139,10 +182,11 @@ export function fitAnalysis(status,request,online,now=Date.now()) {
   const source={available:Array.isArray(nodes) && nodes.length>0,
     current:section?.collection_state!=='error' && current(check,section?.cadence_seconds,online,now),
     observed:check?.last_success_at || null};
-  const policy=policyFor(status,parsed,online,now);
+  const policy=request.job && !request.job.personal ?
+    {verified:false,blockers:[],notes:[],typed:{},hardwareOnly:true} : policyFor(status,parsed,online,now);
   const result={errors,source,policy,matches:[],unknown:[],blocked:[],hardwareCount:0,considered:0};
   if(errors.length || !source.available) return result;
-  const requestedMemory=BigInt(parsed.memory)*GIB, seen=new Set();
+  const requestedMemory=BigInt(parsed.memory*Number(GIB)), seen=new Set();
   for(const node of nodes) {
     if(!node.name || seen.has(node.name) || !node.partitions?.includes(parsed.partition)) continue;
     seen.add(node.name);result.considered++;
@@ -201,7 +245,9 @@ function resultNodes(analysis,status,view,toggle) {
         el('th',{scope:'row',class:'mono'},node.name),
         !view.cpuOnly && el('td',{},node.types.map(type=>`${count(type.gpus)} ${type.model.toUpperCase()}`).join(' / ')),
         el('td',{},count(node.cpus)),el('td',{},bytes(node.memory))))))) : null;
-  const policyNode=el('div',{id:'fit-policy',class:'fit-policy'},
+  const policyNode=policy.hardwareOnly ? el('div',{id:'fit-policy',class:'fit-policy'},
+    el('strong',{},'Hardware only'),el('p',{class:'help'},'Slurm access and limits for this account are unverified.')) :
+    el('div',{id:'fit-policy',class:'fit-policy'},
     el('div',{},el('strong',{},'Slurm limits · ',status.account || 'account unverified'),
       policy.verified ? el('span',{class:'help'},'Checked ',observedTime(policy.observed)) : badge('Policy unverified','warning')),
     [...policy.blockers,...policy.notes].map(message=>el('p',{class:policy.blockers.includes(message) ? 'warning-text' : 'help'},message)),
@@ -224,16 +270,18 @@ export function fitOptions(status,request) {
 }
 
 export function renderFit(status,online,reflectRequest=()=>{}) {
-  const {view,save}=requestView(status);
+  let {view,save}=requestView(status);
   const root=el('section',{id:'fit-planner',class:'fit-planner','aria-labelledby':'fit-title'});
   function draw() {
     const focused=document.activeElement?.id;
     const {cpuOnly}=view, request=cpuOnly ? view.cpu : view;
     const {partitions,models}=fitOptions(status,request);
+    const previewLabel=el('strong',{id:'fit-job-label'});
     const scope=el('p',{id:'fit-scope',class:'help'});
     const results=el('div',{id:'fit-results',class:'fit-results'});
     function update() {
-      const values={...request,cpuOnly};
+      const values={...request,cpuOnly,job:view.job};
+      if(view.job) previewLabel.textContent=(view.job.edited ? 'Edited from job ' : 'Request from job ')+view.job.id;
       scope.textContent=reflectRequest(values) || '';
       const analysis=fitAnalysis(status,values,online);
       results.replaceChildren(...resultNodes(analysis,status,view,()=>{
@@ -252,7 +300,9 @@ export function renderFit(status,online,reflectRequest=()=>{}) {
     }},Object.entries(fitPresets).map(([value,item])=>el('option',{value},item.label)),el('option',{value:'custom'},'Custom request'));
     preset.value=view.preset;
     const input=(key,label,max)=>{
-      const control=el('input',{id:'fit-'+key,type:'number',min:1,max,step:1,value:request[key],inputMode:'numeric',
+      const exact=view.job && key==='memory';
+      const control=el('input',{id:'fit-'+key,type:'number',min:exact ? 1/Number(GIB) : 1,max,
+        step:exact ? 'any' : 1,value:request[key],inputMode:exact ? 'decimal' : 'numeric',
         oninput:event=>{
           request[key]=event.target.value;
           if(!cpuOnly) {view.preset='custom';preset.value='custom';}
@@ -268,6 +318,15 @@ export function renderFit(status,online,reflectRequest=()=>{}) {
     };
     root.replaceChildren(el('div',{class:'fit-heading'},el('h3',{id:'fit-title'},'Single-node fit'),
       el('div',{class:'job-options',role:'group','aria-label':'Job type'},mode(false,'GPU job'),mode(true,'CPU only'))),
+      ...(view.job ? [el('div',{class:'fit-preview',id:'fit-job',tabIndex:-1,role:'group','aria-labelledby':'fit-job-label'},
+        el('div',{},previewLabel,view.job.when && [' · ',observedTime(view.job.when)],
+          el('p',{class:'help'},'Preview only. A match does not predict a start time.')),
+        el('button',{type:'button',id:'fit-restore',onclick:()=>{
+          preview=null;
+          ({view,save}=requestView(status));
+          draw();
+          root.querySelector('#fit-'+(view.cpuOnly?'cpu':'gpu')).focus({preventScroll:true});
+        }},'My saved request'))] : []),
       el('div',{class:'fit-controls',id:'fit-controls'},
         !cpuOnly && el('label',{class:'fit-preset-field'},el('span',{},'Preset'),preset),
         !cpuOnly && select('model','GPU model',[['any','Any one model'],...models.map(model=>[model,model.toUpperCase()])]),

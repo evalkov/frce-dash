@@ -106,19 +106,24 @@ To explore folder sizes, add your folder under `/mnt/beegfs/` in
 **Profile & lab**. If your lab uses a shared CryoSPARC account, enter it
 there too. The dashboard uses the folder to identify your lab’s jobs.
 
-Open **Accounts** to see your lab’s share of running jobs and allocations.
-Switch to **Cluster** to look up users across FRCE.
+## Finding your way around
 
-In **Planner → Availability & fit**, select a GPU model or CPU partition
-to see which nodes can fit your job. Adjust the request to check again.
+If you’ve set up a lab, choose a name in the top bar to follow that account
+through **Jobs** and **Utilization**. **Accounts** compares your lab with
+the rest of FRCE.
 
-In **Utilization**, choose an account and date range to compare allocated
-CPU and GPU hours with job efficiency.
+In **Jobs**, expand a pending request. **Check fit** previews which nodes
+could take a single-node job. **Compare waits** shows similar requests.
+You can also try your own request in **Planner → Availability & fit**.
 
-Choose **BeeGFS** to see free space, health checks, and who owns space on
-Pool 1. Choose **Folders** to explore the latest saved scan.
-In **Storage**, select a location to see its usage history, copy its path,
-or check your access.
+**Storage** brings four views together.
+
+- **Overview** shows shared capacity, health, quotas and growth forecasts.
+- **By account** shows who owns space and how usage has changed.
+- **By folder** opens the sunburst. Use **Folders** in the top bar to jump here.
+- **Locations** shows home, scratch and network shares, including paths and permissions.
+
+Use the **bell** for alerts and **Export** for a monthly CSV or printable report.
 
 Open **Folders → Pool 1** and choose **Build Pool 1 map**. Confirm once to
 start a read-only Slurm job. You can close the dashboard while it runs.
@@ -128,7 +133,7 @@ import it to switch between both views of the same folder.
 
 ## Settings
 
-Click the gear next to **Refresh**, make your changes, then click **Save changes**.
+Click the gear in the top bar, make your changes, then click **Save changes**.
 
 | Page | What you can change |
 | --- | --- |

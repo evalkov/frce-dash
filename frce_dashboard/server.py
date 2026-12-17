@@ -19,6 +19,7 @@ from .service import Dashboard
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / 'web'
 ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'settings.js', 'settings.css', 'scope.js',
+          'navigation.js', 'navigation.css', 'storage_views.js', 'utilities.js',
           'ui.js', 'compute.js', 'jobs.js', 'history.js', 'history.css',
           'accounts.js', 'cluster.js', 'cluster.css',
           'planner.js', 'planner.css', 'availability.js', 'fit.js', 'fit.css',

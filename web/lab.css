@@ -1,15 +1,5 @@
 #accounts-panel [hidden],#accounts-panel:has(#accounts-cluster[hidden]) :is(#account-share,.share-note) {display:none;}
 .accounts-heading {align-items:center; justify-content:flex-start; flex-wrap:wrap; gap:10px 18px;}
-#account-views {
-  display:flex; background:var(--bg); gap:2px; padding:3px;
-  border:1px solid var(--line); border-radius:8px;
-}
-#account-views button {
-  color:var(--muted); font-size:14px; font-weight:550; border-color:transparent;
-  padding:5px 16px; min-width:82px; background:none;
-}
-#account-views button[aria-selected=true] {color:var(--blue); background:var(--surface); border-color:var(--line); box-shadow:var(--shadow);}
-#account-views button:hover {color:var(--blue);}
 #lab-controls,#cluster-controls {margin-left:auto;}
 #lab-controls {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px;}
 #lab-controls:empty {display:none;}
