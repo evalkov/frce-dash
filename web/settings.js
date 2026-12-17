@@ -2,7 +2,7 @@ import {el} from './ui.js';
 
 const byId=id=>document.getElementById(id);
 const sections={lab:'Usage by account',jobs:'Jobs',cluster:'Cluster usage by user',
-  compute:'CPU & GPU availability',history:'Compute history',efficiency:'Efficiency',planner:'Resource planner',
+  compute:'CPU & GPU availability',history:'Utilization history',efficiency:'Job efficiency',planner:'Resource planner',
   trends:'Storage history',usage:'BeeGFS overview',pool:'Capacity & quotas',
   inventory:'BeeGFS folders',folders:'Pool 1 folder explorer',storage:'Storage across FRCE',health:'BeeGFS health'};
 const pages={layout:'Dashboard',look:'Appearance',defaults:'Defaults',profile:'Profile & lab',
@@ -26,7 +26,8 @@ function reveal(id) {
   const target=byId(id);
   const panel=target?.closest('main > .panel');
   if(!panel) return;
-  const part=id==='usage-panel' && panel.hidden ? byId('usage-breakdown') : target.closest('[data-bee-part]');
+  const part=id==='usage-panel' && panel.hidden ? byId('usage-breakdown') :
+    id==='history-panel' && panel.hidden ? byId('allocation-panel') : target.closest('[data-bee-part],[data-history-part]');
   panel.hidden=false;
   if(part) part.hidden=false;
 }
@@ -45,11 +46,10 @@ export function applyLayout(prefs) {
   for(const key of prefs.order || Object.keys(sections)) {
     const panel=byId(key+'-panel');
     if(!panel?.classList.contains('panel')) continue;
-    if(key==='usage') {
-      // The overview moves as one section. Older saved visibility choices
-      // still apply independently to the three readings inside it.
-      const parts=[...panel.querySelectorAll('[data-bee-part]')];
-      for(const part of parts) part.hidden=Boolean(prefs.hidden?.includes(part.dataset.beePart));
+    if(key==='usage' || key==='history') {
+      // Move each section as a unit while honoring existing visibility choices.
+      const parts=[...panel.querySelectorAll('[data-bee-part],[data-history-part]')];
+      for(const part of parts) part.hidden=Boolean(prefs.hidden?.includes(part.dataset.beePart || part.dataset.historyPart));
       panel.hidden=parts.every(part=>part.hidden);
     } else if(key==='storage') {
       panel.hidden=Boolean(prefs.hidden?.includes('storage') && prefs.hidden.includes('trends'));
@@ -151,6 +151,8 @@ export function initSettings(getToken,getStatus) {
           if(!enabled) prefs.hidden.push(key);
         });
         return el('div',{class:'order-row'},
+          name==='history' ? el('fieldset',{class:'history-settings'},el('legend',{},sections[name]),
+            toggle('history','Allocated hours'),toggle('efficiency',sections.efficiency)) :
           name==='storage' ? el('fieldset',{class:'storage-settings'},el('legend',{},sections[name]),
             toggle('storage','Capacity & access'),toggle('trends','Usage history')) :
           name==='usage' ? el('fieldset',{class:'bee-settings'},el('legend',{},sections[name]),
@@ -200,7 +202,7 @@ export function initSettings(getToken,getStatus) {
     return [title('Opening view'),help('Choose the initial filters. You can still change them while using the dashboard.'),
       group(data.profile.lab_group ? choose(prefs,'scope','Jobs and history',{lab:'Whole lab',personal:'My account'}) : null,
         choose(prefs,'gpu','Preferred GPU',Object.fromEntries([...models].map(m=>[m,m==='all'?'All models':m.toUpperCase()])))),
-      group(choose(prefs,'range','Compute & account history',ranges),
+      group(choose(prefs,'range','Utilization & account history',ranges),
         choose(prefs,'storage_range','Storage history',{'24h':'24 hours',...ranges})),
       partitions,help('Separate partition names with commas. These select the availability view.'),
       check('pref-auto','Start with auto-refresh on',prefs.auto_refresh,on=>{prefs.auto_refresh=on;}),

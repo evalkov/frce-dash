@@ -312,6 +312,17 @@ function historyReading(account,observed_at) {
     gpu_seconds:(index+1)*3600,cpu_seconds:(index+1)*7200,models:{l40s:(index+1)*3600}}));
   return {account,timezone:'America/New_York',start:days[0].date,end,observed_at,days,allocations:92,skipped:0,estimated:false};
 }
+
+// A fixture always has 92 rows, while three calendar months can be shorter
+// or longer. Count the rows that fall inside the requested calendar.
+function historyWindow(reading) {
+  const end=new Date(reading.end);
+  const start=new Date(Date.UTC(end.getUTCFullYear(),end.getUTCMonth()-2,0));
+  start.setUTCDate(Math.min(start.getUTCDate(),end.getUTCDate()));
+  const days=1+(end-start)/86400000;
+  const gpu=reading.days.filter(row=>new Date(row.date)>=start).reduce((sum,row)=>sum+row.gpu_seconds/3600,0);
+  return {days,gpu};
+}
 function freshFixture(snapshot) {
   const copy=structuredClone(snapshot), now=new Date().toISOString();
   copy.config_id='browser-fixture-'+folderFixtureTime;
@@ -529,6 +540,8 @@ try {
   assert.equal(await evaluate("document.querySelector('#move-health-1, #move-pool-1')"),null);
   assert.equal(await evaluate("document.querySelector('#move-trends-1')"),null);
   assert.equal(await evaluate("document.querySelectorAll('.storage-settings input').length"),2);
+  assert.equal(await evaluate("document.querySelectorAll('.history-settings input').length"),2);
+  assert.equal(await evaluate("document.querySelector('#move-efficiency-1')"),null);
   assert.equal(await evaluate("document.querySelector('#show-folders')"),null,'No empty explorer setting');
   await click('#move-inventory-1');
   assert.equal(await evaluate("document.querySelector('#show-inventory').closest('.order-row').previousElementSibling.querySelector('input').id"),'show-storage');
@@ -947,16 +960,20 @@ try {
     assert.equal(await evaluate("document.getElementById('compute-panel').nextElementSibling?.id"),'history-panel',
       'Personal history belongs immediately after availability');
     assert.equal(fixture.sections.history.data.days.length,92);
-    await totals(4278,8556);
+    const {gpu}=historyWindow(fixture.sections.history.data);
+    await totals(gpu,gpu*2);
     assert.equal(await evaluate("document.querySelectorAll('.hist-track:has(.hist-usage)').length"),2);
     await click('#history-by-model');
     await until("document.querySelector('.hist-legend') && !document.querySelector('.hist-gpu .hist-usage')");
-    await totals(4278,8556);
+    await totals(gpu,gpu*2);
     await click('#history-by-model');
     await until("!document.querySelector('.hist-legend') && document.querySelector('.hist-gpu .hist-usage')");
     const weeklyMax=await evaluate("Number(document.getElementById('history-cursor').max)");
     assert(weeklyMax>0 && weeklyMax<91,'The three-month view groups daily readings into weekly buckets');
-    assert.equal(await evaluate("document.querySelectorAll('#history-panel input[type=range]').length"),1,
+    assert.equal(await evaluate("document.querySelector('#history-title').textContent"),'Utilization history');
+    assert.equal(await evaluate("document.querySelectorAll('#history-panel [data-history-part]').length"),2);
+    assert.equal(await evaluate("document.querySelectorAll('nav a[href=\"#efficiency-panel\"],#le-account,[id^=le-days-]').length"),0);
+    assert.equal(await evaluate("document.querySelectorAll('#allocation-panel input[type=range]').length"),1,
       'GPU and CPU history share one date cursor');
     assert.equal(await evaluate("Boolean(document.getElementById('history-cursor').getAttribute('aria-label'))"),true);
 
@@ -1011,7 +1028,7 @@ try {
     fixture.sections.history.data.observed_at=historyOld;
     await click('#refresh');
     await until("/cached/i.test(document.getElementById('history-stamp').textContent)");
-    await totals(4278,8556);
+    await totals(gpu,gpu*2);
     assert.equal(await evaluate("Number(document.getElementById('history-cursor').max)"),weeklyMax,
       'A failed refresh must retain the prior historical series');
 
@@ -1019,7 +1036,7 @@ try {
     Object.assign(fixture.sections.history,{collection_state:'error',data:null,last_success_at:null,
       diagnostics:['Fixture: first accounting reading unavailable']});
     await click('#refresh');
-    await until("/unavailable/i.test(document.getElementById('history-panel').textContent)");
+    await until("/Allocation history unavailable/.test(document.getElementById('history-content').textContent)");
     assert.equal(await hours('#history-gpu-total'),null,'Missing GPU history must not become zero hours');
     assert.equal(await hours('#history-cpu-total'),null,'Missing CPU history must not become zero hours');
     assert.equal(await evaluate("!document.getElementById('history-cursor') || document.getElementById('history-cursor').disabled"),true);
@@ -1035,7 +1052,7 @@ try {
     // The preceding successful zero-usage reading has the same controls and
     // freshness label. Wait for the new series before asserting its totals.
     await until("document.getElementById('history-cursor') && document.getElementById('history-gpu-total').textContent!=='0' && !/cached|unavailable/i.test(document.getElementById('history-stamp').textContent)");
-    await totals(4278,8556);
+    await totals(gpu,gpu*2);
   }
   // Storage trends use only these saved fixture days, never inferred daily values.
   {
@@ -1206,8 +1223,10 @@ try {
     await send('Page.reload');
     await until("document.getElementById('lab-member-demo1') && document.getElementById('lab-all').getAttribute('aria-pressed')==='true'");
     assert.equal(await evaluate("document.getElementById('lab-3m').getAttribute('aria-pressed')"),'true');
-    assert.equal(await number('lab-total-gpu-hours'),25668,'Lab history counts own, service and each other member exactly once');
-    assert.equal(await number('lab-total-cpu-hours'),51336);
+    const calendar=historyWindow(fixture.sections.history.data);
+    const labHours=calendar.gpu*6;
+    assert.equal(await number('lab-total-gpu-hours'),labHours,'Lab history counts own, service and each other member exactly once');
+    assert.equal(await number('lab-total-cpu-hours'),labHours*2);
     assert.equal(await size('lab-total-pool-1'),60*gib,'Unreported member quota remains outside the reported subtotal');
     assert.equal(await size('lab-total-pool-2'),1020*gib,'Former members remain included in reported storage totals');
     assert.equal(await evaluate("document.getElementById('lab-table').textContent.includes('Former One') || document.getElementById('lab-table').textContent.includes('former1')"),false,
@@ -1218,14 +1237,14 @@ try {
     }
     assert.deepEqual(await evaluate("Array.from(document.querySelector('#lab-table tbody tr').cells).slice(1,5).map(cell=>Number(cell.textContent.replaceAll(',','')))"),[3,3,3,12],
       'The current roster alone determines live job, GPU and CPU totals');
-    assert.equal(await number('history-gpu-total'),25668,'Stale nonzero former history must not enter the whole-lab chart');
+    assert.equal(await number('history-gpu-total'),labHours,'Stale nonzero former history must not enter the whole-lab chart');
     assert.equal(await evaluate("Boolean(document.querySelector('#trends-owner option[value=\"member-505\"]'))"),true,
       'Storage selection retains the former member by numeric UID');
     await click('#trends-pool-1');
     await evaluate("(()=>{const owner=document.getElementById('trends-owner');owner.value='member-505';owner.dispatchEvent(new Event('change',{bubbles:true}));})()");
     await until("document.getElementById('trends-owner').value==='member-505' && document.getElementById('trends-pool-2').getAttribute('aria-pressed')==='true'");
     assert.equal(await size('trends-current'),20*gib,'The former member opens its only reported storage pool');
-    assert.equal(await number('history-gpu-total'),25668,'Storage-only selection must leave current-member compute history unchanged');
+    assert.equal(await number('history-gpu-total'),labHours,'Storage-only selection must leave current-member compute history unchanged');
     await selectLab('all');
     assert.equal(await evaluate("document.getElementById('jobs-member-demo1').textContent.includes('Demo1 running fixture')"),true);
     const detailHours=await number('history-gpu-total');
@@ -1243,7 +1262,7 @@ try {
     const selectedJobs=await evaluate("document.getElementById('jobs-content').innerText");
     assert(selectedJobs.includes('Demo1 running fixture') && selectedJobs.includes('Demo1 pending fixture'));
     assert(!selectedJobs.includes(unsafeJobName) && !selectedJobs.includes('CryoSPARC refinement'),'Member selection isolates its jobs');
-    assert.equal(await number('history-gpu-total'),12834);
+    assert.equal(await number('history-gpu-total'),calendar.gpu*3);
     assert.equal(await size('trends-current'),30*gib,'Member selection uses its saved Pool 1 series');
     await selectLab('member-demo2');
     assert.equal(await number('history-gpu-total'),0,'A successful account history with no records is zero usage');
@@ -1254,7 +1273,7 @@ try {
     await selectLab('member-demo2');
     assert.equal(await size('trends-current'),400*gib,'Reselecting an account returns to its reported pool');
     await selectLab('all');
-    assert.equal(await number('history-gpu-total'),25668,'All members restores the lab history');
+    assert.equal(await number('history-gpu-total'),labHours,'All members restores the lab history');
     assert.equal(await evaluate("document.getElementById('jobs-content').innerText.includes('Demo1 running fixture') && document.getElementById('jobs-content').innerText.includes('CryoSPARC refinement')"),true);
     await viewport(320,900);
     assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'Lab dashboard overflows at 320px');
@@ -1344,11 +1363,30 @@ try {
         picker.value=${JSON.stringify(value)};picker.dispatchEvent(new Event('change'));return picker.value;})()`);
       assert.equal(await evaluate("document.querySelectorAll('#le-accounts tbody tr').length"),3);
       assert.match(await evaluate("document.querySelector('.le-totals').innerText"),/16.7%/);
+      assert.equal(await evaluate("document.getElementById('le-workload').value"),'all');
+      assert.equal(await evaluate("document.querySelector('#efficiency-extras details[open]')"),null);
+      await click('#le-requests-summary');
       assert.match(await evaluate("document.querySelector('.le-review').innerText"),/5 of 5 GPU jobs checked/);
-      await click('#le-days-90');
-      assert.match(await evaluate("document.querySelector('#lab-efficiency-stamp').innerText"),/7 of 90 days/);
+      await click('#history-3m');
+      assert.equal(await evaluate("document.querySelector('#lab-efficiency-stamp .badge').innerText"),'7 of '+calendar.days+' days');
+      await evaluate("document.getElementById('history-cursor').focus()");
+      await key('Home');
+      await key('ArrowRight');
+      assert.equal(await evaluate("document.querySelector('.eff-trend-band').hidden"),false);
+      assert.match(await evaluate("document.getElementById('efficiency-trend-detail').innerText"),/Completions unavailable/);
+      await click('#history-7d');
+      assert.equal(await evaluate("document.getElementById('efficiency-trend-cursor').max"),'6');
+      await evaluate("document.getElementById('history-cursor').focus()");
+      await key('Home');
+      const cursorDates=()=>evaluate("['history-detail','efficiency-trend-detail'].map(id=>document.getElementById(id).dataset.date)");
+      assert.deepEqual(await cursorDates(),Array(2).fill(fixture.sections.history.data.days.at(-7).date));
+      await evaluate("document.getElementById('efficiency-trend-cursor').focus()");
+      await key('End');
+      assert.deepEqual(await cursorDates(),[endDay,endDay]);
+      await click('#le-comparison-summary');
       await click('#le-accounts tbody tr:nth-child(2) button');
-      assert.equal(await evaluate("document.querySelector('#le-account').value"),fixture.account);
+      assert.equal(await evaluate("document.querySelector('#history-account').value"),fixture.account);
+      assert.equal(await evaluate("document.querySelector('#le-comparison').open"),true);
       await choose('efficiency-trend-metric','failures');
       assert.equal(await evaluate("document.querySelector('#efficiency-trend-value').textContent"),'20%');
       await click('#efficiency-trend-cursor');
@@ -1357,9 +1395,11 @@ try {
       assert.equal(await evaluate("document.querySelector('#efficiency-trend-value').textContent"),'No reading');
       await choose('le-workload','single');
       assert.match(await evaluate("document.querySelector('#lab-efficiency-content').innerText"),/No recorded attempts/);
-      await choose('le-account','');
+      await choose('history-account','');
       await choose('le-workload','gpu');
-      await click('#le-days-7');
+      await click('#history-3m');
+      await click('#le-comparison-summary');
+      await click('#le-requests-summary');
       assert.equal(await evaluate("document.getElementById('job-personal-101-main-submitted').dataset.seconds"),'2400');
       assert.equal(await evaluate("document.getElementById('job-personal-101-main-eligible').dataset.seconds"),'1200');
       assert.match(await evaluate("document.getElementById('job-cryosparc-201-main-eligible').textContent"),/not established/i);
@@ -2126,6 +2166,19 @@ try {
   assert.deepEqual(await evaluate("[document.querySelector('main > .panel').id,document.documentElement.dataset.mode,document.documentElement.dataset.accent,document.documentElement.dataset.density]"),
     ['jobs-panel','dark','indigo','compact'],'The saved layout and appearance return on reload');
   assert.equal(settingsFixture.preferences.hidden.includes('cluster'),true);
+  // Existing per-chart preferences remain independent after the panels merge.
+  for(const [hidden,hash,visible] of [
+    [['efficiency'],'',[true,true,false]],
+    [['history'],'',[true,false,true]],
+    [['history','efficiency'],'',[false,false,false]],
+    [['history','efficiency'],'#efficiency-panel',[true,false,true]]
+  ]) {
+    fixture.preferences.hidden=hidden;
+    await send('Page.navigate',{url:url+'/?layout='+hidden.join('-')+(hash ? '-bookmark' : '')+hash});
+    await until("document.querySelector('#le-workload')");
+    assert.deepEqual(await evaluate("['history-panel','allocation-panel','efficiency-panel'].map(id=>!!document.getElementById(id).getClientRects().length)"),visible);
+    if(hash) await until("Math.abs(document.getElementById('history-panel').getBoundingClientRect().top)<24");
+  }
   const unexpectedErrors=errors.filter(error=>!error.includes('net::ERR_CONNECTION_REFUSED'));
   assert.deepEqual(unexpectedErrors,[],'Only the deliberate offline fixture may produce network errors');
   const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,usageRenderMs,folderSummaryMs,

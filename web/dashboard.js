@@ -40,6 +40,7 @@ window.addEventListener('hashchange',()=>{
     if(status.preferences?.hidden?.includes('trends')) render();
     byId('storage-panel').scrollIntoView();
   }
+  if(target==='#efficiency-panel') byId('history-panel').scrollIntoView();
 });
 
 function render(resetAccount=false) {
@@ -59,7 +60,6 @@ function render(resetAccount=false) {
   byId('lab-name').textContent=labName(status);
   if(labRoot(status) && !status.pool1_scan) setFolderScope(status);
   syncInventory(status);
-  byId('lab-efficiency-title').textContent=status.personal_only ? 'My efficiency' : 'Lab efficiency';
   const opened = [...document.querySelectorAll('details[open]')].map(d => d.id);
   const focused = document.activeElement?.id;
   const scroll = window.scrollY;
@@ -98,11 +98,10 @@ function render(resetAccount=false) {
   byId('compute-content').replaceChildren(renderCompute(status, view, render, serviceOnline));
   displayedHistory=chartHistory(status,model,member);
   const account=member?.name || (model.rows.length ? 'Whole lab' : status.account);
-  byId('history-title').textContent=member?.owner || !model.rows.length ? 'My compute history' :
-    member ? member.label+' · compute history' : 'Lab compute history';
   byId('history-picker').replaceChildren(...(!status.personal_only && model.rows.length ? [accountPicker('history-account',model,member,select)] : []));
-  renderHistory(displayedHistory,account,status);
-  renderLabEfficiency(status,serviceOnline);
+  const efficiencyAccount=status.personal_only ? '' : model.rows.length ? member?.name || '' : status.account;
+  renderHistory(displayedHistory,account,status,(dates,inspection)=>
+    renderLabEfficiency(status,serviceOnline,{dates,inspection,account:efficiencyAccount,select,members:model.rows}));
   renderPlanner(status,serviceOnline);
   renderTrends(status,model,member,resetAccount===true);
   renderUsage(status);
@@ -312,6 +311,7 @@ if(['#usage-panel','#health-panel','#pool-panel','#account-sunburst','#folders-p
   firstRender.then(()=>{
     const target=storageHash(initialHash);
     const id=target==='#pool1-inventory' ? 'inventory-panel' :
+      target==='#efficiency-panel' ? 'history-panel' :
       target==='#trends-panel' ? 'storage-panel' :
       ['#health-panel','#pool-panel'].includes(target) ? 'usage-panel' : target.slice(1);
     if(!interaction.signal.aborted && location.hash===target) byId(id)?.scrollIntoView();

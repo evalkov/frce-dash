@@ -55,13 +55,7 @@
 }
 #jobs-account,#history-account,#trends-owner {max-width: 100%; min-width: 0; font-size: 13px; padding: 6px 10px; font-weight: 550;}
 #trends-owner {width: 100%; margin: 4px 0 8px;}
-#history-controls {display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 5px 12px; max-width: 100%;}
-#history-picker {min-width: 0;}
-#history-stamp {flex-basis: 100%;}
-#history-title {overflow-wrap: anywhere;}
 @media(max-width:1000px) {
-  #history-controls {justify-content: start;}
-  #history-stamp {text-align: left;}
   #lab-panel .lab-columns {display: flex;}
   #lab-panel .panel-heading {gap: 10px;}
   #lab-table thead tr:first-child,

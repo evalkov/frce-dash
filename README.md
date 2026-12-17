@@ -106,6 +106,9 @@ To explore folder sizes, add your folder under `/mnt/beegfs/` in
 **Profile & lab**. If your lab uses a shared CryoSPARC account, enter it
 there too. The dashboard uses the folder to identify your lab’s jobs.
 
+In **Utilization**, choose an account and date range to compare allocated
+CPU and GPU hours with job efficiency.
+
 Choose **BeeGFS** to see free space, health checks, and who owns space on
 Pool 1. Choose **Folders** to explore the latest saved scan.
 In **Storage**, select a location to see its usage history, copy its path,

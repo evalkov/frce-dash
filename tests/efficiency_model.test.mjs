@@ -79,6 +79,20 @@ test('7 / 30 / 90 Eastern dates preserve DST, lab comparison and account workloa
   assert.equal(read(v,{account:'gone'}).focus,undefined);
 });
 
+test('the shared calendar preserves uncovered dates and excludes work outside the selection',()=>{
+  const v=fixture(bucket(),bucket('a','2026-11-03'),bucket('a','2026-11-01'));
+  const archive=v.sections.planning.data.efficiency_history;
+  archive.start_date='2026-11-02';
+  const dates=['2026-11-01','2026-11-02','2026-11-03','2026-11-04','2026-11-05'];
+  const report=read(v,{dates});
+  assert.equal(report.days,5);
+  assert.equal(report.coverage,3);
+  assert.equal(report.partial,true);
+  assert.deepEqual(report.points.map(r=>r.completed),[null,0,1,1,null]);
+  assert.equal(read(v,{dates:dates.slice(0,3)}).lab.completed,1);
+  assert.equal(read(v,{dates:dates.slice(-1)}).coverage,0);
+});
+
 test('Historical memory guard matches full resource patterns without leaking other users or changing period totals',()=>{
   const higher=bucket('a','2026-09-12');
   higher.balance[0].max_peak_kib=127*2**20;

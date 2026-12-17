@@ -1,4 +1,4 @@
-import {hasService,profileKey,preferredRange} from './scope.js';
+import {calendarDates,hasService,profileKey,preferredRange} from './scope.js';
 import {age, bytes, count, dateTime, disclosure, el, empty, table} from './ui.js';
 import {signedBytes} from './sunburst.js';
 import {locationSummary,locationDetails,policySource,updateScratchAge} from './storage.js';
@@ -27,20 +27,8 @@ export function storageDates(range,now=Date.now()) {
     const hour=Math.floor(+new Date(now)/3600000);
     return Array.from({length:24},(_,i)=>new Date((hour-23+i)*3600000).toISOString().slice(0,13)+':00:00Z');
   }
-  // Treat Eastern calendar labels as UTC dates for DST-independent arithmetic.
   const parts=Object.fromEntries(dayFormat.formatToParts(new Date(now)).map(p=>[p.type,p.value]));
-  const end=Date.UTC(+parts.year,+parts.month-1,+parts.day);
-  const start=new Date(end);
-  if(range==='3m') {
-    start.setUTCMonth(start.getUTCMonth()-3,1);
-    const lastDay=new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,0)).getUTCDate();
-    start.setUTCDate(Math.min(+parts.day,lastDay));
-  } else {
-    start.setUTCDate(start.getUTCDate()-(range==='7d' ? 6 : 29));
-  }
-  const dates=[];
-  for(let d=+start;d<=end;d+=86400000) dates.push(new Date(d).toISOString().slice(0,10));
-  return dates;
+  return calendarDates(range,parts.year+'-'+parts.month+'-'+parts.day);
 }
 
 export function storageSeries(samples,dates) {

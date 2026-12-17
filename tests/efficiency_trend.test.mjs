@@ -45,7 +45,7 @@ test('daily percentages have a zero baseline, endpoints and honest accessible se
   assert.equal(byClass(root,'eff-trend-dates')[0].textContent,'Oct 1Oct 7');
   assert.deepEqual(byClass(root,'eff-trend-grid').map(node=>node.textContent),['100%','50%','0%']);
   assert.equal(byClass(root,'eff-trend-dot').length,7);
-  assert.match(root.textContent,/7 of 7 days reported/);
+  assert.match(root.textContent,/CPU efficiency recorded on 7 days/);
   assert.deepEqual(points,before);
   const ids=walk(root).map(n=>n.id).filter(Boolean);
   assert.equal(new Set(ids).size,ids.length);
@@ -92,6 +92,23 @@ test('range input, mouse hover and touch select dates and preserve the selected 
   assert.equal(byId(extended,'value').textContent,'3.2%');
 }));
 
+test('a selected allocation week highlights its daily interval without feeding back into the bars',()=>withDocument(()=>{
+  const days=[],link={showDay:date=>days.push(date)};
+  const rows=fixture(15);
+  const root=efficiencyTrend(rows,'cpu',()=>{},false,link);
+  const [band]=byClass(root,'eff-trend-band');
+  link.showPeriod(rows[2].date,rows[8].date);
+  assert.equal(band.hidden,false);
+  assert.equal(byId(root,'detail').dataset.date,rows[8].date);
+  assert.deepEqual(days,[]);
+  inspect(root,3);
+  assert.equal(band.hidden,true);
+  assert.deepEqual(days,[rows[3].date]);
+  link.showPeriod(rows[1].date,rows[1].date);
+  assert.equal(band.hidden,true);
+  assert.equal(byId(root,'detail').dataset.date,rows[1].date);
+}));
+
 test('GPU-hours use an independent finite scale and tiny positive values are not shown as zero',()=>withDocument(()=>{
   const points=fixture(30),root=efficiencyTrend(points,'gpuHours');
   assert.equal(byId(root,'value').textContent,'123.5 h');
@@ -127,7 +144,7 @@ test('unknown and empty readings have clear states and never imply zero use or c
   assert.equal(byId(root,'value').textContent,'No reading');
   assert.match(byId(root,'detail').textContent,/Completions unavailable/);
   assert.match(root.textContent,/No readings in this period/);
-  assert.match(root.textContent,/0 of 7 days reported/);
+  assert.match(root.textContent,/CPU efficiency recorded on 0 days/);
   assert.equal(byClass(root,'eff-trend-line').length,0);
   assert.equal(byClass(root,'eff-trend-dot').length,0);
   const failedOnly=efficiencyTrend([{...points[0],completed:0,failures:100}],'failures');

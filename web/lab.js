@@ -200,7 +200,7 @@ export function renderLab(status,model,view,rerender,select) {
     el('div',{},el('h2',{id:'lab-title'},'Usage by account'),
       model.personalOnly ? null : !n ? el('p',{class:'help'},'Waiting for the FRCE group roster.') :
         focused ? el('nav',{class:'lab-selection','aria-label':'Selected account details'},el('strong',{},focused.label),
-          el('a',{href:'#jobs-panel'},'Jobs'),el('a',{href:'#history-panel'},'Compute history'),el('a',{href:'#trends-panel'},'Storage history')) :
+          el('a',{href:'#jobs-panel'},'Jobs'),el('a',{href:'#history-panel'},'Utilization history'),el('a',{href:'#trends-panel'},'Storage history')) :
           el('p',{class:'help'},'Select an account to filter jobs and history.')),
     n ? switcher : null, n ? controls : null);
   if(!n) return el('div',{},heading,el('p',{class:'help panel-content'},hasService(status) ? 'Personal and CryoSPARC readings are shown below when available.' : 'Personal readings are shown below when available.'));
@@ -208,7 +208,7 @@ export function renderLab(status,model,view,rerender,select) {
     (p.change!=null ? ' · change since '+startDate(p.from) : ''));
   const excluded=hasService(status) && status.sections.lab_history?.data?.excluded_records;
   const reported=model.rows.filter(r=>r.reading?.allocations>0).length;
-  const historyCoverage=model.personalOnly ? 'Compute history is unavailable for this period.' : model.measured<n ? `Partial history · ${model.measured} of ${n} accounts checked for this period. ` :
+  const historyCoverage=model.personalOnly ? 'Allocated hours are unavailable for this period.' : model.measured<n ? `Partial history · ${model.measured} of ${n} accounts checked for this period. ` :
     `Slurm returned allocations for ${reported} of ${n} accounts over three months. `;
   return el('div',{'data-columns':columns},heading,
     memberTable(model,view,select),

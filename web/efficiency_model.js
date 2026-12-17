@@ -4,7 +4,7 @@ import {dailyBalance} from './balance.js';
 import {requestPatterns,requestPatternKey} from './request_view.js';
 
 export const workloads={
-  gpu:'All GPU jobs',single:'1 GPU',multi:'2+ GPUs',cpu:'CPU only',all:'All workloads'
+  all:'All workloads',gpu:'All GPU jobs',single:'1 GPU',multi:'2+ GPUs',cpu:'CPU only'
 };
 
 const dayMs=86400000;
@@ -55,16 +55,17 @@ function actionPatterns(balance,previous,lookback) {
 export function efficiencyReport(status,selection={},online=true,now=Date.now()) {
   const section=status.sections?.planning;
   const archive=section?.data?.efficiency_history;
-  const days=[7,30,90].includes(selection.days) ? selection.days : 7;
+  const days=selection.dates?.length || ([7,30,90].includes(selection.days) ? selection.days : 7);
   const workload=Object.hasOwn(workloads,selection.workload) ? selection.workload : 'gpu';
   const base=planningData(status,online,now);
   const unavailable={...base,available:false,days,workload};
   if(!base.available || !Array.isArray(archive?.buckets) || !day(archive.start_date) ||
       !day(archive.end_date) || archive.start_date>archive.end_date) return unavailable;
 
-  const dates=Array.from({length:days},(_,i)=>new Date(Date.parse(archive.end_date)-
+  // The shared calendar may extend past either end of a cached 90-day archive.
+  const dates=selection.dates?.length ? selection.dates : Array.from({length:days},(_,i)=>new Date(Date.parse(archive.end_date)-
     (days-1-i)*dayMs).toISOString().slice(0,10));
-  const covered=dates.filter(d=>d>=archive.start_date);
+  const covered=dates.filter(d=>d>=archive.start_date && d<=archive.end_date);
   const members=base.members,account=selection.account || '';
   // Apply the planner's live name + UID match even when only archived records exist.
   const data=planningData(status,online,now,archive.buckets);
@@ -73,6 +74,7 @@ export function efficiencyReport(status,selection={},online=true,now=Date.now())
   let omitted=0,invalid=false;
   for(const b of data.buckets) {
     if(!day(b.date) || b.date>archive.end_date || b.date<archive.start_date) {invalid=true;continue;}
+    if(b.date>dates.at(-1)) continue;
     if(b.date<dates[0]) {
       if(b.gpus>0 && (!account || account===b.account) && matches(b,workload)) earlier.push(b);
       continue;
@@ -102,11 +104,11 @@ export function efficiencyReport(status,selection={},online=true,now=Date.now())
   const points=dates.map(date=>{
     const s=summarize(byDate.get(date));
     return {date,cpu:s.cpu.pct,memory:s.memory.pct,failures:s.failureRate,gpuHours:s.gpuHours,
-      completed:date>=archive.start_date ? s.completed : null};
+      completed:date>=archive.start_date && date<=archive.end_date ? s.completed : null};
   });
   return {available:true,days,workload,when:data.when,cached:data.cached,members,lab,rows,focus,points,
-    start:covered[0],end:archive.end_date,coverage:covered.length,omitted,
+    start:covered[0],end:covered.at(-1),coverage:covered.length,omitted,
     partial:invalid || data.partial || lab.partial || Boolean(archive.skipped) ||
-      covered.length<days || (archive.partial && archive.start_date<=dates[0] && days===90),
+      covered.length<days || (archive.partial && archive.start_date<=dates[0] && days>=90),
     hardwareCached:comparison.cached,patterns:focus ? actionPatterns(focus.balance,prior,lookback) : []};
 }

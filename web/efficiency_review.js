@@ -50,7 +50,8 @@ export function efficiencyReview(report) {
   const row=report.focus,b=row.balance;
   const check=(value,label)=>el('div',{},el('strong',{},count(value)),el('span',{},label));
   return el('section',{class:'le-review','aria-label':'Resource request review'},
-    el('div',{class:'le-subhead'},el('h3',{},'Requests to review'),
+    el('div',{class:'le-subhead'},el('strong',{},row.gpuHours!=null ?
+      amount(row.gpuHours)+' allocated GPU-hours across '+jobs(row.gpu.jobs)+' that completed' : 'Resource requests'),
       b.total_jobs ? el('span',{},report.hardwareCached ? 'Cached node data · ' : '',
         count(b.checked_jobs)+' of '+count(b.total_jobs)+' GPU jobs checked') : null),
     b.checked_jobs ? el('div',{class:'le-checks'},
@@ -68,7 +69,7 @@ export function efficiencyReview(report) {
 export function efficiencyNotes() {
   return el('details',{id:'le-method'},el('summary',{id:'le-method-summary'},'How to read these numbers'),
     el('div',{},
-      el('p',{},el('strong',{},'Coverage. '),'Jobs are grouped by the Eastern date each attempt ended. Today is partial. Each success contributes its full runtime. The planner uses a rolling 168 hours instead. Workload filters use requested GPUs.'),
+      el('p',{},el('strong',{},'Dates. '),'Allocated hours count time on each day a job ran. Job efficiency groups attempts by the day they ended and uses the full runtime of each completed job. Both use Eastern time. Today is partial. The workload filter applies only to job efficiency and uses requested GPUs.'),
       el('p',{},el('strong',{},'CPU and memory. '),'CPU time used is divided by allocated core-hours. Peak RAM compares summed batch peaks with summed matching allocations for single-node jobs with a single-task batch step. Noncomparable readings are excluded.'),
       el('p',{},el('strong',{},'CPU-hours to review. '),'For each measured success we model keeping average cores used plus 25%, rounded up to at least one core, at the same runtime. The difference from the original allocation is an estimate. Bursts and changes in runtime can reduce any savings.'),
       el('p',{},el('strong',{},'GPU balance. '),'GPU-hours measure allocations. Counters alone cannot establish average GPU activity. Single-node comparisons use current hardware. Flags can overlap. We check for all CPUs or RAM with only some GPUs, CPU or RAM above 1.5× the GPU share, and resources that limit identical jobs. Other jobs may still fit.'),

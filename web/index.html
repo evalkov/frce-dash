@@ -38,8 +38,7 @@
       <a href="#jobs-panel">Jobs</a>
       <a href="#cluster-panel">Cluster</a>
       <a href="#compute-panel">Availability</a>
-      <a href="#history-panel">History</a>
-      <a href="#efficiency-panel">Efficiency</a>
+      <a href="#history-panel">Utilization</a>
       <a href="#planner-panel">Planner</a>
       <a href="#usage-panel" id="beegfs-link">BeeGFS</a>
       <a href="#inventory-panel" id="inventory-link" hidden>Folders</a>
@@ -89,30 +88,43 @@
     <section class="panel" id="history-panel" aria-labelledby="history-title">
       <div class="panel-heading">
         <div>
-          <h2 id="history-title">My compute history</h2>
+          <h2 id="history-title">Utilization history</h2>
           <p id="history-scope" class="help"></p>
         </div>
         <div id="history-controls">
           <div id="history-picker"></div>
-          <div class="job-options" role="group" aria-label="History date range">
+          <div class="job-options" role="group" aria-label="Utilization history range">
             <button type="button" id="history-7d" aria-pressed="false">7 days</button>
             <button type="button" id="history-30d" aria-pressed="false">30 days</button>
             <button type="button" id="history-3m" aria-pressed="true">3 months</button>
           </div>
-          <span id="history-stamp" class="source-stamp"></span>
         </div>
       </div>
-      <div id="history-content" class="panel-content"><p class="empty">Checking Slurm accounting…</p></div>
-    </section>
-    <section class="panel" id="efficiency-panel" aria-labelledby="lab-efficiency-title">
-      <div class="panel-heading">
-        <div>
-          <h2 id="lab-efficiency-title">Efficiency</h2>
-          <p class="help" id="lab-efficiency-stamp">Checking Slurm accounting…</p>
+      <div class="panel-content">
+        <div class="utilization-grid">
+          <section id="allocation-panel" data-history-part="history" aria-labelledby="allocation-title">
+            <div class="utilization-heading">
+              <h3 id="allocation-title">Allocated hours</h3>
+              <button type="button" id="history-by-model" aria-pressed="false" aria-controls="history-content" disabled>By GPU model</button>
+            </div>
+            <div class="utilization-caption help">
+              <span id="history-interval"></span>
+              <span id="history-stamp" class="source-stamp"></span>
+            </div>
+            <div id="history-content"><p class="empty">Checking Slurm accounting…</p></div>
+          </section>
+          <section id="efficiency-panel" data-history-part="efficiency" aria-labelledby="lab-efficiency-title">
+            <div class="utilization-heading">
+              <h3 id="lab-efficiency-title">Job efficiency</h3>
+              <div id="lab-efficiency-filters"></div>
+            </div>
+            <div class="utilization-caption help" id="lab-efficiency-stamp">Checking Slurm accounting…</div>
+            <div id="lab-efficiency-content"></div>
+          </section>
         </div>
-        <div id="lab-efficiency-filters"></div>
+        <div id="history-breakdown"></div>
+        <div id="efficiency-extras"></div>
       </div>
-      <div id="lab-efficiency-content" class="panel-content"></div>
     </section>
     <section class="panel" id="planner-panel" aria-labelledby="planner-title">
       <div class="panel-heading">

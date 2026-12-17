@@ -1,17 +1,17 @@
 # FRCE dashboard guide
 
 Start with the [installation and settings instructions](../README.md).
-For help with a specific task, jump to [lab efficiency](#lab-efficiency),
-[resource planning](#resource-planner), [compute history](#compute-history),
+For help with a specific task, jump to [utilization history](#utilization-history),
+[resource planning](#resource-planner),
 [storage history](#storage-history) or [troubleshooting](#configuration-and-troubleshooting).
 
 Double-click **[Open FRCE Dashboard.command](../Open%20FRCE%20Dashboard.command)** to start the local service and open the dashboard in your browser. Use the launcher again after a long break.
 
 The dashboard opens with **Usage by account**. A personal profile shows
 your own readings. If you choose an FRCE group, the first row summarizes
-the lab. Select a name to filter the job list, CPU and GPU history, and
-BeeGFS storage chart together. Use **Whole lab** to reset.
-The table and the two history charts have independent time ranges.
+the lab. Select a name to filter jobs, **Utilization history**, and the
+BeeGFS storage chart together. Use **Whole lab** to reset. The account
+table, utilization panel, and storage chart have independent date ranges.
 On narrow screens, switch among **Live jobs**, **Hours** and **Storage**.
 The bars in the hours columns compare each account with the highest
 value in that column. Expand **Coverage & check times** for source details.
@@ -136,23 +136,53 @@ Its command refers to this checkout and the Python interpreter used for
 installation. Remove it before moving the checkout. The daily task writes
 only a summary to the local cache. It does not store a directory listing.
 
-## Lab efficiency
+## Utilization history
 
-Choose **Efficiency** in the top navigation. The default is GPU jobs for
-the whole lab over seven Eastern calendar dates, including today. Select
-30 or 90 days, or filter to single-GPU, multi-GPU, CPU-only or all jobs.
-Select an account name to focus the totals, recommendations and trend.
-The comparison table stays lab-wide. Short vertical marks on the CPU and
-RAM bars show the weighted lab values for the same workload and dates.
-The shared CryoSPARC row requires lab directory evidence. Former members
-remain storage-only.
+Choose **Utilization** and pick an account and date range. Both charts
+use Eastern time. **7 days** and **30 days** show daily values. For
+**3 months**, allocations are grouped by week starting on Monday.
+The first and last weeks can be partial.
 
-Hover, tap or use the arrow keys on **Daily trend** to inspect one date.
-Gaps mean there was no comparable reading. A partial range shows how much
-history is available. Each attempt counts on its Eastern end date. A
-successful job contributes its full run. The planner's separate seven-day
-view uses the preceding 168 hours, and compute history splits allocations
-over the dates when they ran. Counts and hours can therefore differ.
+Point, tap, or use the arrow keys on either chart to follow the same
+date in both. Selecting a week highlights those days on the efficiency
+chart and shows the last day's reading. For a closer look, choose any
+day on that line. In **Settings → Dashboard** you can hide either chart
+or move the panel as a unit.
+
+<a id="compute-history"></a>
+
+### Allocated hours
+
+Four GPUs and 12 CPUs assigned for two hours contribute eight GPU-hours
+and 24 CPU-hours. GPU utilization statistics are unavailable. Choose
+**By GPU model** to color the bars by model, or expand **Daily allocations
+by GPU model** for the exact figures.
+
+The [Slurm accounting query](https://slurm.schedmd.com/sacct.html)
+counts time on each date a job ran, including time held by failed or
+cancelled jobs. Requeued attempts count separately. Job steps and pending
+time are excluded. Zero means Slurm recorded no allocation time for the
+account on that date. See the [verification guide](verification.md#compute-and-jobs)
+for details.
+
+<a id="lab-efficiency"></a>
+
+### Job efficiency
+
+The daily trend starts with **All workloads**. Filter by requested GPU
+count or choose **CPU only**. This changes the efficiency metrics, account
+comparison, and request review. The allocation bars still cover all jobs.
+
+Each attempt counts on the day it ended. For example, if a job runs
+across midnight and succeeds, its full runtime contributes to efficiency
+on the second day. The archive covers up to 90 days, so it can be shorter
+than three calendar months. Gaps indicate missing or ineligible readings.
+The planner uses a rolling 168 hours for its separate seven-day view.
+
+Expand **Compare accounts** to see the whole lab for the same workload
+and dates. Select a name to focus both charts. The short marks on the CPU
+and RAM bars show weighted lab averages. Shared CryoSPARC jobs require
+lab directory evidence. Former members remain storage-only.
 
 - **CPU time used** compares total measured CPU time with corresponding
   allocated core-hours. **Peak RAM** compares summed eligible batch peaks
@@ -382,35 +412,6 @@ filters the GPU rows and **Node inventory**. Expand the inventory to see
 free GPUs, CPUs and scheduler memory together, sorted by free GPUs and then
 CPUs. Partition and model choices leave the job lists unchanged.
 See the [Slurm and browser checks](verification.md#compute-and-jobs).
-
-## Compute history
-
-The charts initially show the lab across all partitions. Select your own
-name to see personal allocations alone. **3 months** shows weekly totals
-from the same date three calendar months ago through the latest check.
-Weeks begin on Monday and boundary weeks can be partial. **30 days** and
-**7 days** show daily totals. All date boundaries use Eastern time.
-
-Move the pointer over either chart, tap a bar or focus the chart and use
-the arrow keys to inspect the same period on both charts. Choose **By model**
-to split GPU hours into color-coded segments. The setting stays active
-in the current browser tab until you change it. **Daily breakdown**
-lists all dates and model hours for the selected range.
-
-The dashboard sums allocated devices or logical CPUs multiplied by the
-time Slurm recorded for each job allocation. Four GPUs and 12 CPUs assigned
-for two hours contribute eight GPU-hours and 24 CPU-hours. These figures
-measure time assigned to jobs. They do not measure how busy the hardware
-was. The [Slurm accounting query](https://slurm.schedmd.com/sacct.html)
-excludes job steps. Failed and cancelled jobs contribute time they held
-resources. Requeued attempts count separately. Pending time contributes
-nothing. Jobs crossing midnight contribute to each date they ran.
-
-The chart uses the job records available to the configured account.
-Zero means no allocation time was recorded for that date. The panel
-identifies the first recorded use if it falls after the range starts.
-The [verification guide](verification.md#compute-and-jobs) covers
-coverage and the comparison with Slurm summary reports.
 
 ## Storage history
 

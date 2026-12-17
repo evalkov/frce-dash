@@ -46,6 +46,18 @@ test('short ranges end at the reported date, even with cached data and zero days
   assert.equal(historySeries([],'7d').points.length,0);
 });
 
+test('the shared calendar distinguishes an absent allocation reading from a day with no jobs',()=>{
+  const days=period(7),dates=days.map(day=>day.date);
+  const zero={...days[1],gpu_seconds:0,cpu_seconds:0,models:{}};
+  const series=historySeries([zero,...days.slice(2,6)],'7d',dates);
+  assert.deepEqual(series.points.map(p=>p.start),dates);
+  assert.deepEqual(series.points.map(p=>p.reported),[0,1,1,1,1,1,0]);
+  assert.equal(series.total.reported,5);
+  assert.equal(series.total.gpu_seconds,18*3600);
+  assert.equal(series.points[1].gpu_seconds,0);
+  assert.equal(series.shown.at(-1).missing,true);
+});
+
 test('periods never round away tiny jobs and independent scales always contain the peak',()=>{
   assert.equal(hours(0),'0');
   assert.equal(hours(1),'<0.01');
@@ -91,7 +103,7 @@ test('history defaults to totals and preserves model detail, selection and focus
   const root=new Element('section');
   const id=key=>root.all.find(n=>n.id==='history-'+key);
   const add=(parent,key)=>parent.append(Object.assign(new Element('div'),{id:'history-'+key}));
-  for(const name of ['scope','controls','content']) add(root,name);
+  for(const name of ['scope','controls','content','interval','by-model','breakdown']) add(root,name);
   for(const name of ['7d','30d','3m','stamp']) add(id('controls'),name);
   globalThis.Node=Element;
   globalThis.document={activeElement:null,createElement:tag=>new Element(tag),
@@ -146,4 +158,20 @@ test('history defaults to totals and preserves model detail, selection and focus
   assert.equal(id('7d')['aria-pressed'],'true');
   assert.equal(id('by-model')['aria-pressed'],'true');
   assert.equal(prefs.get('frce.history.byModel-history-a'),'true');
+
+  const last=data.days.at(-1).date;
+  const advanced={profile_id:'later-efficiency',preferences:{range:'7d'},
+    sections:{planning:{data:{efficiency_history:{end_date:last}}}}};
+  let link;
+  renderHistory({data:{...data,days:data.days.slice(0,-1)}},'lab',advanced,(dates,inspection)=>{
+    assert.deepEqual(dates,data.days.map(day=>day.date));
+    link=inspection;
+  });
+  assert.deepEqual(totals(),['21','42']);
+  assert.equal(id('detail').dataset.date,last);
+  assert.match(id('cursor')['aria-valuetext'],/No allocation reading/);
+  link.showDay(data.days[1].date);
+  assert.equal(id('detail').dataset.date,data.days[1].date);
+  link.showDay(last);
+  assert.match(id('detail').textContent,/No allocation reading/);
 });
