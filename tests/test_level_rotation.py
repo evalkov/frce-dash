@@ -4,11 +4,13 @@ from collections import Counter, deque
 from contextlib import nullcontext
 from random import Random
 from statistics import median
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from frce_dashboard import index_probe
 from frce_dashboard.index_probe import Inspector, LevelQueue
+from frce_dashboard.recent_scan import recent_scopes
 
 
 class BreadthFirst(LevelQueue):
@@ -35,6 +37,9 @@ class Entry:
     def is_dir(self, **kwargs):
         return not self.size
 
+    def stat(self, **kwargs):
+        return SimpleNamespace(st_mtime=1_999_990)
+
 
 def inventory():
     tree = {'/lab': []}
@@ -50,7 +55,7 @@ def inventory():
     return tree
 
 
-def replay(tree, seed=None):
+def replay(tree, seed=None, active=None):
     # Freeze the clock so the elapsed-time flush cannot depend on machine speed.
     queue = BreadthFirst if seed is None else lambda root: LevelQueue(root, Random(seed))
     sizes = {entry.path:entry.size for entries in tree.values() for entry in entries if entry.size}
@@ -74,11 +79,16 @@ def replay(tree, seed=None):
     probe.directory = lambda path: dict(stamp=path)
     probe.file = lambda path: dict(path=path, stamp=path, allocated=sizes[path])
     probe.metrics = dict(placement_files=0)
+    scopes = [dict(path=probe.root, shallow=False, service=False)]
+    if active:
+        scopes = recent_scopes(probe.root, scopes, [active], [], 2_000_000)
+        sizes = {p: n for p, n in sizes.items() if p.startswith(active.rsplit('/',1)[0]+'/')}
     with patch.object(index_probe, 'LevelQueue', queue), patch.object(index_probe.os, 'scandir', listing), \
+            patch.object(index_probe.time, 'time', lambda:2_000_000), \
             patch.object(index_probe.time, 'monotonic', lambda:0):
-        probe.levels([dict(path=probe.root, shallow=False)], emit)
+        probe.levels(scopes, emit, recent=bool(active))
 
-    assert sorted(opened) == sorted(tree) and mapped == sizes
+    assert (active or sorted(opened) == sorted(tree)) and mapped == sizes
     assert sum(batches) == len(sizes) and max(batches) <= 256
     totals, leaders, early = Counter(), {}, set()
     for visited, branch, size in readings:
@@ -93,6 +103,11 @@ def replay(tree, seed=None):
 
 
 class RotationReplayTests(unittest.TestCase):
+    def test_active_run_prioritizes_the_right_project_without_counting_other_branches(self):
+        result = replay(inventory(), active='/lab/b7/p23/r2')
+        self.assertEqual((result['first'], result['batches']), (4, 1))
+        self.assertEqual(result['total'], 2**30 + 3*32*2**20)
+
     def test_same_bytes_and_early_coverage_across_orders(self):
         tree = inventory()
         baseline = replay(tree)
@@ -109,3 +124,4 @@ if __name__ == '__main__':
     print('Level order', replay(fixture))
     trials = [replay(fixture, seed) for seed in range(100)]
     print('Rotation, median', {k:median(r[k] for r in trials) for k in trials[0]})
+    print('Recent scan with an active run', replay(fixture, active='/lab/b7/p23/r2'))

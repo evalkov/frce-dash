@@ -11,6 +11,7 @@ import threading
 from urllib.parse import urlsplit, parse_qs
 
 from .project_activity import project_activity
+from .recent_scan import recent_hints
 from .service import Dashboard
 
 
@@ -128,7 +129,8 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                 return self.send_json(403, {'error': 'Refresh requires the local dashboard session'})
             settings = profiles and self.path in ('/api/settings','/api/settings/detect','/api/settings/schedule')
             if not settings and self.path not in ('/api/refresh', '/api/sampling', '/api/folders/scan',
-                                                 '/api/folders/cancel', '/api/folders/levels','/api/folders/background'):
+                                                 '/api/folders/cancel', '/api/folders/levels', '/api/folders/recent',
+                                                 '/api/folders/background'):
                 return self.send_json(404, {'error': 'Not found'})
             try:
                 size = int(self.headers.get('Content-Length', '0'))
@@ -188,6 +190,11 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                     if (not isinstance(data, dict) or set(data) - {'force','full'} or
                             not all(isinstance(data.get(key,False),bool) for key in ('force','full'))):
                         raise ValueError('Invalid folder action')
+                    if self.path.endswith('/recent'):
+                        if data != {'force':True}:
+                            raise ValueError('A recent scan requires a manual request')
+                        hints = recent_hints(dashboard.snapshot()['sections'], dashboard.folders.history.root)
+                        return self.send_json(202, {'started':dashboard.folders.start_levels(recent_hints=hints)})
                     if self.path.endswith('/levels'):
                         if data != {'force':True}:
                             raise ValueError('A three-level scan requires a manual request')

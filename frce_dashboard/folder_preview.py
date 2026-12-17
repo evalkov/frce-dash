@@ -9,8 +9,10 @@ import threading
 import time
 
 from .folder_history import MAX_FOLDER_LEVEL, folder_tree, iso
+from .index_probe import RECENT_DEPTH
 from .index_scan import ScanCancelled
 from .level_scan import _alias, _indexed_records, _load_cache, _shallow_records, _visible
+from .recent_scan import highlights, recent_scopes
 
 
 def _winner(records):
@@ -30,6 +32,8 @@ class FolderPreview:
         self.writer = threading.Lock()   # Both access accounts share one identity space.
         self.lock = threading.Lock()     # Views only read the small directory totals.
         self.ready = False
+        self.recent = False
+        self.verified = Counter()
         self.rows = {}
         self.cached_times = Counter()
         self.children = defaultdict(set)
@@ -38,9 +42,10 @@ class FolderPreview:
         self.last_view = None
         self.first_display = None
 
-    def begin(self, targets, scopes, started):
+    def begin(self, targets, scopes, started, recent_hints=None):
         if not self.ready:
             self.started = started
+            self.recent = recent_hints is not None
             self._row(self.root)
             # Anonymous SQLite storage can spill to disk. Never copy a deep file
             # inventory into Python dictionaries or walk it again for each poll.
@@ -65,10 +70,19 @@ class FolderPreview:
                     raise ScanCancelled()
                 self._add(_winner(row[1:] for row in group), 1)
             self.warm = self.rows[self.root]['bytes'] > 0
+        if self.recent:
+            # Rank each file once at its deepest visible folder. Parent totals
+            # would spend multiple slots on the same large run.
+            weights = ((p, row['recent'] - sum(self.rows[c]['recent'] for c in self.children.get(p, ())))
+                       for p, row in self.rows.items())
+            scopes = recent_scopes(self.root, scopes, recent_hints, weights, started)
+            if not scopes:
+                raise ValueError('No recent folders found. Try Scan 3 levels to build a wider map.')
         with self.lock:
             for scope in scopes:
                 self._discover(scope['path'])
             self.ready = True
+        return scopes
 
     def close(self):
         if self.db is not None:
@@ -94,6 +108,7 @@ class FolderPreview:
         return self.rows[path]
 
     def _ancestors(self, path):
+        path = _visible(self.root, path)
         while True:
             yield self._row(path)
             if path == self.root:
@@ -104,6 +119,8 @@ class FolderPreview:
         _, parent, size, modified, _, verified = record
         path = _visible(self.root, parent)
         amount = size * sign
+        if self.recent and verified >= self.started:
+            self.verified[path] += amount
         if verified < self.started and size:
             second = int(verified)
             self.cached_times[second] += sign
@@ -122,7 +139,9 @@ class FolderPreview:
     def _discover(self, path):
         if path in self.seen:
             return
-        self._row(path)
+        if (self.history.checked_path(path) != path or
+                path[len(self.root):].count('/') > (RECENT_DEPTH if self.recent else MAX_FOLDER_LEVEL)):
+            raise ValueError('Invalid folder in preview')
         self.seen.add(path)
         for row in self._ancestors(path):
             row['waiting'] += 1
@@ -235,6 +254,8 @@ class FolderPreview:
                            cached_until=iso(max(self.cached_times, default=None)),
                            checked_folders=len(self.checked), pending_folders=root['waiting'],
                            check_gaps=len(self.gaps))
+        if self.recent:
+            measurement['highlights'] = highlights(self.verified)
         return dict(tree=tree, measurement=measurement, offset=offset, child_count=len(rows),
                     changes=[summary(r) for r in rows[offset:offset+100]],
                     selected_summary=summary(selected) if selected and depth==MAX_FOLDER_LEVEL else None,

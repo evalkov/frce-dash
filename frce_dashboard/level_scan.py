@@ -12,7 +12,9 @@ import zlib
 from .folder_history import MAX_FOLDER_LEVEL, iso
 from .folder_index import file_uid
 from .folder_scan import preflight
+from .index_probe import RECENT_DEPTH
 from .index_scan import IndexSession, ScanCancelled
+from .recent_scan import highlights
 
 
 def _readable_scopes(root, discovery):
@@ -61,7 +63,7 @@ def can_continue(result):
 
 
 def collect_levels(config, stopped, progress, budget=45, preflight_fn=preflight, session_factory=IndexSession,
-                   previous=None, preview=None):
+                   previous=None, preview=None, recent_hints=None):
     """Use one read-only stream per access account under a common deadline."""
     if stopped():
         raise ScanCancelled()
@@ -72,6 +74,11 @@ def collect_levels(config, stopped, progress, budget=45, preflight_fn=preflight,
         raise ScanCancelled()
     root = config['beegfs_path'].rstrip('/')
     scopes, blocked = _readable_scopes(root, discovery)
+    recent = recent_hints is not None
+    timeout_message = 'Recent scan time limit reached' if recent else 'Three-level time limit reached'
+    if recent and (preview is None or previous):
+        raise ValueError('A recent check needs a fresh preview')
+    checks = scopes
     if previous and set(previous['targets']) != set(targets):
         raise ValueError('Pool 1 membership changed between passes')
     def scope_keys(items):
@@ -80,16 +87,20 @@ def collect_levels(config, stopped, progress, budget=45, preflight_fn=preflight,
                                                or previous.get('blocked', set()) != blocked):
         raise ValueError('Folder access changed between passes. Please start a new scan.')
     if preview is not None:
-        preview.begin(targets, scopes, started)
+        checks = preview.begin(targets, scopes, started, recent_hints=recent_hints)
         for gap in discovery['gaps']:
             preview.gap(gap['path'], gap['message'][:500])
+    for scope in scopes:
+        scope.pop('modified', None)
     if stopped():
         raise ScanCancelled()
     remaining = {False:{}, True:{}}
 
     def worker(service):
         covered, files, gaps = {}, [], []
-        command = _level_command(scopes, service, preview is not None, previous)
+        command = _level_command(checks, service, preview is not None, previous)
+        if recent:
+            command['recent'] = True
         selected = command['scopes']
         if not selected:
             return covered, files, gaps
@@ -107,8 +118,11 @@ def collect_levels(config, stopped, progress, budget=45, preflight_fn=preflight,
                     path = event['path']
                     folder = os.path.dirname(path) if kind == 'file' else path
                     if (os.path.normpath(path) != path or not (folder == root or folder.startswith(root+'/'))
-                            or folder[len(root):].count('/') > MAX_FOLDER_LEVEL):
-                        raise ValueError('Invalid path in three-level response')
+                            or folder[len(root):].count('/') > (RECENT_DEPTH if recent else MAX_FOLDER_LEVEL)):
+                        raise ValueError('Invalid path in folder response')
+                    if recent and folder not in queue and not (kind == 'discovered' and any(
+                            not s['shallow'] and path.startswith(s['path']+'/') for s in selected)):
+                        raise ValueError('Unexpected folder outside the recent check')
                     if kind == 'discovered' and preview is not None:
                         preview.discover(path)
                         queue.setdefault(path, False)
@@ -130,7 +144,7 @@ def collect_levels(config, stopped, progress, budget=45, preflight_fn=preflight,
                         if preview is not None:
                             pending.setdefault(folder, []).append(record)
                     else:
-                        raise ValueError('Unexpected three-level response')
+                        raise ValueError('Unexpected folder response')
                     if time.monotonic()-last >= 1:
                         last = time.monotonic()
                         progress(service, len(covered), len(files))
@@ -139,7 +153,7 @@ def collect_levels(config, stopped, progress, budget=45, preflight_fn=preflight,
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             # Remote timeout rounds down to whole seconds.
             timed_out = isinstance(exc, TimeoutError) or time.monotonic() >= deadline - 1
-            reason = 'Three-level time limit reached' if timed_out else str(exc)
+            reason = timeout_message if timed_out else str(exc)
             gaps.append(dict(path=root, message=reason[:500]))
         progress(service, len(covered), len(files))
         return covered, files, gaps
@@ -166,10 +180,12 @@ def collect_levels(config, stopped, progress, budget=45, preflight_fn=preflight,
     final_scopes, final_blocked = _readable_scopes(root, final)
     if final_blocked != blocked or scope_keys(final_scopes) != scope_keys(scopes):
         gaps.append(dict(path=root, message='Directory list changed during this check'))
-    timed_out = any(g['message'] == 'Three-level time limit reached' for g in gaps)
+    timed_out = any(g['message'] == timeout_message for g in gaps)
+    if recent and timed_out:
+        gaps = [g for g in gaps if g['message'] != timeout_message]
     return dict(started=started, finished=time.time(), targets=targets, covered=sorted(covered), timed_out=timed_out,
-                files=files, gaps=gaps, checked_at=covered, scopes=scopes, blocked=blocked,
-                remaining=remaining if preview is not None else None)
+                files=files, gaps=gaps, checked_at=covered, scopes=scopes, blocked=blocked, recent=recent,
+                remaining=remaining if preview is not None and not recent else None)
 
 
 def _load_cache(history, targets):
@@ -186,12 +202,19 @@ def _load_cache(history, targets):
 def _refresh_cache(history, cache, result):
     # An interrupted listing must not replace previously covered directories.
     # A complete pass also establishes that absent branches are gone.
-    if not result['gaps']:
-        cache.update(parents={}, complete_at=result['finished'])
+    recent = result.get('recent', False)
+    if not recent and not result['gaps']:
+        # A complete three-level pass only establishes absence down to the
+        # third ring. Keep deeper readings under branches that still exist.
+        present = set(result['covered'])
+        deeper = {p: entry for p, entry in cache['parents'].items()
+                  if p not in present and _visible(history.root, p) in present}
+        cache.update(parents=deeper, complete_at=result['finished'])
     updated = {}
     for path in result['covered']:
-        if history.checked_path(path) != path or path[len(history.root):].count('/') > MAX_FOLDER_LEVEL:
-            raise ValueError('Folder outside three-level view')
+        if (history.checked_path(path) != path or
+                path[len(history.root):].count('/') > (RECENT_DEPTH if recent else MAX_FOLDER_LEVEL)):
+            raise ValueError('Folder outside scan depth')
         checked = result.get('checked_at', {}).get(path, result['finished'])
         updated[path] = (checked, [])
     for path, identity, size, modified, *extra in result['files']:
@@ -280,12 +303,13 @@ def _indexed_records(db, root, cache, stopped):
         yield identity, (path, parent, size, modified, file_uid(stamp), verified)
 
 
-def _aggregate(db, root, cache, include_index, completed, started, finished, stopped):
+def _aggregate(db, root, cache, include_index, completed, started, finished, stopped, recent=False):
     totals = {root: [0, 0, 0, 0]}
     owners = {}
     verified_bytes = verified_files = cached_files = 0
     oldest = newest = None
     recent_since = finished - 7*86400
+    fresh = {}
 
     def add(record):
         nonlocal verified_bytes, verified_files, cached_files, oldest, newest
@@ -302,6 +326,8 @@ def _aggregate(db, root, cache, include_index, completed, started, finished, sto
         if verified >= started:
             verified_files += 1
             verified_bytes += size
+            if recent:
+                fresh[path] = fresh.get(path, 0) + size
         else:
             cached_files += 1
             oldest = min(oldest, verified) if oldest is not None else verified
@@ -332,6 +358,8 @@ def _aggregate(db, root, cache, include_index, completed, started, finished, sto
                     cached_from=iso(oldest), cached_until=iso(newest), recent_since=iso(recent_since),
                     unknown_owner_bytes=str(unknown),
                     owner_bytes={str(uid): str(size) for uid, size in owners.items()})
+    if recent:
+        evidence['highlights'] = highlights(fresh)
     return totals, evidence
 
 
@@ -355,13 +383,19 @@ def _publish(history, index, started, finished, stopped, result=None):
             error_count = db.execute('SELECT COUNT(*) FROM errors').fetchone()[0]
             if not state.get('active', True) and not pending and not error_count:
                 completed = state.get('finished', finished)
+        recent = bool(result and result.get('recent'))
         totals, evidence = _aggregate(db, history.root, cache, set(targets) == set(indexed_targets), completed,
-                                      started, finished, stopped)
+                                      started, finished, stopped, recent)
         evidence['last_full_at'] = iso(state.get('last_full_at'))
         evidence['last_full_complete'] = state.get('last_full_complete', False)
         if result:
-            evidence.update(mode='levels', checked_folders=len(result['covered']), check_gaps=len(result['gaps']))
-            message = 'Only direct files through level 3 were checked. Deeper coverage is incomplete.'
+            evidence.update(mode='recent' if recent else 'levels', checked_folders=len(result['covered']),
+                            check_gaps=len(result['gaps']))
+            if recent:
+                evidence['timed_out'] = result.get('timed_out', False)
+                message = 'Only selected active folders were checked. Other locations may be missing or out of date.'
+            else:
+                message = 'Only direct files through level 3 were checked. Deeper coverage is incomplete.'
             errors = result['gaps'][:999]
         else:
             checked = db.execute('SELECT COUNT(*) FROM directories WHERE checked_at>=?', (started,)).fetchone()[0]

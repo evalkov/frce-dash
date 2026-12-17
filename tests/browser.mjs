@@ -34,6 +34,7 @@ await new Promise((resolve,reject) => {socket.addEventListener('open',resolve,{o
 let serial=0, sessionId;
 const pending = new Map(), errors=[], requests=[];
 const mockedLevelRequests=[];
+const mockedRecentRequests=[];
 const mockedBackgroundRequests=[];
 const mockedSampling=[];
 let backgroundFixture={enabled:false,next_at:null}, folderBackgroundFixture=false;
@@ -45,6 +46,7 @@ let settingsFixture=null;
 let folderHistoryFixture=true, folderEmptyFixture=false, folderMissingTreeFixture=false;
 let folderEstimatedFixture=false, folderRunningFixture=false;
 let previewStage=0;
+let recentFixture=false;
 let folderResumeFixture=null;
 let holdNextFolderRead=false, heldFolderResponse=null;
 const folderFixtureTime=Date.now();
@@ -61,7 +63,8 @@ function projectResponse(url) {
   const row=projectFixture.rows[0];
   const rows=Array.from({length:level===3 ? 6 : 1},(_,i)=>({...row,path:rootPath+
     ['/projects','/projects/alpha','/projects/alpha/J'+(i+1)][level-1]}));
-  return {...projectFixture,level,offset,order:query.get('order'),total:rows.length,rows:rows.slice(offset,offset+5)};
+  const saved=recentFixture && !previewStage ? {root_bytes:String(102n*1024n**4n),baseline_at:null} : {};
+  return {...projectFixture,...saved,level,offset,order:query.get('order'),total:rows.length,rows:rows.slice(offset,offset+5)};
 }
 function folderFixture(requestUrl) {
   const root=rootPath, unit=1024n**4n;
@@ -76,12 +79,17 @@ function folderFixture(requestUrl) {
   const tree={path:root,name:'example',level:0,bytes:String(102n*unit),direct_bytes:String(2n*unit),files:300,complete:false,
     children:[projects,leaf(root,'analysis',20),leaf(root,'archive',15)]};
   const selected=new URL(requestUrl).searchParams.get('path') || root;
+  const highlights=recentFixture ? [
+    {path:root+'/projects/alpha/J1',verified_bytes:String(12n*unit)},
+    {path:root+'/projects/beta/'+('long-name-'.repeat(8)),verified_bytes:String(2n*unit)},
+    {path:root+'/analysis',verified_bytes:String(unit)}] : undefined;
   const nodes=[tree,...tree.children,...projects.children,...alpha.children];
   const node=nodes.find(n=>n.path===selected) || tree;
-  node.estimated=folderEstimatedFixture;
+  node.estimated=folderEstimatedFixture || recentFixture;
   const now=new Date(folderFixtureTime).toISOString(), before=new Date(folderFixtureTime-7*86400000).toISOString();
   const changes=folderEmptyFixture ? [] : node.children.map((n,i)=>{
     const delta=(i===0 ? 1n : i===1 ? 4n : -1n)*unit;
+    if(recentFixture) return {...n,complete:false,previous_bytes:null,delta:null};
     return {...n,previous_bytes:String(BigInt(n.bytes)-delta),delta:folderHistoryFixture ? String(delta) : null};
   });
   if(new URL(requestUrl).searchParams.get('order')==='growth') changes.sort((a,b)=>Number(BigInt(b.delta || 0)-BigInt(a.delta || 0)));
@@ -100,8 +108,8 @@ function folderFixture(requestUrl) {
     if(selected===root) changes.push({path:pending,name:'waiting',status:'pending',bytes:null,files:0,delta:null});
     return {root,path:selected,tree:node,offset:0,child_count:changes.length,changes,gaps:[],gap_count:0,
       observation:{finished_at:now,state:'partial'},
-      level_check:{running:true,checked:previewStage*100},scan:{running:false,background:true},
-      measurement:{mode:'preview',estimated:true,verified_bytes:tree.bytes,cached_bytes:'0',
+      level_check:{running:true,checked:previewStage*100,mode:recentFixture ? 'recent' : 'levels'},scan:{running:false,background:true},
+      measurement:{mode:'preview',estimated:true,verified_bytes:tree.bytes,cached_bytes:'0',highlights,
         checked_folders:previewStage*100,pending_folders:7,check_gaps:0,revision:previewStage,rings:previewStage}};
   }
   return {root,path:node.path,tree:folderEmptyFixture || folderMissingTreeFixture ? null : node,
@@ -109,7 +117,7 @@ function folderFixture(requestUrl) {
       path:node.path,name:node.name,bytes:node.bytes,previous_bytes:folderHistoryFixture ? String(BigInt(node.bytes)-unit) : null,
       delta:folderHistoryFixture ? String(unit) : null,recent_bytes:node.recent_bytes,complete:node.complete,files:node.files} : null,
     observation:folderEmptyFixture ? null : {id:1,started_at:now,finished_at:now,state:'partial'},
-    baseline:folderHistoryFixture ? {started_at:before,finished_at:before,measurement:{last_full_at:before,
+    baseline:folderHistoryFixture && !recentFixture ? {started_at:before,finished_at:before,measurement:{last_full_at:before,
       scope_dates:[{path:root+'/projects',oldest_check:before,newest_check:before,oldest_full_check:before,unindexed:0}]}} : null,
     first_observed_at:before,history_state:folderHistoryFixture ? 'ready' : 'building',
     background:backgroundFixture,
@@ -118,10 +126,12 @@ function folderFixture(requestUrl) {
       resume_at:folderResumeFixture==='ready' ? Date.now()/1000-1 : folderResumeFixture==='waiting' ? Date.now()/1000+60 : null,
       mode:'incremental',unit:'directories',completed:12,total:24,files:500,reused_files:480,placement_files:3,path:root+'/projects'},
     index:{ready:true,last_full_at:before,next_full_at:now,last_full_complete:false,unfinished:folderRunningFixture || Boolean(folderResumeFixture),pending:12},
-    measurement:{mode:folderBackgroundFixture ? 'background' : folderEstimatedFixture ? 'incremental' : 'full',estimated:folderEstimatedFixture,cached_files:folderEstimatedFixture ? 480 : 0,last_full_at:before,last_full_complete:false,
+    measurement:recentFixture ? {mode:'recent',estimated:true,highlights,checked_folders:137,check_gaps:1,
+      verified_bytes:String(15n*unit),cached_bytes:String(87n*unit),timed_out:true} :
+      {mode:folderBackgroundFixture ? 'background' : folderEstimatedFixture ? 'incremental' : 'full',estimated:folderEstimatedFixture,cached_files:folderEstimatedFixture ? 480 : 0,last_full_at:before,last_full_complete:false,
       verified_bytes:'1099511627776',cached_bytes:'2199023255552',cached_from:before,cached_until:now,check_gaps:2,
       scope_dates:[{path:root+'/projects',oldest_check:before,newest_check:now,oldest_full_check:before,unindexed:0}]},
-    comparison_estimated:folderEstimatedFixture,
+    comparison_estimated:folderEstimatedFixture || recentFixture,
     offset:0,child_count:node.children.length,
     gap_count:1,gaps:[{path:root+'/private',message:'Fixture: permission denied'}],
     changes};
@@ -143,6 +153,11 @@ socket.addEventListener('message', event => {
           fixture.sampling.enabled=payload.enabled;
         }
         if(route==='/api/folders/levels') mockedLevelRequests.push(message.params.request);
+        if(route==='/api/folders/recent') {
+          mockedRecentRequests.push(message.params.request);
+          recentFixture=true;
+          previewStage=3;
+        }
         if(route==='/api/folders/background') {
           mockedBackgroundRequests.push(message.params.request);
           const payload=JSON.parse(message.params.request.postData || '{}');
@@ -158,6 +173,10 @@ socket.addEventListener('message', event => {
           folderResumeFixture=null;folderRunningFixture=true;
         }
         if(route==='/api/folders/cancel' && folderResumeFixture) folderResumeFixture='cancelled';
+        if(route==='/api/folders/cancel' && recentFixture) {
+          recentFixture=false;
+          previewStage=0;
+        }
         if(route==='/api/settings' && message.params.request.method==='POST') {
           Object.assign(settingsFixture,JSON.parse(message.params.request.postData));
           fixture.preferences=settingsFixture.preferences;
@@ -167,7 +186,7 @@ socket.addEventListener('message', event => {
           : route==='/api/status' ? fixture : route==='/api/folders' ? folderFixture(message.params.request.url)
           : route==='/api/project-activity' ? projectResponse(message.params.request.url)
           : route==='/api/session' ? {token:'browser-fixture-token',app_id:'frce-dashboard-v1'}
-          : route==='/api/folders/levels' ? {started:true} : {started:[]};
+          : ['/api/folders/levels','/api/folders/recent'].includes(route) ? {started:true} : {started:[]};
         if(route==='/api/folders' && holdNextFolderRead) {
           heldFolderResponse={requestId,body};holdNextFolderRead=false;return;
         }
@@ -229,7 +248,7 @@ async function showAccountView() {
   return center;
 }
 const folderViewVisible="!document.querySelector('#folders-content').hidden && document.querySelector('#account-content').hidden";
-const scanRequested=()=>requests.some(r=>r.method==='POST' && /\/api\/folders\/(scan|levels)$/.test(r.url));
+const scanRequested=()=>requests.some(r=>r.method==='POST' && /\/api\/folders\/(scan|levels|recent)$/.test(r.url));
 
 function contrast(first,second) {
   const luminance=color=>{
@@ -414,6 +433,7 @@ try {
   assert(folderSummaryMs<10000,'A local folder summary should not wait for the inventory');
   assert.equal(requests.some(r=>r.url.endsWith('/api/folders/scan')),false);
   assert.equal(requests.some(r=>r.url.endsWith('/api/folders/levels')),false,'Live-page checks must not start a three-level refresh');
+  assert.equal(requests.some(r=>r.url.endsWith('/api/folders/recent')),false,'Recent scans must be manual');
   await until("Date.parse(document.querySelector('#usage-time')?.dateTime) >= performance.timeOrigin - 15000 && !document.querySelector('#usage-cached')?.textContent",60000);
   const usageRenderMs=Math.round(performance.now()-navigationStarted);
   assert(usageRenderMs<60000,'Pool 1 estimate exceeded one minute');
@@ -1450,6 +1470,43 @@ try {
     assert.equal(mockedBackgroundRequests.length,0);
     assert(requests.some(r=>r.url.endsWith('/api/folders/cancel') && r.method==='POST'));
   }
+  {
+    assert.equal(mockedRecentRequests.length,0);
+    await click('#folder-recent');
+    await until("document.querySelector('#folder-preview') && document.querySelector('#folder-highlights')");
+    assert.equal(mockedRecentRequests.length,1);
+    const request=mockedRecentRequests[0];
+    assert.equal(request.method,'POST');
+    assert.deepEqual(JSON.parse(request.postData),{force:true});
+    assert.equal(Object.entries(request.headers).find(([name])=>name.toLowerCase()==='x-dashboard-token')?.[1],'browser-fixture-token');
+    assert.equal(await evaluate("document.querySelector('#folder-cancel').textContent"),'Stop recent scan');
+    assert(await evaluate("['folder-recent','folder-scan','folder-full','folder-levels','folder-background'].every(id=>document.getElementById(id).disabled)"));
+    assert.match(await evaluate("document.querySelector('#folder-highlights').innerText"),/projects\/alpha\/J1/);
+    await click('#folder-cancel');
+    await until("!document.querySelector('#folder-recent').disabled && !document.querySelector('#folder-highlights')");
+    assert.equal(mockedBackgroundRequests.length,0);
+    await click('#folder-recent');
+    await until("document.querySelector('#folder-preview') && document.querySelector('#folder-highlights')");
+    assert.equal(mockedRecentRequests.length,2);
+    previewStage=0;
+    await until("!document.querySelector('#folder-recent').disabled && document.querySelector('#folder-measurement')?.textContent.includes('Recent scan')",6500);
+    assert.match(await evaluate("document.querySelector('#folder-measurement').textContent"),/15.0 TiB verified.*87.0 TiB from saved/);
+    await until("document.querySelector('#folder-total').textContent===document.querySelector('.sunburst-center-value')?.textContent");
+    assert.doesNotMatch(await evaluate("document.querySelector('#folder-results').innerText"),/Deeper folders were skipped|undefined/);
+    for(const width of [320,768,1440]) {
+      await viewport(width,950);
+      assert(await evaluate('document.documentElement.scrollWidth<=innerWidth'),'Recent map overflow at '+width);
+    }
+    await screenshot('folders-recent');
+    await click('#folder-highlights button');
+    await until("document.querySelector('#folder-level-summary') && !document.querySelector('#folder-highlights')");
+    assert.equal(await evaluate("document.querySelector('.folder-full-path').textContent"),rootPath+'/projects/alpha/J1');
+    recentFixture=false;
+    await click('.folder-breadcrumbs button:nth-of-type(2)');
+    await until("document.querySelector('.folder-full-path')?.textContent==='/mnt/beegfs/example'");
+    assert.equal(mockedLevelRequests.length,1);
+    assert.equal(mockedBackgroundRequests.length,0);
+  }
   projectFixture.baseline_at=new Date(folderFixtureTime-7*86400000).toISOString();
   projectFixture.rows[0].delta='536870912';
   await click('#refresh');
@@ -1542,7 +1599,7 @@ try {
     await click('#folder-background');
     await until("document.querySelector('#folder-background').checked && !document.querySelector('#folder-background').disabled && document.querySelector('#folder-cancel').textContent==='Stop background updates'");
     assert.deepEqual(backgroundPayloads().at(-1),{enabled:true});
-    assert.equal(await evaluate("['folder-levels','folder-scan','folder-full'].every(id=>document.getElementById(id).disabled)"),true);
+    assert.equal(await evaluate("['folder-recent','folder-levels','folder-scan','folder-full'].every(id=>document.getElementById(id).disabled)"),true);
     projectFixture.refresh={mode:'background',verified_bytes:'1099511627776',cached_bytes:'2199023255552',
       cached_from:new Date(folderFixtureTime-7*86400000).toISOString(),cached_until:new Date(folderFixtureTime).toISOString(),check_gaps:2};
     await click('#refresh');

@@ -92,6 +92,19 @@ inaccessible folders, hard links, saved dates and both access accounts.
 The Chrome suite checks the three rings, focus and color after reordering,
 pending rows, narrow screens and the separation from saved totals.
 
+### Recent folders
+
+The same replay marks a job in the largest project as active. **Scan recent**
+checks that project and its three runs in one placement batch. It finds
+1,174,405,120 bytes after four listings. The expected size covers those
+three runs alone. A different active job can lead to a different project.
+
+`tests/test_recent_scan.py` checks both fresh and saved maps, routes
+projects by access account, and exercises old parent dates, oversized
+folders, mixed storage pools, cancellation and changed pool membership.
+The Chrome test starts and stops a simulated recent scan, opens a result
+and checks that the saved subtotal agrees with the sunburst.
+
 ## Alerts and reports
 
 Check quiet hours across midnight, alert deduplication across tabs, stale

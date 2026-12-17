@@ -1,6 +1,7 @@
 """Read-only directory operations. Kept compatible with remote Python 3.6."""
 
 from collections import deque
+import heapq
 import json
 import os
 import queue
@@ -15,6 +16,54 @@ import time
 
 if __package__:
     from .folder_probe import parse_entries, placement_state
+
+
+RECENT_DEPTH = 5
+RECENT_ENTRIES = 2048
+
+
+class RecentQueue:
+    """Alternate selected folders with their newest children, within one account's limits."""
+
+    def __init__(self, root, discovered):
+        self.root = root
+        self.discovered = discovered
+        self.now = time.time()
+        self.known = set()
+        self.seeds = deque()
+        self.children = []
+        self.remaining = 192
+
+    def add(self, path, shallow=False):
+        depth = path[len(self.root):].count('/')
+        if path in self.known or depth > RECENT_DEPTH:
+            return False
+        self.known.add(path)
+        self.seeds.append((path, shallow, depth))
+        return True
+
+    def newest(self, entries, depth):
+        # Ancestor timestamps do not reflect in-place writes. Once inside a
+        # selected run we can sample older subdirectories too.
+        for rank, (stamp, path) in enumerate(heapq.nlargest(32 if depth < 3 else 8, entries)):
+            old = stamp < self.now-7*86400
+            if old and depth < 3:
+                break
+            if path not in self.known:
+                self.known.add(path)
+                # Each parent's newest child gets a turn before second choices.
+                heapq.heappush(self.children, (old, rank, -stamp, path, depth+1))
+
+    def __iter__(self):
+        while self.remaining and (self.seeds or self.children):
+            if self.seeds:
+                self.remaining -= 1
+                yield self.seeds.popleft()
+            if self.children and self.remaining:
+                self.remaining -= 1
+                _, _, _, path, depth = heapq.heappop(self.children)
+                self.discovered(path)
+                yield path, False, depth
 
 
 def signature(info):
@@ -130,8 +179,13 @@ class Inspector:
             except (OSError,ValueError) as exc:
                 emit(dict(kind='gap',path=os.path.dirname(path),message=str(exc)))
 
-    def levels(self,scopes,emit,covered=(),discover=False,skip=()):
-        work=LevelQueue(self.root)
+    def levels(self,scopes,emit,covered=(),discover=False,skip=(),recent=False):
+        def discovered(path):
+            if discover:
+                emit(dict(kind='discovered',path=path))
+
+        work=RecentQueue(self.root,discovered) if recent else LevelQueue(self.root)
+        limit=RECENT_DEPTH if recent else 3
         work.known.update(skip)
         for scope in scopes:
             work.add(self.checked(scope['path']),scope['shallow'])
@@ -188,23 +242,49 @@ class Inspector:
             listed.clear()
             last_flush=time.monotonic()
 
+        def add_file(path):
+            batch.append(self.file(path))
+            if len(batch)>=256:
+                flush()
+
         def listing(path,shallow,depth):
-            if path in covered and (shallow or depth==3):
+            if path in covered and (shallow or depth==limit):
                 return
             try:
                 before=self.directory(path)
+                children=[]
+                names=[]
                 with os.scandir(path) as entries:
                     for number,entry in enumerate(entries,1):
+                        if recent and number>RECENT_ENTRIES:
+                            gap(path,'Over the quick scan limit of {:,} entries. Use a deep scan to include this folder.'.format(RECENT_ENTRIES))
+                            break
                         try:
                             if path not in covered and entry.is_file(follow_symlinks=False):
-                                batch.append(self.file(entry.path))
-                                if len(batch)>=256:
-                                    flush()
-                            elif not shallow and depth<3 and entry.is_dir(follow_symlinks=False):
-                                if work.add(entry.path) and discover:
-                                    emit(dict(kind='discovered',path=entry.path))
+                                if recent:
+                                    names.append(entry.path)
+                                else:
+                                    add_file(entry.path)
+                            elif not shallow and depth<limit and entry.is_dir(follow_symlinks=False):
+                                if recent:
+                                    if len(children)<512 and entry.path not in work.known:
+                                        stamp=entry.stat(follow_symlinks=False).st_mtime
+                                        if stamp<=work.now:
+                                            children.append((stamp,entry.path))
+                                elif work.add(entry.path):
+                                    discovered(entry.path)
                         except (OSError,ValueError) as exc:
                             gap(path,exc)
+                        if number%256==0:
+                            yield
+                if recent:
+                    work.newest(children, depth)
+                    # Skip placement queries for oversized or failed listings.
+                    # The saved reading stays in the map until a full check.
+                    if path in failed:
+                        return
+                    for number,name in enumerate(names,1):
+                        add_file(name)
                         if number%256==0:
                             yield
                 if path not in covered:
@@ -256,7 +336,7 @@ class Inspector:
             op=command['op']
             if op=='levels':
                 self.levels(command['scopes'],emit,command.get('covered',()),command.get('discover',False),
-                            command.get('skip',()))
+                            command.get('skip',()),command.get('recent',False))
             elif op=='inspect':
                 if len(command['paths'])>64:
                     raise ValueError('Directory batch exceeds limit')

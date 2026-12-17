@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -257,6 +258,30 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual((code, json.loads(response)), (202, {'started': True}))
             start_levels.assert_called_once_with()
             start_recursive.assert_not_called()
+
+    def test_recent_scan_is_manual_and_paths_come_only_from_local_observations(self):
+        from frce_dashboard.folders import FolderMonitor
+        from frce_dashboard.folder_history import iso
+        monitor = FolderMonitor(self.dashboard.config, Path(self.folder.name))
+        self.dashboard.folders = monitor
+        self.addCleanup(monitor.close)
+        endpoint = '/api/folders/recent'
+        _, session = self.request('GET', '/api/session')
+        headers = {'Origin': self.origin, 'X-Dashboard-Token': json.loads(session)['token']}
+        root = monitor.history.root
+        hint = root + '/group/new'
+        self.dashboard._snapshot['sections']['quotas']['data'] = dict(project_hints=dict(
+            root=root, rows=[dict(path=hint, modified_at=iso(time.time()-1))]))
+        with patch.object(monitor, 'start_levels', return_value=True) as start, patch.object(monitor, 'start') as deep:
+            self.assertEqual(self.request('POST', endpoint, '{"force":true}')[0], 403)
+            for invalid in ['{}','{"force":false}','{"force":1}','{"force":true,"path":"/tmp"}',
+                            '{"force":true,"full":false}']:
+                self.assertEqual(self.request('POST', endpoint, invalid, headers)[0], 400)
+            start.assert_not_called()
+            status, data = self.request('POST', endpoint, '{"force":true}', headers)
+            self.assertEqual((status, json.loads(data)), (202, {'started':True}))
+            start.assert_called_once_with(recent_hints=[hint])
+            deep.assert_not_called()
 
     def test_background_api_is_opt_in_and_never_accepts_client_paths(self):
         from frce_dashboard.folders import FolderMonitor

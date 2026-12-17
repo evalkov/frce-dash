@@ -35,12 +35,20 @@
   gap: 12px;
 }
 .folder-controls {padding-bottom: 12px;}
-.folder-controls .help {margin-right: auto;}
+.folder-controls .help {flex: 1 1 260px; margin: 0;}
 .folder-background-control {display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer;}
 .folder-background-control input {accent-color: var(--blue);}
 .owner-reconciliation {padding-left: 10px; border-left: 3px solid var(--line);}
-#folder-levels {color: var(--blue); background: var(--soft-blue); border-color: var(--blue); font-weight: 650;}
-#folder-levels:not(:disabled):hover {text-decoration: underline;}
+#folder-recent {color: var(--blue); background: var(--soft-blue); border-color: var(--blue); font-weight: 650;}
+#folder-recent:not(:disabled):hover {text-decoration: underline;}
+#folder-highlights {margin-bottom: 16px; padding: 12px 16px; border-radius: var(--radius); background: var(--bg);}
+#folder-highlights h3 {font-size: 14px;}
+#folder-highlights .folder-ranking-heading {gap: 4px; margin-bottom: 6px;}
+#folder-highlights .help {font-size: 12px; margin: 0;}
+#folder-highlights button {display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; text-align: left; color: var(--blue); background: transparent; border: 0; padding: 5px 0; font-size: 13px;}
+#folder-highlights button:hover span {text-decoration: underline;}
+#folder-highlights span {overflow-wrap: anywhere;}
+#folder-highlights strong {white-space: nowrap; color: var(--ink); font-variant-numeric: tabular-nums;}
 #folder-level-summary {padding: 18px; margin-top: 14px; background: var(--bg); border-radius: var(--radius); overflow-wrap: anywhere;}
 #folder-level-summary dl {display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,160px),1fr)); gap: 16px; margin: 18px 0;}
 #folder-level-summary dt {font-size: 13px; color: var(--muted);}

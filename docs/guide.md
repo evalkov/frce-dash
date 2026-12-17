@@ -517,8 +517,20 @@ folder map. This choice persists across tabs and local service restarts.
 
 ### Seeing the largest folders first
 
-Choose **By folder → Scan 3 levels** with background updates off. In
-**Current usage**, the live preview refreshes about every three seconds.
+With **Background updates** off, choose **By folder → Scan recent**. It looks
+at running jobs, folder changes and the largest Pool 1 allocations in files
+modified over the past seven days. These clues guide the search. Only
+files whose placement is confirmed on Pool 1 count toward the estimate.
+
+**Recent folders** shows up to five clickable paths with the most space
+verified during this scan. The sizes include older files found there.
+The sunburst also includes prior readings from folders the scan skipped.
+Select **Recent activity** in the table to rank folders by the space
+used by files modified in the past week. Net growth requires
+comparable readings a week apart.
+
+Choose **Scan 3 levels** for wider coverage. In **Current usage**, both
+manual scans refresh the live preview about every three seconds.
 On a first scan the inner ring shows top-level folders. The next two rings
 add detail as the scan runs. Select a folder to see its available detail
 right away. If you have a saved map, you can use all its rings from the
@@ -533,7 +545,7 @@ older readings and when they were taken.
 
 Only saved checkpoints feed history, reports and the account comparison.
 If you switch to a history view, choose **Show live preview** to return.
-**Stop 3-level scan** discards the live preview and keeps the last checkpoint.
+Stopping either scan discards the live preview and keeps the last checkpoint.
 
 ### Background and manual scans
 
@@ -558,6 +570,13 @@ If you switch to a history view, choose **Show live preview** to return.
 
 Turn off background updates to use the manual controls.
 
+- **Scan recent** runs once with a 30-second search budget. Connection
+  cleanup and final checks can take a little longer. It checks up to
+  192 folders per access account, including selected subfolders down to
+  level 5. The outer ring includes these deeper readings. Folders with
+  over 2,048 entries keep any saved size and appear under **Coverage gaps**.
+  A project can be active even if its own timestamp has stayed the same.
+  Use a broader scan if a folder you expect is missing.
 - **Scan 3 levels** checks direct files through level 3 using your account
   and the shared account if configured. The first pass has a 45-second
   budget. If it runs out of time, the dashboard saves a checkpoint and can
@@ -567,8 +586,7 @@ Turn off background updates to use the manual controls.
 - The map separates verified bytes from older local measurements. Files
   below level 3 and files in unchecked folders can contribute their last
   indexed sizes. These estimates can miss additions or retain deleted files.
-  A three-level scan alone cannot establish net weekly growth. Use **Recent**
-  to locate folders containing recently modified files.
+  A partial map alone cannot establish net weekly growth.
 - **Start deep scan** requests one batch with a two-hour limit. A new cycle
   performs full verification if the initial index is missing or the last full
   pass is at least seven days old. Other updates can reuse unchanged placements.

@@ -56,6 +56,15 @@ test('a new leading branch does not change existing sector colors',()=>{
   assert.equal(new Set(after.map(a=>a.color)).size,3);
 });
 
+test('recent checks report fresh and saved amounts without implying a full pass',()=>{
+  const reading={mode:'recent',checked_folders:17,verified_bytes:'1024',cached_bytes:'2048',
+    cached_from:'2026-01-10T12:00:00Z',check_gaps:2,timed_out:true};
+  const summary=measurementSummary(reading);
+  assert.match(summary,/Recent scan.*17 folders checked.*1.0 KiB verified.*2.0 KiB from saved readings.*2 scan gaps/);
+  assert.doesNotMatch(summary,/through level 3|undefined/);
+  assert.match(measurementSummary({...reading,verified_bytes:'0'}),/0 B verified/);
+});
+
 test('a partial ring describes the share of mapped bytes and separates checked and cached data',()=>{
   const reading={mode:'preview',checked_folders:12,verified_bytes:'1024',cached_bytes:'2048',
     pending_folders:7,check_gaps:2};

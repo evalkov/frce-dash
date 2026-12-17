@@ -105,6 +105,8 @@ cd frce-dash
 To explore folder sizes, add your folder under `/mnt/beegfs/` in
 **Profile & lab**. If your lab uses a shared CryoSPARC account, enter it
 there too. The dashboard uses the folder to identify your lab’s jobs.
+For a quick Pool 1 estimate, open **By folder** and click **Scan recent**.
+It checks active folders from the past week and keeps the rest of your saved map.
 
 ## Settings
 
