@@ -4,7 +4,7 @@ const byId=id=>document.getElementById(id);
 const sections={lab:'Usage by account',jobs:'Jobs',cluster:'Cluster usage by user',
   compute:'CPU & GPU availability',history:'Compute history',efficiency:'Efficiency',planner:'Resource planner',
   trends:'Storage history',usage:'Pool 1 accounts & folders',pool:'Pool 1 capacity',
-  folders:'Pool 1 explorer',storage:'Network storage',health:'BeeGFS health'};
+  inventory:'BeeGFS folders · all pools',folders:'Pool 1 explorer',storage:'Network storage',health:'BeeGFS health'};
 const pages={layout:'Dashboard',look:'Appearance',defaults:'Defaults',profile:'Profile & lab',
   storage:'Storage',monitor:'Monitoring'};
 const wizard=['profile','storage','defaults'];

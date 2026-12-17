@@ -10,6 +10,7 @@ import {renderTrends, updateTrendsAge} from './trends.js';
 import {labModel, chartHistory, accountPicker, renderLab, updateLabAge} from './lab.js';
 import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, startUsageViews, updateUsageAge, updateScratchAge} from './storage.js';
 import {startFolders, setFolderScope} from './folders.js';
+import {syncInventory} from './inventory.js';
 import {labName, labRoot, hasService, preferredGpu} from './scope.js';
 import {initSettings, applyLayout} from './settings.js';
 
@@ -35,6 +36,7 @@ function render(resetAccount=false) {
   byId('usage-root').textContent=labRoot(status);
   byId('usage-service').textContent=hasService(status) ? ', including CryoSPARC' : '';
   if(labRoot(status)) setFolderScope(status);
+  syncInventory(status);
   byId('lab-efficiency-title').textContent=status.personal_only ? 'My efficiency' : 'Lab efficiency';
   const opened = [...document.querySelectorAll('details[open]')].map(d => d.id);
   const focused = document.activeElement?.id;
@@ -270,9 +272,9 @@ const initialHash=location.hash;
 // Cached panels and the folder controls should work even if the SSH refresh
 // session is still connecting. Fresh installations start only the setup wizard.
 const cached=document.documentElement.hasAttribute('data-setup') ? null :
-  readStatus().then(()=>{if(labRoot(status)) return startFolders();}).catch(disconnected);
+  readStatus().then(()=>Promise.all([labRoot(status) && startFolders(),syncInventory(status)])).catch(disconnected);
 const firstRender=Promise.all([cached,refresh(true,true)]);
-if(['#account-sunburst','#folders-panel','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
+if(['#account-sunburst','#folders-panel','#inventory-panel','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
   // The initial readings expand the panels above the browser's fragment target.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {

@@ -50,7 +50,7 @@ export function sunburstLayout(tree,colors=new Map()) {
   return arcs;
 }
 
-function ringRadii(depth,rings) {
+export function ringRadii(depth,rings) {
   const width=165/rings;
   return [86+(depth-1)*width,86+depth*width-2];
 }
@@ -66,7 +66,7 @@ export function arcPath({start,end,depth,rings=3}) {
   return `M ${point(outer,start)} A ${outer},${outer} 0 ${large} 1 ${point(outer,end)} L ${point(inner,end)} A ${inner},${inner} 0 ${large} 0 ${point(inner,start)} Z`;
 }
 
-function svgNode(tag, attributes={}, text) {
+export function svgNode(tag, attributes={}, text) {
   const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
   for(const [name,value] of Object.entries(attributes)) node.setAttribute(name,value);
   if(text!=null) node.textContent=text;

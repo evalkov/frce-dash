@@ -421,6 +421,47 @@ try {
   assert.equal(baseline.personal_only,false);
   assert.equal(baseline.beegfs_path,rootPath);
   assert.equal(baseline.storage_locations.length,5);
+  // Use the real imported index on the local fixture server before switching
+  // to the independent Pool 1 and compute fixtures.
+  await until("document.querySelector('#inventory-content .scan-row')");
+  assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'16.0 GiB');
+  assert.equal(await evaluate("document.querySelector('.scan-row-name strong').textContent"),'a');
+  assert.equal(await evaluate("document.querySelector('.scan-gaps').textContent"),'2 gaps');
+  for(const width of [320,768,1024,1440]) {
+    await viewport(width,900);
+    assert.equal(await evaluate("document.querySelector('#inventory-panel').scrollWidth<=document.querySelector('#inventory-panel').clientWidth"),true);
+  }
+  const focusInventory=async selector=>{
+    const {root}=await send('DOM.getDocument',{depth:0});
+    const {nodeId}=await send('DOM.querySelector',{nodeId:root.nodeId,selector});
+    await send('DOM.focus',{nodeId});
+  };
+  await focusInventory('.scan-slice[data-key="2"]');
+  await key('Enter');
+  await until("document.querySelector('.scan-crumbs strong')?.textContent==='a'");
+  await focusInventory('.scan-slice[data-key="6"]');
+  await key(' ','Space');
+  await until("document.querySelector('.scan-leaf h3')?.textContent==='leaf'");
+  assert.equal(await evaluate("document.querySelectorAll('.scan-ancestor').length"),4);
+  await click('.scan-crumbs button');
+  await until("document.querySelector('#inventory-files') && document.querySelector('#inventory-direct')");
+  await click('#inventory-files');
+  await until("document.querySelector('.scan-row-name strong')?.textContent==='a-other'");
+  await click('#inventory-direct');
+  await until("document.querySelector('#inventory-direct')?.getAttribute('aria-pressed')==='true'");
+  await click('#inventory-large');
+  await until("document.querySelector('.scan-pages')?.textContent.includes('of 3')");
+  await click('.scan-row');
+  await until("document.querySelector('#inventory-back')");
+  await click('#inventory-back');
+  await until("document.querySelector('#inventory-large')?.checked");
+  await click('#inventory-search');
+  await send('Input.insertText',{text:'LEAF'});
+  await until("document.querySelector('.scan-row-name strong')?.textContent==='leaf'");
+  assert.equal(await evaluate("document.querySelector('.scan-row-value').textContent"),'2');
+  await screenshot('all-pools-search');
+  assert(!scanRequested());
+  baseline.inventory_version=null;
   fixture=freshFixture(baseline);
   await send('Fetch.enable',{patterns:[{urlPattern:url+'/api/*',requestStage:'Request'}]});
   const navigationStarted=performance.now();

@@ -11,10 +11,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from frce_dashboard.beegfs import normalize_beegfs, normalize_quotas
+from frce_dashboard.inventory import inventory_path
+from frce_dashboard.scan_import import build_inventory
 from frce_dashboard.server import create_server
 from frce_dashboard.settings import LocalDashboard, Profiles
 from frce_dashboard.slurm import normalize_nodes, normalize_jobs
 from test_beegfs import sample_inputs
+from test_inventory import write_fixture
 
 
 def node(number, model=''):
@@ -44,6 +47,15 @@ def quota_data(config, now):
 
 
 class OfflineDashboard(LocalDashboard):
+    def _open(self, config, monitor=None):
+        dashboard = super()._open(config, monitor)
+        if config.get('beegfs_path'):
+            with tempfile.TemporaryDirectory() as folder:
+                write_fixture(Path(folder), config['beegfs_path'])
+                build_inventory(Path(folder), inventory_path(config, dashboard.cache_path),
+                                config['beegfs_path'], '1234')
+        return dashboard
+
     def refresh(self, force=False, groups=None):
         return []
 

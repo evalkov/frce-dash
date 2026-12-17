@@ -10,6 +10,7 @@ import sqlite3
 import threading
 from urllib.parse import urlsplit, parse_qs
 
+from .inventory import read_inventory
 from .project_activity import project_activity
 from .recent_scan import recent_hints
 from .service import Dashboard
@@ -26,7 +27,8 @@ ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'settings.js', 'setting
           'efficiency_trend.js', 'efficiency_trend.css',
           'runway.js', 'runway.css', 'failures.js', 'failures.css',
           'alerts.js', 'alert_rules.js', 'alerts.css', 'monthly.js', 'reports.js', 'reports.css',
-          'storage.js', 'trends.js', 'trends.css', 'lab.js', 'lab.css', 'folders.js', 'sunburst.js', 'favicon.svg'}
+          'storage.js', 'trends.js', 'trends.css', 'lab.js', 'lab.css', 'folders.js', 'sunburst.js', 'favicon.svg',
+          'inventory.js', 'inventory_chart.js', 'inventory.css'}
 
 
 def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer:
@@ -82,6 +84,20 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                 return self.send_json(409, dict(error='Complete FRCE setup first'))
             if path == '/api/status':
                 return self.send_json(200, dashboard.snapshot())
+            if path == '/api/inventory':
+                try:
+                    query = parse_qs(urlsplit(self.path).query, max_num_fields=7, keep_blank_values=True)
+                    with changes:
+                        active = dashboard.current if profiles else dashboard
+                    result = read_inventory(active.config, active.cache_path, query)
+                    with changes:
+                        if profiles and active is not dashboard.current:
+                            return self.send_json(409, dict(error='Profile changed. Reload this page.'))
+                        return self.send_json(200, result)
+                except ValueError:
+                    return self.send_json(400, dict(error='Invalid or outdated folder selection.'))
+                except (sqlite3.Error, OSError):
+                    return self.send_json(503, dict(error='Could not open the local scan.'))
             if path == '/api/project-activity':
                 if not getattr(dashboard, 'folders', None):
                     return self.send_json(200, None)

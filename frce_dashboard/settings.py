@@ -9,13 +9,14 @@ import threading
 import time
 
 from .collector import atomic_json, load_config, with_former_members
+from .inventory import inventory_version
 from .member_quota import validate_former_members
 from .profiles import build_profile, discover_profile, profile_values
 from .service import APP_ID, configuration_id, Dashboard, project_build
 
 ROOT = Path(__file__).resolve().parents[1]
 PANELS = ['lab', 'jobs', 'cluster', 'compute', 'history', 'efficiency', 'planner', 'trends', 'usage',
-          'pool', 'folders', 'storage', 'health']
+          'pool', 'inventory', 'folders', 'storage', 'health']
 DEFAULTS = dict(theme='system', density='comfortable', accent='blue', scope='lab',
                 gpu='all', range='3m', storage_range='7d', auto_refresh=True,
                 order=PANELS, hidden=[])
@@ -39,11 +40,14 @@ def preferences(values):
         if (not isinstance(panels, list) or any(p not in PANELS for p in panels)
                 or len(set(panels)) != len(panels)):
             raise ValueError('Unknown or repeated dashboard section')
-    # Keep the user's custom order when upgrading a pre-efficiency layout.
-    order = result['order']
-    if set(order) == set(PANELS) - {'efficiency'}:
-        pos = order.index('history') + 1
-        result['order'] = [*order[:pos], 'efficiency', *order[pos:]]
+    # Preserve custom layouts saved before optional panels were introduced.
+    order = list(result['order'])
+    if set(PANELS) - set(order) <= {'efficiency', 'inventory'}:
+        if 'efficiency' not in order:
+            order.insert(order.index('history')+1, 'efficiency')
+        if 'inventory' not in order:
+            order.insert(order.index('folders'), 'inventory')
+        result['order'] = order
     if set(result['order']) != set(PANELS) or len(result['hidden']) == len(PANELS):
         raise ValueError('Keep at least one section visible and list each section once')
     return result
@@ -280,6 +284,7 @@ class LocalDashboard:
         with self.changes:
             data = self.current.snapshot()
             return dict(data, preferences=self.profiles.prefs, settings_revision=self.profiles.revision,
+                        inventory_version=inventory_version(self.current.config, self.current.cache_path),
                         profile_id=(configuration_id(self.profiles.original)
                                     if self.current.cache_path==self.profiles.cache else self.current.storage_id),
                         personal_only=not self.current.config['lab_group'],

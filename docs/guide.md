@@ -488,6 +488,42 @@ deleting or renaming entries may update these timestamps. Changes deeper
 in the tree or in unsampled branches can be missed. The sample is independent
 of the saved Pool 1 sizes.
 
+## All-pools folder map
+
+If you have a saved `scan_usage.py` report, you can explore the entire
+folder tree without running another scan. Choose the same BeeGFS root in
+**Profile & lab** that you used for the report. From the dashboard folder
+on your Mac, run the command below with your numeric Slurm job ID.
+
+```sh
+python3 -m frce_dashboard import-scan --job-id JOB_ID
+```
+
+The importer reads `summary.md`, `errors.tsv`, `folders_direct.tsv` and
+`all_dirs.tsv.gz` from `/scratch/cluster_scratch/$USER/beegfs_scan/results_JOB_ID/`
+over your configured compute connection. It expects the 1 GiB report format.
+It verifies the root and totals before replacing the private index in the
+dashboard cache on your Mac. A failed import keeps the previous snapshot.
+
+Open **Folders** in the top navigation. Choose **Space** or **File count**.
+Click a slice or row to zoom in, the center to go up, or a folder in the
+path to jump back. The chart shows up to three rings at a time. You can
+continue through every level that the scan reached.
+
+- **Subfolders** compares immediate children, including their contents.
+- **All levels** lists every folder in the selection. Parents include their
+  descendants, so adding the rows would count data more than once.
+- **Direct files** ranks each folder by its own files. A blank date means
+  the report did not give a separate modification date for those files.
+
+Search by folder name or select **Over 1 GiB** to narrow the list. The
+sunburst keeps the whole selection in view. **Scan details** shows any
+coverage gaps. Hard links are counted once per link. The report combines
+all storage pools and cannot identify an individual file’s pool.
+
+The date in the header is the scan time on FRCE. Refreshing the dashboard
+does not start a scan. Import a newer job to replace the map.
+
 ## Pool 1 sunburst
 
 The **Pool 1 explorer** opens **By account** for a personal profile with

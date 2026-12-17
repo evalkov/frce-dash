@@ -181,6 +181,16 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request('GET', '/config.json')[0], 404)
         self.assertEqual(self.request('GET', '/api/status', headers={'Host': 'evil.example'})[0], 403)
 
+    def test_inventory_is_local_read_only_and_has_no_arbitrary_path_input(self):
+        for asset in ['inventory.js', 'inventory_chart.js', 'inventory.css']:
+            self.assertEqual(self.request('GET', '/'+asset)[0], 200)
+        route = '/api/inventory'
+        self.assertEqual(self.request('GET', route), (200, b'null'))
+        for query in ['path=/tmp/file', 'id=1&id=2', 'large=5', 'metric=size;drop', 'mode=raw']:
+            self.assertEqual(self.request('GET', route+'?'+query)[0], 400)
+        self.assertEqual(self.request('GET', route, headers={'Host':'other.invalid'})[0], 403)
+        self.assertEqual(self.request('POST', route)[0], 403)
+
     def test_sampling_requires_a_valid_session_and_one_boolean(self):
         _, data = self.request('GET', '/api/session')
         headers = {'Origin': self.origin, 'X-Dashboard-Token': json.loads(data)['token']}

@@ -2,6 +2,8 @@
 
 import argparse
 from pathlib import Path
+import sqlite3
+import subprocess
 import webbrowser
 
 from .collector import atomic_json
@@ -12,7 +14,8 @@ from .settings import LocalDashboard, Profiles
 
 def main():
     parser = argparse.ArgumentParser(description='FRCE compute and storage dashboard')
-    parser.add_argument('command', choices=['serve', 'collect', 'launch'])
+    parser.add_argument('command', choices=['serve', 'collect', 'launch', 'import-scan'])
+    parser.add_argument('--job-id', help='Slurm job ID for an existing BeeGFS scan report')
     parser.add_argument('--config', type=Path, default=Path(__file__).resolve().parents[1] / 'config.json')
     parser.add_argument('--output', type=Path, default=Path('/tmp/frce-status.json'))
     parser.add_argument('--host', choices=['127.0.0.1'], default='127.0.0.1')
@@ -29,6 +32,14 @@ def main():
                              idle_seconds=args.idle_seconds, cache_path=args.cache))
         return
     profiles = Profiles(args.config, args.cache)
+    if args.command == 'import-scan':
+        from .scan_import import import_job
+        try:
+            info = import_job(profiles, args.job_id)
+        except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError, EOFError, OverflowError) as exc:
+            parser.error(f'Could not import the BeeGFS snapshot. {exc}')
+        print(f"Imported job {info['job']} · {info['folders']:,} folders · {info['files']:,} files")
+        return
     dashboard = LocalDashboard(profiles)
     try:
         if args.command == 'collect':
