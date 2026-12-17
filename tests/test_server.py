@@ -175,6 +175,8 @@ class HTTPTests(unittest.TestCase):
 
     def test_assets_and_status_are_local_only(self):
         self.assertEqual(self.request('GET', '/')[0], 200)
+        for asset in ('accounts.js','lab.js','lab.css','cluster.js','cluster.css'):
+            self.assertEqual(self.request('GET', '/'+asset)[0], 200)
         code, data = self.request('GET', '/api/status')
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(data)['account'], 'example_owner')

@@ -35,8 +35,8 @@
       <h1>FRCE <span id="lab-name">Dashboard</span></h1>
     </div>
     <nav aria-label="Jump to">
+      <a href="#accounts-panel">Accounts</a>
       <a href="#jobs-panel">Jobs</a>
-      <a href="#cluster-panel">Cluster</a>
       <a href="#compute-panel">Availability</a>
       <a href="#history-panel">Utilization</a>
       <a href="#planner-panel">Planner</a>
@@ -69,14 +69,25 @@
     <div id="notice" role="status" aria-live="polite"></div>
     <section id="overview" class="overview" aria-label="At a glance"><p class="empty">Loading the latest readings…</p></section>
     <div id="alerts-banner" role="status" aria-live="polite"></div>
-    <section class="panel" id="lab-panel" aria-labelledby="lab-title">
-      <h2 class="empty" id="lab-title">Checking accounts…</h2>
+    <section class="panel" id="accounts-panel" aria-labelledby="accounts-title">
+      <div class="panel-heading accounts-heading">
+        <h2 id="accounts-title">Usage by account</h2>
+        <div id="account-views" role="tablist" aria-label="Account scope">
+          <button type="button" id="accounts-lab" role="tab" aria-selected="true" aria-controls="lab-panel">Lab</button>
+          <button type="button" id="accounts-cluster" role="tab" aria-selected="false" aria-controls="cluster-panel" tabindex="-1">Cluster</button>
+        </div>
+        <div id="lab-controls"></div>
+        <div id="cluster-controls" class="cluster-controls" hidden></div>
+      </div>
+      <div id="lab-panel" role="tabpanel" aria-labelledby="accounts-lab">
+        <p class="empty">Checking accounts…</p>
+      </div>
+      <div id="cluster-panel" role="tabpanel" aria-labelledby="accounts-cluster" hidden>
+        <p class="empty">Checking cluster usage…</p>
+      </div>
     </section>
     <section class="panel" id="jobs-panel" aria-labelledby="jobs-title">
       <div id="jobs-content"><h2 id="jobs-title" class="empty">Checking jobs…</h2></div>
-    </section>
-    <section class="panel" id="cluster-panel" aria-labelledby="cluster-title">
-      <h2 class="empty" id="cluster-title">Checking cluster usage…</h2>
     </section>
     <section class="panel" id="compute-panel" aria-labelledby="compute-title">
       <div class="panel-heading">

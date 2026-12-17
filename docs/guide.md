@@ -7,16 +7,23 @@ For help with a specific task, jump to [utilization history](#utilization-histor
 
 Double-click **[Open FRCE Dashboard.command](../Open%20FRCE%20Dashboard.command)** to start the local service and open the dashboard in your browser. Use the launcher again after a long break.
 
-The dashboard opens with **Usage by account**. A personal profile shows
-your own readings. If you choose an FRCE group, the first row summarizes
-the lab. Select a name to filter jobs, **Utilization history**, and the
-BeeGFS storage chart together. Use **Whole lab** to reset. The account
-table, utilization panel, and storage chart have independent date ranges.
-On narrow screens, switch among **Live jobs**, **Hours** and **Storage**.
-The bars in the hours columns compare each account with the highest
-value in that column. Expand **Coverage & check times** for source details.
-Use **Cluster** at the top of the page for the full FRCE queue.
-Cluster availability always covers its own selected partitions.
+Choose **Accounts** to open **Usage by account**. Switch between **Lab**
+(**My account** on a personal profile) and **Cluster**. Each view keeps its
+filters when you switch. In **Settings → Dashboard**, you can move the
+panel or hide either view.
+
+- In **Lab**, select a name to filter jobs, **Utilization history**, and the
+  BeeGFS storage chart together. Choose **Whole lab** to reset. The bars
+  above the table show the selected accounts’ share of allocated GPUs,
+  allocated CPUs and running jobs across all partitions. Each share uses
+  a single cluster reading and excludes pending requests.
+- The table, utilization panel and storage chart have independent date
+  ranges. The hours bars compare each account with the highest value in
+  that column. On a phone, switch among **Live jobs**, **Hours** and
+  **Storage**. Expand **Coverage & check times** for source details.
+- In **Cluster**, search the live queue or choose **Lab accounts** from
+  **All users** to find your group. The totals still cover everyone in
+  the selected partitions.
 
 Blue fills show allocated compute or used storage. The gray remainder
 can include blocked, reserved or unmeasured capacity. Use the **Free**
@@ -357,7 +364,8 @@ ambiguous identities.
 
 ## Cluster usage by user
 
-This live view opens on **All partitions**. Choose one partition or
+Open **Accounts → Cluster**. The view starts on **All partitions**.
+Choose one partition or
 **norm + gpu** to focus on the default compute partitions. These
 controls work independently of lab selection and the availability panel.
 
@@ -368,6 +376,7 @@ controls work independently of lab selection and the availability panel.
   partitions. Sort by CPU or GPU count, look up a login, or filter by GPU
   model. The filters affect only the table. Select a username to highlight
   its allocations across the bars. Select it again to release the highlight.
+  On a phone, switch among **Allocations**, **Jobs** and **Requests**.
 - **Node capacity** shows CPU and GPU allocations and the available and
   blocked resources on the underlying nodes. Hover over an allocation or
   focus a username to highlight its share. The dashboard separates generic GPU counts from the
@@ -378,8 +387,9 @@ controls work independently of lab selection and the availability panel.
   The combined totals count each node and job once. The memory estimate
   subtracts OS-reported free memory from Slurm's configured capacity.
 
-The cluster view covers all visible users, including all service account
-work. Only the lab view requires CryoSPARC jobs to have a lab folder.
+The cluster queue and the share bars include all work under each visible
+login. The lab table and job list only include CryoSPARC jobs with a
+verified lab folder. Their readings can also come from a different time.
 
 ## Jobs and compute availability
 
@@ -635,7 +645,7 @@ sources](research.md#storage-and-quotas) for how those readings are interpreted.
 
 | Source | Visible-page refresh cadence |
 | --- | --- |
-| Cluster usage by user, lab job queues and node availability | 60 seconds |
+| Cluster queue, account shares, lab job queues and node availability | 60 seconds |
 | Personal and lab CPU and GPU history | 1 hour |
 | Seven-day queue waits and up to 90 days of allocation efficiency | 1 hour |
 | BeeGFS targets and health | 120 seconds |

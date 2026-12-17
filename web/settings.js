@@ -1,6 +1,8 @@
 import {el} from './ui.js';
+import {setupAccountViews,revealAccountView} from './accounts.js';
 
 const byId=id=>document.getElementById(id);
+const layoutPanel=key=>byId(key==='lab' ? 'accounts-panel' : key+'-panel');
 const sections={lab:'Usage by account',jobs:'Jobs',cluster:'Cluster usage by user',
   compute:'CPU & GPU availability',history:'Utilization history',efficiency:'Job efficiency',planner:'Resource planner',
   trends:'Storage history',usage:'BeeGFS overview',pool:'Capacity & quotas',
@@ -26,6 +28,7 @@ function reveal(id) {
   const target=byId(id);
   const panel=target?.closest('main > .panel');
   if(!panel) return;
+  if(panel.id==='accounts-panel') return revealAccountView(id);
   const part=id==='usage-panel' && panel.hidden ? byId('usage-breakdown') :
     id==='history-panel' && panel.hidden ? byId('allocation-panel') : target.closest('[data-bee-part],[data-history-part]');
   panel.hidden=false;
@@ -40,13 +43,15 @@ document.addEventListener('click',event=>{
 },true);
 window.addEventListener('hashchange',()=>reveal(location.hash.slice(1)));
 
-export function applyLayout(prefs) {
+export function applyLayout(prefs,personalOnly) {
   applyAppearance(prefs);
   const marker=byId('source-details');
   for(const key of prefs.order || Object.keys(sections)) {
-    const panel=byId(key+'-panel');
+    const panel=layoutPanel(key);
     if(!panel?.classList.contains('panel')) continue;
-    if(key==='usage' || key==='history') {
+    if(key==='lab') {
+      setupAccountViews(prefs.hidden || [],personalOnly);
+    } else if(key==='usage' || key==='history') {
       // Move each section as a unit while honoring existing visibility choices.
       const parts=[...panel.querySelectorAll('[data-bee-part],[data-history-part]')];
       for(const part of parts) part.hidden=Boolean(prefs.hidden?.includes(part.dataset.beePart || part.dataset.historyPart));
@@ -137,7 +142,7 @@ export function initSettings(getToken,getStatus) {
     function orderRows() {
       // Keep the legacy folder slot in saved layouts without showing a
       // control for an unavailable panel or making it an extra reorder step.
-      const visible=prefs.order.filter(name=>byId(name+'-panel')?.classList.contains('panel'));
+      const visible=prefs.order.filter(name=>layoutPanel(name)?.classList.contains('panel'));
       list.replaceChildren(...visible.map((name,index)=>{
         const move=(delta)=>{
           const i=prefs.order.indexOf(name), j=prefs.order.indexOf(visible[index+delta]);
@@ -151,6 +156,8 @@ export function initSettings(getToken,getStatus) {
           if(!enabled) prefs.hidden.push(key);
         });
         return el('div',{class:'order-row'},
+          name==='lab' ? el('fieldset',{class:'accounts-settings'},el('legend',{},sections[name]),
+            toggle('lab',getStatus()?.personal_only ? 'My account' : 'Lab'),toggle('cluster','Cluster')) :
           name==='history' ? el('fieldset',{class:'history-settings'},el('legend',{},sections[name]),
             toggle('history','Allocated hours'),toggle('efficiency',sections.efficiency)) :
           name==='storage' ? el('fieldset',{class:'storage-settings'},el('legend',{},sections[name]),
@@ -363,6 +370,13 @@ export function initSettings(getToken,getStatus) {
     const {revision,profile,preferences,former_members}=data;
     try {
       await api('',{revision,profile,preferences,former_members});
+      // A saved visibility change takes precedence over the current tab's bookmark.
+      const hidden=preferences.hidden || [];
+      const scope=location.hash==='#lab-panel' ? 'lab' : location.hash==='#cluster-panel' ? 'cluster' : null;
+      const hideAccounts=hidden.includes('lab') && hidden.includes('cluster');
+      if((scope && hidden.includes(scope)) || (location.hash==='#accounts-panel' && hideAccounts)) {
+        history.replaceState(history.state,'',hideAccounts ? '#overview' : '#accounts-panel');
+      }
       location.reload();
     } catch(error) {lock(false);message.textContent=error.message;}
   };

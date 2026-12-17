@@ -262,8 +262,8 @@ async function checkContrast() {
     const meters=Array.from(document.querySelectorAll('.meter'));
     const backgrounds=selector=>[...new Set(Array.from(document.querySelectorAll(selector),e=>getComputedStyle(e).backgroundColor))];
     return {
-      fills:backgrounds('.meter .segment, .cluster-piece.assigned, .cluster-user-track i, .lab-track i, .hist-usage'),
-      tracks:backgrounds('.meter, .cluster-track, .cluster-user-track, .lab-track'),
+      fills:backgrounds('.meter .segment, .cluster-piece.assigned, .cluster-user-track i, .lab-track i, .share-track i, .hist-usage'),
+      tracks:backgrounds('.meter, .cluster-track, .cluster-user-track, .lab-track, .share-track'),
       valid:meters.length>0 && meters.every(m=>m.childElementCount===1 && m.firstElementChild.matches('.segment.allocated')
         && m.title && m.title===m.getAttribute('aria-label'))
     };
@@ -391,6 +391,8 @@ try {
   await click('#settings-save');
   await until("document.querySelector('#jobs-title')?.textContent==='My jobs' && document.querySelector('#usage-title')?.textContent==='Pool 1 · My account'");
   assert.equal(await evaluate("document.querySelectorAll('#lab-table tbody tr').length"),1);
+  assert.equal(await evaluate("document.getElementById('accounts-lab').textContent"),'My account');
+  assert.equal(await evaluate("document.getElementById('account-share-title').textContent"),'Your share of FRCE');
   assert.equal(await evaluate("document.querySelector('#folders-panel, #account-content, #view-folders')"),null);
   assert.equal(await evaluate("document.querySelector('#inventory-panel').hidden"),true);
   assert.equal(await evaluate("document.querySelector('#usage-accounts .badge.warning')"),null,'Personal mode has full coverage with just the owner');
@@ -1611,8 +1613,21 @@ try {
       };
       await click('#refresh');
       await until("document.querySelectorAll('#cluster-users tbody tr').length===3");
-      assert.equal(await evaluate("Boolean(document.getElementById('jobs-panel').compareDocumentPosition(document.getElementById('cluster-panel')) & Node.DOCUMENT_POSITION_FOLLOWING) && Boolean(document.getElementById('cluster-panel').compareDocumentPosition(document.getElementById('compute-panel')) & Node.DOCUMENT_POSITION_FOLLOWING)"),true,
-        'Cluster queue appears between lab jobs and node availability');
+      assert.equal(await evaluate("document.querySelectorAll('main > .panel:is(#accounts-panel,#lab-panel,#cluster-panel)').length"),1);
+      assert.equal(await evaluate("document.querySelectorAll('#accounts-panel [role=tabpanel]').length"),2);
+      const accountViews=()=>evaluate("['lab-panel','cluster-panel','lab-controls','cluster-controls'].map(id=>!!document.getElementById(id).getClientRects().length)");
+      const shares=()=>evaluate("Array.from(document.querySelectorAll('.account-metric strong'),n=>n.textContent)");
+      assert.deepEqual(await accountViews(),[true,false,true,false]);
+      assert.deepEqual(await shares(),['33.3%','25%','42.9%'],'All-partition shares must come from the same cluster report');
+      await selectLab('member-demo2');
+      assert.deepEqual(await shares(),['0%','0%','0%'],'An idle member has a measured zero share');
+      await selectLab('all');
+      await evaluate("document.getElementById('accounts-lab').focus()");
+      await key('ArrowRight');
+      assert.deepEqual(await accountViews(),[false,true,false,true]);
+      assert.equal(await evaluate("document.activeElement.id"),'accounts-cluster');
+      assert.equal(await evaluate("document.getElementById('accounts-cluster').getAttribute('aria-selected')"),'true');
+      assert.equal(await evaluate("location.hash"),'#cluster-panel');
       assert.equal(await evaluate("document.getElementById('cluster-partition').value"),'all');
       assert.deepEqual(await clusterTotals(),[160,6,7,4,5]);
       assert.deepEqual((await clusterUsers()).sort(),['demo1','queue_b','queue_c'],'A user in two partitions appears once');
@@ -1628,6 +1643,9 @@ try {
       const filterUsers=async value=>{
         await evaluate(`(()=>{const select=document.getElementById('cluster-filter');select.value=${JSON.stringify(value)};select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
       };
+      await filterUsers('scope:lab');
+      assert.deepEqual(await clusterUsers(),['demo1'],'The lab filter uses current roster membership');
+      assert.deepEqual(await clusterTotals(),[160,6,7,4,5]);
       await filterUsers('l40s');
       assert.deepEqual(await clusterUsers(),['demo1']);
       assert.deepEqual(await clusterTotals(),[160,6,7,4,5]);
@@ -1652,14 +1670,21 @@ try {
       assert.deepEqual(await clusterTotals(),[32,6,4,3,5]);
       assert.deepEqual(await clusterUsers(),['queue_b','demo1']);
       await searchCluster('queue_b');
+      await click('#accounts-lab');
       await selectLab('member-demo1');
       await selectLab('7d');
+      assert.deepEqual(await shares(),['33.3%','25%','42.9%'],'A cluster search or partition must not change the lab comparison');
+      await click('#accounts-cluster');
       assert.equal(await evaluate("document.getElementById('cluster-partition').value"),'gpu');
       assert.equal(await evaluate("document.getElementById('cluster-search').value"),'queue_b');
       assert.deepEqual(await clusterUsers(),['queue_b'],'Lab member filtering must not filter the cluster queue');
       assert.deepEqual(await clusterTotals(),[32,6,4,3,5],'Lab summary range and member selection do not change cluster totals');
+      await click('#accounts-lab');
+      assert.equal(await evaluate("document.getElementById('lab-member-demo1').getAttribute('aria-pressed')"),'true');
+      assert.equal(await evaluate("document.getElementById('lab-7d').getAttribute('aria-pressed')"),'true');
       await selectLab('all');
       await selectLab('3m');
+      await click('#accounts-cluster');
       await searchCluster('');
       await clusterPartition('all');
       const clusterText=await evaluate("document.getElementById('cluster-panel').textContent");
@@ -1672,6 +1697,8 @@ try {
       fixture.sections.compute.data.checks.cluster_users={state:'error',last_success_at:clusterOld,last_attempt_at:new Date().toISOString(),error:'Fixture: cluster queue refresh failed'};
       await click('#refresh');
       await until("/cached/i.test(document.getElementById('cluster-stamp').textContent)");
+      assert.deepEqual(await accountViews(),[false,true,false,true],'Refresh preserves the active scope');
+      assert.match(await evaluate("document.getElementById('account-share').textContent"),/cached/i);
       assert.deepEqual(await clusterTotals(),[160,6,7,4,5],'Failed refresh retains prior cluster allocations');
       assert.equal((await clusterUsers()).length,3);
       fixture.sections.compute.data.cluster=null;
@@ -1679,6 +1706,7 @@ try {
       await click('#refresh');
       await until("/unavailable|not checked|no.*reading/i.test(document.getElementById('cluster-panel').textContent) && document.querySelectorAll('#cluster-users tbody tr').length===0");
       assert.deepEqual(await clusterTotals(),[null,null,null,null,null],'An unavailable queue is unknown, not an empty queue');
+      assert.deepEqual(await shares(),[],'Missing cluster data cannot produce zero shares');
       fixture.sections.compute.collection_state='ok';
       fixture.sections.compute.data.cluster=cluster;
       fixture.sections.compute.data.checks.cluster_users=freshCluster();
@@ -1687,6 +1715,13 @@ try {
       assert.deepEqual(await clusterTotals(),[160,6,7,4,5]);
       await viewport(320,900);
       assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'Cluster queue overflows at 320px');
+      for(const [mode,columns] of [['jobs',3],['requests',3],['allocations',4]]) {
+        await click('#cluster-columns-'+mode);
+        assert.equal(await evaluate("Array.from(document.querySelector('#cluster-users tbody tr').cells).filter(cell=>cell.clientWidth).length"),columns);
+        assert.equal(await evaluate("document.getElementById('cluster-users').scrollWidth<=document.getElementById('cluster-users').clientWidth"),true,
+          'Mobile cluster columns should fit in '+mode);
+      }
+      await click('#accounts-lab');
       await viewport(1440,900);
     }
     fixture=freshFixture(baseline);
@@ -2174,8 +2209,11 @@ try {
       capacity_thresholds:{warning_free_percent:15,critical_free_percent:5}}};
   await send('Page.navigate',{url:url+'/?settings-check'});
   await until("document.querySelector('#gpu-model')");
+  await click('#accounts-cluster');
   await click('#open-settings');
   await until("document.querySelector('#show-cluster')");
+  assert.equal(await evaluate("document.getElementById('show-cluster').closest('.order-row').contains(document.getElementById('show-lab'))"),true);
+  assert.equal(await evaluate("document.getElementById('move-cluster-1')"),null,'Both views move together');
   await viewport(320,900);
   for(const page of ['layout','profile','storage','monitor','defaults','look']) {
     await click('#settings-'+page);
@@ -2200,6 +2238,29 @@ try {
   assert.deepEqual(await evaluate("[document.querySelector('main > .panel').id,document.documentElement.dataset.mode,document.documentElement.dataset.accent,document.documentElement.dataset.density]"),
     ['jobs-panel','dark','indigo','compact'],'The saved layout and appearance return on reload');
   assert.equal(settingsFixture.preferences.hidden.includes('cluster'),true);
+  assert.equal(await evaluate("!!document.getElementById('lab-panel').offsetWidth && document.getElementById('account-views').hidden"),true,
+    'Hiding the active cluster tab on save leaves the lab view visible');
+  for(const [hidden,hash,visible] of [
+    [['cluster'],'',[true,true,false,false]],
+    [['lab'],'',[true,false,true,false]],
+    [['lab','cluster'],'',[false,false,false,false]],
+    [['lab','cluster'],'#cluster-panel',[true,false,true,false]],
+    [['lab'],'#lab-panel',[true,true,false,true]],
+    [[], '#cluster-panel',[true,false,true,true]],
+    [[], '#accounts-panel',[true,true,false,true]]
+  ]) {
+    fixture.preferences.hidden=hidden;
+    // Give each bookmark a fresh page. A fragment-only change keeps the open tab.
+    await send('Page.navigate',{url:url+'/?accounts-layout='+hidden.join('-')+'&view='+hash.slice(1)+hash});
+    await until("document.getElementById('cluster-partition')");
+    assert.deepEqual(await evaluate("['accounts-panel','lab-panel','cluster-panel','account-views'].map(id=>!!document.getElementById(id).getClientRects().length)"),visible,
+      'Account layout with hidden '+hidden.join(',')+' and bookmark '+hash);
+    if(hash) await until("Math.abs(document.getElementById('accounts-panel').getBoundingClientRect().top)<24");
+    if(hash==='#cluster-panel' && !hidden.length) {
+      await click('.masthead a[href="#accounts-panel"]');
+      await until("location.hash==='#accounts-panel' && !document.getElementById('cluster-panel').hidden");
+    }
+  }
   // Existing per-chart preferences remain independent after the panels merge.
   for(const [hidden,hash,visible] of [
     [['efficiency'],'',[true,true,false]],
@@ -2222,7 +2283,7 @@ try {
       'scan gaps','single inventory request','root comparison through folder and pool changes','no implicit scan','grouped settings'],
     storageHistoryFixtures:['seven Eastern calendar dates and older reading','range-specific first-to-last growth','independent owner and pool scopes','decreasing service usage','network shares','calendar cursor through missing day','cached source retains measured values','missing series stays unknown','320px storage history'],
     labFixtures:['isolated membership','nonduplicated lab compute and quota totals','independent lab history ranges','keyboard member selection','member jobs and history and storage','zero history versus missing member quota','former storage included without stale compute history','former UID selects its reported pool','all-member reset','responsive recovery'],
-    clusterFixtures:['synthetic users only','aggregation across partitions','descending CPU sort','search independent totals','partition allocation and pending totals','lab filter independence','no job details in aggregate queue','cached failure and unknown first reading','recovery and 320px layout'],
+    clusterFixtures:['synthetic users only','aggregation across partitions','descending CPU sort','search independent totals','partition allocation and pending totals','lab filter independence','no job details in aggregate queue','cached failure and unknown first reading','recovery and 320px layout','account share by roster and selection','keyboard scope switching','saved visibility and account bookmarks'],
     plannerFixtures:['presets and saved settings','keyboard GPU heatmap','observed zero and gaps','model filter','session opt-in and off','storage growth and cached readings','current lab failures by end time','missing reports','responsive layouts'],
     queueEfficiencyFixtures:['pending ages','held request','RAM request','median and 90th percentile','eligibility vs submission','filter persistence','current member coverage','CPU and memory ratios','GPU telemetry gap','cached and absent planning history'],
     alertReportFixtures:['opt-in and disable','keyboard activation','threshold and banner','deduplication after clearing','legacy daily gaps','CSV download','monthly totals','storage-only former accounts','month selection'],

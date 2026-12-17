@@ -41,6 +41,7 @@ window.addEventListener('hashchange',()=>{
     byId('storage-panel').scrollIntoView();
   }
   if(target==='#efficiency-panel') byId('history-panel').scrollIntoView();
+  if(['#lab-panel','#cluster-panel'].includes(target)) byId('accounts-panel').scrollIntoView();
 });
 
 function render(resetAccount=false) {
@@ -54,7 +55,7 @@ function render(resetAccount=false) {
     const target=storageHash(location.hash);
     const accountBookmark=location.hash==='#account-sunburst';
     if(target!==location.hash) history.replaceState(history.state,'',target);
-    applyLayout(prefs);
+    applyLayout(prefs,status.personal_only);
     if(accountBookmark) byId('usage-breakdown').hidden=false;
   }
   byId('lab-name').textContent=labName(status);
@@ -302,7 +303,7 @@ const initialHash=location.hash;
 const cached=document.documentElement.hasAttribute('data-setup') ? null :
   readStatus().then(()=>Promise.all([labRoot(status) && !status.pool1_scan && startFolders(),syncInventory(status)])).catch(disconnected);
 const firstRender=Promise.all([cached,refresh(true,true)]);
-if(['#usage-panel','#health-panel','#pool-panel','#account-sunburst','#folders-panel','#inventory-panel','#pool1-inventory','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
+if(['#usage-panel','#health-panel','#pool-panel','#account-sunburst','#folders-panel','#inventory-panel','#pool1-inventory','#accounts-panel','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
   // The initial readings expand the panels above the browser's fragment target.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {
@@ -311,6 +312,7 @@ if(['#usage-panel','#health-panel','#pool-panel','#account-sunburst','#folders-p
   firstRender.then(()=>{
     const target=storageHash(initialHash);
     const id=target==='#pool1-inventory' ? 'inventory-panel' :
+      ['#lab-panel','#cluster-panel'].includes(target) ? 'accounts-panel' :
       target==='#efficiency-panel' ? 'history-panel' :
       target==='#trends-panel' ? 'storage-panel' :
       ['#health-panel','#pool-panel'].includes(target) ? 'usage-panel' : target.slice(1);
