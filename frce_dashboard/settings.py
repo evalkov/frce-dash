@@ -87,7 +87,7 @@ def settings_path(config_path, cache):
 class Profiles:
     def __init__(self, path, cache):
         self.path, self.cache = path.resolve(), cache.resolve()
-        self.file = settings_path(path, cache)
+        self.file = settings_path(self.path, self.cache)
         self.template = load_config(self.path)
         self.saved = self._read()
         # An upgraded installation may have a private copy of its old site

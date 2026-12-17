@@ -33,6 +33,11 @@ class LaunchTests(unittest.TestCase):
             return dashboard.identity['config_id']
 
         self.assertEqual(identity(first), identity(first))
+        # The service always receives a resolved cache, even when its launcher
+        # was passed a relative path or a directory alias such as /var on macOS.
+        alias = root/'alias'
+        alias.symlink_to(root.resolve(), target_is_directory=True)
+        self.assertEqual(identity(first, alias/cache.name), identity(first, cache.resolve()))
         self.assertNotEqual(identity(first), identity(second))
         self.assertNotEqual(identity(first), identity(first, root/'alternate.json'))
 

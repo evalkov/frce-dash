@@ -47,6 +47,39 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(after['collection_state'], 'error')
         self.assertIn('SSH unavailable', str(after['diagnostics']))
 
+    def test_unusable_snapshot_does_not_prevent_startup(self):
+        valid = self.dashboard.snapshot()
+        path = self.dashboard.cache_path
+        bad_quotas = dict(valid['sections']['quotas'], data=['bad'])
+        for stale in (None, [], dict(valid, sections=None), dict(valid, sections=[]),
+                      dict(valid, sections=dict(valid['sections'], quotas=bad_quotas))):
+            with self.subTest(kind=type(stale).__name__):
+                path.write_text(json.dumps(stale))
+                restored = Dashboard(self.dashboard.config, path)
+                self.addCleanup(restored.close)
+                self.assertIsNone(restored.snapshot()['sections']['compute']['data'])
+                self.assertIsNone(restored.snapshot()['sections']['quotas']['data'])
+
+    def test_invalid_cached_sources_do_not_hide_healthy_neighbors(self):
+        from frce_dashboard.sources import Sources
+
+        self.dashboard.refresh(True, ['policy'])
+        self.dashboard.wait()
+        saved = self.dashboard.snapshot()
+        bad = {'compute': dict(nodes=[None]), 'quotas': dict(pools={'1': []}),
+               'filesystems': dict(locations=[None]), 'beegfs': dict(checks={'mount': None})}
+        for key, payload in bad.items():
+            saved['sections'][key].update(collection_state='ok', data={'checks': {}, **payload})
+        path = self.dashboard.cache_path
+        path.write_text(json.dumps(saved))
+        restored = Dashboard(self.dashboard.config, path)
+        self.addCleanup(restored.close)
+        sections = restored.snapshot()['sections']
+        Sources(restored.config).seed(sections)
+        self.assertEqual(sections['policy']['data'], saved['sections']['policy']['data'])
+        for key in bad:
+            self.assertIsNone(sections[key]['data'], key)
+
     def test_cache_is_scoped_to_configuration(self):
         self.dashboard.refresh(True, ['compute'])
         self.dashboard.wait()
