@@ -1,7 +1,8 @@
 """Index a completed BeeGFS report locally. No traversal or job submission."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, date
+import fcntl
 import gzip
 import json
 import math
@@ -18,6 +19,19 @@ GIB = 1024**3
 REPORTS = ('summary.md', 'errors.tsv', 'folders_direct.tsv', 'all_dirs.tsv.gz')
 
 
+@contextmanager
+def report_lock(receipt):
+    """Protect a single map from concurrent submissions and imports."""
+    receipt.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with receipt.with_suffix('.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+
+
 def import_job(profiles, job, pool='all'):
     if profiles.setup or not profiles.config.get('beegfs_path'):
         raise ValueError('Choose a BeeGFS folder in Profile & lab before importing a scan.')
@@ -25,15 +39,18 @@ def import_job(profiles, job, pool='all'):
         raise ValueError('Specify the numeric Slurm job ID with --job-id.')
     config = profiles.config
     cache, _ = profiles.paths(config)
-    result = fetch_report(config, cache, job, pool)
-    if pool == '1':
-        receipt = inventory_path(config, cache, pool).with_suffix('.job.json')
-        try:
-            pending = json.loads(receipt.read_text())
-            if isinstance(pending, dict) and pending.get('job') == job:
-                receipt.unlink(missing_ok=True)
-        except (OSError, ValueError):
-            pass
+    receipt = inventory_path(config, cache, pool).with_suffix('.job.json')
+    with report_lock(receipt) as acquired:
+        if not acquired:
+            raise ValueError('Another dashboard is updating this map. Try again after it finishes.')
+        result = fetch_report(config, cache, job, pool)
+        if pool == '1':
+            try:
+                pending = json.loads(receipt.read_text())
+                if isinstance(pending, dict) and pending.get('job') == job:
+                    receipt.unlink(missing_ok=True)
+            except (OSError, ValueError):
+                pass
     return result
 
 

@@ -1,6 +1,5 @@
 """Explicit one-shot Slurm jobs. A dashboard refresh never submits work."""
 
-import fcntl
 import inspect
 import json
 from pathlib import Path
@@ -13,8 +12,9 @@ import time
 from . import beegfs, folder_probe, pool_inventory_worker
 from .collector import atomic_json
 from .folder_scan import SSH_OPTIONS
+from .folders import folder_directory, scan_locked
 from .inventory import inventory_path
-from .scan_import import fetch_report
+from .scan_import import fetch_report, report_lock
 
 
 def supported(config):
@@ -124,20 +124,24 @@ class Pool1Scan:
             return dict(state='failed')
         return value
 
-    def update(self, action):
-        # A second tab or service must not submit twice or race an import.
-        self.receipt.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with self.receipt.with_suffix('.lock').open('a') as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+    def admission(self):
+        return report_lock(self.receipt)
+
+    def update(self, action, *, replace_ready=None):
+        with self.admission() as acquired:
+            if not acquired:
                 if action == 'start':
                     raise ValueError('Another dashboard is already updating Pool 1.') from None
                 return self.status()
             saved = self.status()
             if action == 'start':
-                if saved['state'] in ('queued', 'running'):
+                if replace_ready is not None and (saved['state'] != 'ready' or saved['job'] != replace_ready):
+                    raise ValueError('There is no matching ready report to replace.')
+                if saved['state'] in ('queued', 'running') or (saved['state'] == 'ready' and replace_ready is None):
                     return saved
+                directory, _ = folder_directory(self.config, self.cache.parent)
+                if scan_locked(directory):
+                    raise ValueError('Wait for the current folder scan to finish.')
                 value = dict(job=_submit(self.config), state='queued')
                 atomic_json(self.receipt, value)
                 return value

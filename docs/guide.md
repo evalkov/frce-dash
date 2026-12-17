@@ -589,6 +589,10 @@ reads `pool1_results_JOB_ID/` under
 `/scratch/cluster_scratch/$USER/beegfs_scan/`. It checks the job, folder,
 target information and totals before replacing the local Pool 1 map.
 
+If a finished report is waiting for import, the dashboard keeps its job ID.
+Retry the import first. If the report is gone from scratch, use
+`python3 -m frce_dashboard scan-pool1 --replace-ready JOB_ID` to start over.
+
 ## All-pools folder map
 
 If you have a saved `scan_usage.py` report, you can explore the entire

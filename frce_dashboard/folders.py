@@ -24,12 +24,28 @@ AFTER_FAILURE = 15 * 60
 AFTER_CYCLE = 24 * 3600
 
 
+def folder_directory(config, directory):
+    scope = hashlib.sha256(json.dumps([config['beegfs_path'], config['hosts']['storage'],
+                                      config['service_account'], 'allocated-raid0-v1']).encode()).hexdigest()[:20]
+    return Path(directory) / ('folders-'+scope), scope
+
+
+def scan_locked(directory):
+    """Check for any legacy scan, including level scans in another process."""
+    try:
+        with (directory/'scan.lock').open('rb') as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        return False
+    except BlockingIOError:
+        return True
+    return False
+
+
 class FolderMonitor:
     def __init__(self, config, directory, collect=None):
         self.config, self.collect = config, collect
-        scope = hashlib.sha256(json.dumps([config['beegfs_path'], config['hosts']['storage'],
-                                          config['service_account'], 'allocated-raid0-v1']).encode()).hexdigest()[:20]
-        self.directory = Path(directory) / ('folders-'+scope)
+        self.directory, scope = folder_directory(config, directory)
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.history = FolderHistory(self.directory/'history.sqlite', config['beegfs_path'], scope)
         self.index = FolderIndex(self.directory/'index.sqlite',config['beegfs_path'])
@@ -52,14 +68,7 @@ class FolderMonitor:
         status = self._saved_progress()
         if status['state'] == 'idle':
             return status
-        descriptor = os.open(self.directory/'scan.lock', os.O_CREAT | os.O_RDWR, 0o600)
-        locked = False
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            locked = True
-        finally:
-            os.close(descriptor)
+        locked = scan_locked(self.directory)
         status['running'] = status['state'] == 'running' and locked
         if status['state'] == 'running' and not locked:
             status['state'] = 'interrupted'

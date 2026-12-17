@@ -174,3 +174,43 @@ class SettingsAPITests(unittest.TestCase):
         status = self.request('/api/status')
         self.assertEqual((status['account'], status['lab_name'], status['service_account']), ('bob', 'Beta lab', ''))
         self.assertNotIn('/home/alice', json.dumps(status))
+
+    def test_folder_levels_rejected_while_pool1_submission_is_in_flight(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from frce_dashboard.index_scan import ScanCancelled
+
+        submitting = threading.Event()
+        release = threading.Event()
+
+        def submit(config):
+            submitting.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError('Pool 1 submission was never released')
+            return '1234'
+
+        # Keep the real folder admission and scan lock, but stop before any remote work.
+        self.enterContext(patch('frce_dashboard.folders.collect_levels', side_effect=ScanCancelled))
+        self.enterContext(patch('frce_dashboard.pool_inventory._submit', side_effect=submit))
+        data = self.start()
+        start = dict(action='start', revision=data['revision'])
+        with ThreadPoolExecutor(max_workers=1) as client:
+            pending = client.submit(self.request, '/api/inventory/pool1', start)
+            try:
+                self.assertTrue(submitting.wait(timeout=2), 'Pool 1 submission never started')
+                self.assertEqual(self.request('/api/status')['settings_revision'], data['revision'])
+                with self.subTest(phase='submitting'):
+                    self.request('/api/folders/levels', {'force': True}, expect=409)
+            finally:
+                release.set()
+            self.assertEqual(pending.result(timeout=3), dict(job='1234', state='queued'))
+        with self.subTest(phase='queued'):
+            self.request('/api/folders/levels', {'force': True}, expect=409)
+
+    def test_failed_pool1_submission_releases_the_folder_guard(self):
+        from frce_dashboard.index_scan import ScanCancelled
+
+        data = self.start()
+        with patch('frce_dashboard.pool_inventory._submit', side_effect=OSError):
+            self.request('/api/inventory/pool1', dict(action='start', revision=data['revision']), expect=503)
+        self.enterContext(patch('frce_dashboard.folders.collect_levels', side_effect=ScanCancelled))
+        self.assertTrue(self.request('/api/folders/levels', {'force': True}, expect=202)['started'])

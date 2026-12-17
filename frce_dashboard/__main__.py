@@ -16,6 +16,7 @@ def main():
     parser = argparse.ArgumentParser(description='FRCE compute and storage dashboard')
     parser.add_argument('command', choices=['serve', 'collect', 'launch', 'scan-pool1', 'import-scan'])
     parser.add_argument('--job-id', help='Slurm job ID for an existing BeeGFS scan report')
+    parser.add_argument('--replace-ready', metavar='JOB_ID', help='Replace this unimported Pool 1 report with a new scan')
     parser.add_argument('--pool', choices=['all', '1'], default='all', help='Snapshot to import (default: all)')
     parser.add_argument('--config', type=Path, default=Path(__file__).resolve().parents[1] / 'config.json')
     parser.add_argument('--output', type=Path, default=Path('/tmp/frce-status.json'))
@@ -26,6 +27,8 @@ def main():
     parser.add_argument('--idle-seconds', type=float, default=900)
     parser.add_argument('--cache', type=Path, default=CACHE_DIR / 'latest.json')
     args = parser.parse_args()
+    if args.replace_ready is not None and args.command != 'scan-pool1':
+        parser.error('--replace-ready applies only to scan-pool1')
     if args.idle_seconds <= 0:
         parser.error('--idle-seconds must be positive')
     if args.command == 'launch':
@@ -39,9 +42,12 @@ def main():
             parser.error('Open the dashboard to set up your FRCE login first.')
         cache, _ = profiles.paths(profiles.config)
         try:
-            job = Pool1Scan(profiles.config, cache).update('start')['job']
+            receipt = Pool1Scan(profiles.config, cache).update('start', replace_ready=args.replace_ready)
+            job = receipt['job']
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             parser.error(f'Could not submit the Pool 1 scan. {exc}')
+        if receipt['state'] == 'ready':
+            print(f'Job {job} has a report waiting for import. No new scan was submitted.')
         print(f'Pool 1 job {job}. Reopen the dashboard to load the result, or run this when it finishes\n'
               f'python3 -m frce_dashboard import-scan --pool 1 --job-id {job}')
         return

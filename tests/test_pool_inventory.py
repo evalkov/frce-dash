@@ -14,7 +14,7 @@ from unittest.mock import patch
 from frce_dashboard import pool_inventory as jobs, pool_inventory_worker as worker
 from frce_dashboard.collector import atomic_json, load_config
 from frce_dashboard.inventory import inventory_path, read_inventory
-from frce_dashboard.scan_import import build_inventory, fetch_report
+from frce_dashboard.scan_import import build_inventory, fetch_report, import_job
 from frce_dashboard.sources import Sources
 
 
@@ -133,6 +133,23 @@ class Pool1JobTests(unittest.TestCase):
                 jobs.Pool1Scan(dict(self.config,beegfs_path=bad),self.cache)
         self.run.assert_not_called()
 
+    def test_cli_start_checks_the_other_services_folder_lock(self):
+        from frce_dashboard.folders import FolderMonitor
+
+        legacy = FolderMonitor(self.config, self.cache.parent)
+        self.addCleanup(legacy.close)
+        descriptor = legacy._lock_scan()
+        self.assertIsNotNone(descriptor)
+        self.run.return_value = subprocess.CompletedProcess([], 0, '1234\n', '')
+        try:
+            with self.assertRaisesRegex(ValueError, 'folder scan'):
+                self.scan.update('start')
+            self.run.assert_not_called()
+        finally:
+            os.close(descriptor)
+        with patch.object(jobs, '_submit', return_value='1234'):
+            self.assertEqual(self.scan.update('start')['job'], '1234')
+
     def test_only_one_submission_even_across_restarts(self):
         self.run.return_value = subprocess.CompletedProcess([],0,'1234;site\n','')
         value = self.scan.update('start')
@@ -191,6 +208,33 @@ class Pool1JobTests(unittest.TestCase):
             fetch.assert_called_once_with(self.config,self.cache,'1234','1')
         self.assertFalse(self.scan.receipt.exists())
         self.run.assert_called_once()
+
+    def test_manual_import_and_dashboard_cannot_publish_over_each_other(self):
+        from types import SimpleNamespace
+
+        profiles = SimpleNamespace(setup=False, config=self.config, paths=lambda config: (self.cache, None))
+        atomic_json(self.scan.receipt, dict(job='1234', state='ready'))
+
+        def manual(*args):
+            self.assertEqual(self.scan.update('check')['state'], 'ready')
+            return {'job': '1234'}
+
+        with patch('frce_dashboard.scan_import.fetch_report', side_effect=manual), \
+                patch.object(jobs, 'fetch_report') as automatic:
+            self.assertEqual(import_job(profiles, '1234', '1')['job'], '1234')
+            automatic.assert_not_called()
+        self.assertEqual(self.scan.status()['state'], 'idle')
+
+    def test_submit_does_not_lose_an_unimported_receipt(self):
+        saved = dict(job='1234', state='ready')
+        atomic_json(self.scan.receipt, saved)
+        with patch.object(jobs, '_submit', return_value='1235') as submit:
+            self.assertEqual(self.scan.update('start'), saved)
+            with self.assertRaisesRegex(ValueError, 'ready'):
+                self.scan.update('start', replace_ready='9876')
+            submit.assert_not_called()
+            self.assertEqual(self.scan.update('start', replace_ready='1234'), dict(job='1235', state='queued'))
+            submit.assert_called_once_with(self.config)
 
     def test_invalid_job_cannot_reach_ssh_or_scp(self):
         for bad in ('0','../1','1;hostname','1\n2','-q'):

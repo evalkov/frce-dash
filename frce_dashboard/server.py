@@ -179,6 +179,12 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                         return self.send_json(409, dict(error='Complete FRCE setup first'))
                     if settings:
                         return self.send_json(200, dashboard.schedule(data))
+                    scan = getattr(dashboard, 'pool1_scan', None)
+                    if scan and self.path.startswith('/api/folders/') and self.path != '/api/folders/cancel':
+                        with scan.admission() as acquired:
+                            if not acquired or scan.status()['state'] in ('queued', 'running', 'ready'):
+                                return self.send_json(409, dict(error='A Pool 1 Slurm scan is already in progress.'))
+                            return self.action(data)
                     return self.action(data)
             except (ValueError, TypeError, OverflowError, RecursionError) as exc:
                 self.send_json(400, {'error': str(exc)})
@@ -219,9 +225,6 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                     dashboard.set_sampling(data['enabled'])
                     return self.send_json(200, data)
                 if self.path.startswith('/api/folders/'):
-                    if (getattr(dashboard, 'pool1_scan', None) and self.path != '/api/folders/cancel'
-                            and dashboard.pool1_scan.status()['state'] in ('queued', 'running', 'ready')):
-                        return self.send_json(409, dict(error='A Pool 1 Slurm scan is already in progress.'))
                     if not getattr(dashboard, 'folders', None):
                         return self.send_json(503, {'error':'Folder inventory is unavailable'})
                     dashboard.touch()
