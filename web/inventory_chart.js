@@ -77,60 +77,6 @@ export function inventoryLayout(tree,metric,palette=new Map()) {
   return arcs.map(a=>({...a,rings}));
 }
 
-// The overview uses the same partition and palette as the full explorer.
-// Selecting any ring opens its top-level branch. The center opens the root.
-export function folderPreview({tree,rows},openFolder,palette) {
-  const arcs=inventoryLayout(tree,'size',palette);
-  if(!arcs.length) return el('p',{class:'help bee-empty'},'No allocated space recorded in this map.');
-  const top=arcs.filter(a=>a.depth===1);
-  const first=top.reduce((best,a)=>BigInt(a.node.size)>BigInt(best.node.size) ? a : best);
-  const byBranch=new Map(top.map(arc=>[arc.branch,arc]));
-  const name=svgNode('text',{x:280,y:310,class:'bee-mini-name'});
-  const value=svgNode('text',{x:280,y:275,class:'bee-mini-value'});
-  const svg=svgNode('svg',{viewBox:'20 20 520 520',class:'bee-mini','aria-hidden':true});
-  const chart=el('button',{type:'button',class:'bee-map-open','aria-label':'Open the full Pool 1 sunburst',
-    onclick:()=>openFolder(tree.id)},svg);
-  const paths=[], keys=[];
-  function highlight(arc=first,node=arc.node) {
-    name.textContent=node.name.length>10 ? node.name.slice(0,9)+'…' : node.name;
-    value.textContent=share(node.size,tree.size);
-    for(const [path,item] of paths) path.classList.toggle('is-muted',arc!==first && item.branch!==arc.branch);
-    for(const [key,item] of keys) key.classList.toggle('is-linked',item===node.id);
-  }
-  for(const arc of arcs) {
-    const branch=byBranch.get(arc.branch);
-    const path=svgNode('path',{d:arcPath(arc),fill:arc.color,'data-depth':arc.depth,'data-branch':branch.branch});
-    path.style.setProperty('--branch',arc.color);
-    path.append(svgNode('title',{},branch.node.name+' · '+amount(branch.node,'size')+' · '+share(branch.node.size,tree.size)));
-    path.addEventListener('pointerenter',()=>highlight(branch));
-    if(branch.node.id) path.addEventListener('click',event=>{
-      event.stopPropagation();
-      openFolder(branch.node.id);
-    });
-    paths.push([path,arc]);
-    svg.append(path);
-  }
-  svg.append(name,value);
-  svg.addEventListener('pointerleave',()=>highlight());
-  const legend=el('div',{class:'bee-folders'});
-  for(const row of rows.slice(0,5)) {
-    const branch=byBranch.get(row.id) || byBranch.get('other');
-    const summary=amount(row,'size')+' · '+share(row.size,tree.size)+' · '+quantity(row.files,'file');
-    const key=el('button',{type:'button',class:'folder-link',title:row.name+' · '+summary,
-      'aria-label':'Explore '+row.name+' · '+summary,onclick:()=>openFolder(row.id)},
-      el('span',{class:'bee-key','aria-hidden':'true',style:{backgroundColor:branch?.color || 'var(--scan-other)'}}),
-      el('span',{class:'bee-folder-name'},row.name),
-      el('span',{class:'bee-folder-share'},share(row.size,tree.size)),el('strong',{},amount(row,'size')));
-    for(const event of ['pointerenter','focus']) key.addEventListener(event,()=>highlight(branch,row));
-    for(const event of ['pointerleave','blur']) key.addEventListener(event,()=>highlight());
-    keys.push([key,row.id]);
-    legend.append(key);
-  }
-  if(!rows.length) legend.append(el('p',{class:'help'},'All recorded space is in direct files.'));
-  highlight();
-  return el('div',{class:'bee-preview'},chart,legend);
-}
-
 function arcLabel(svg,arc,index) {
   const {start,end,node,depth,rings}=arc;
   const [inside,outside]=ringRadii(depth,rings);
@@ -160,19 +106,35 @@ function activate(node,action) {
   });
 }
 
+// Pool buttons already compare the two totals. Use the center for context:
+// concentration at the root, then the selected folder's share of its parent.
+export function centerReading(tree,metric,up) {
+  if(up) return [tree.name,share(tree[metric],up[metric]),'of parent · ↑ Back'];
+  const files=metric==='files';
+  if(!BigInt(tree[metric])) return [tree.name,'—',files?'No files recorded':'No space recorded'];
+  const note=files ? 'of mapped files' : 'of mapped space';
+  // The scan ranks named children first. Direct files and grouped folders
+  // stay in the denominator. Avoid a top-three statistic for a three-folder map.
+  const children=tree.children || [];
+  const top=children.slice(0,tree.other || children.length>3 ? 3 : 1);
+  if(!top.length) return tree.other ? ['Grouped folders',share(tree.other[metric],tree[metric]),note] :
+    ['Direct files','100%',note];
+  const sum=top.reduce((total,node)=>total+BigInt(node[metric]),0n);
+  return [top.length===1 ? 'Largest folder' : 'Top '+top.length+' folders',share(sum,tree[metric]),note];
+}
+
 export function inventoryChart(data,navigate,palette) {
   const {tree,metric,trail}=data;
-  const pool1=data.snapshot?.pool==='1';
-  const scope=pool1?'Pool 1':'All pools';
-  const numeric=metric==='files';
+  const scope=data.snapshot?.pool==='1'?'Pool 1':'All pools';
   const figure=el('figure',{class:'scan-chart'});
   const svg=svgNode('svg',{viewBox:'20 20 520 520',role:'group',class:'scan-rings',
-    'aria-label':`${scope} · ${numeric ? 'Files' : 'Space'} in ${tree.name}. Select a folder to zoom in.`});
+    'aria-label':`${scope} · ${metric==='files' ? 'Files' : 'Space'} in ${tree.name}. Select a folder to zoom in.`});
   const name=svgNode('text',{x:280,y:256,class:'scan-center-name'});
   const value=svgNode('text',{x:280,y:288,class:'scan-center-value'});
   const hint=svgNode('text',{x:280,y:310,class:'scan-center-note'});
   const up=trail.at(-2);
-  const center=svgNode('g',{class:'scan-center','aria-label':up?'Back to '+up.name:tree.name+' · '+amount(tree,metric)});
+  const reading=centerReading(tree,metric,up);
+  const center=svgNode('g',{class:'scan-center','aria-label':up?'Back to '+up.name+' · '+reading[1]+' of parent':reading.join(' ')});
   center.append(svgNode('circle',{cx:280,cy:280,r:78}),name,value,hint);
   if(up) activate(center,()=>navigate(up.id));
   const caption=el('figcaption',{class:'scan-inspect'});
@@ -183,12 +145,12 @@ export function inventoryChart(data,navigate,palette) {
   const items=new Map();
   function highlight(item,hovered,label) {
     const node=hovered || item?.node || tree;
-    name.textContent=node.name.length>17 ? node.name.slice(0,16)+'…' : node.name;
-    value.textContent=amount(node,metric);
-    value.setAttribute('font-size',value.textContent.length>9 ? '20' : '24');
-    hint.textContent=item ? share(node[metric],base[metric])+(leaf?' of parent':' of selection') :
-      up ? '↑ Back to parent' : pool1 ? (numeric?'files · Pool 1':'on Pool 1') :
-        numeric ? 'files · all pools' : 'across all pools';
+    const [title,number,note]=item ? [node.name,amount(node,metric),
+      share(node[metric],base[metric])+(leaf?' of parent':' of selection')] : reading;
+    name.textContent=title.length>17 ? title.slice(0,16)+'…' : title;
+    value.textContent=number;
+    value.setAttribute('font-size',number.length>9 ? '20' : '24');
+    hint.textContent=note;
     paths.forEach(([path,arc])=>{
       path.classList.toggle('is-muted',Boolean(item && arc.branch!==item.branch));
       path.classList.toggle('is-active',item===arc);
@@ -198,22 +160,15 @@ export function inventoryChart(data,navigate,palette) {
     }
     if(item) {
       caption.replaceChildren(el('strong',{},label || item.label),
-        el('span',{},[amount(node,'size'),quantity(node.files,'file'),node.newest,
+        el('span',{},[metric==='files' ? amount(node,'size') : quantity(node.files,'file'),node.newest,
           node.gaps ? quantity(node.gaps,'gap') : null].filter(Boolean).join(' · ')));
     } else if(leaf) {
-      const fraction=share(tree[metric],up[metric]);
-      caption.replaceChildren(el('strong',{},fraction==='—' ? 'No recorded usage' :
-        `${fraction} of the ${numeric?'files':'space'} in ${up.name}`),
+      caption.replaceChildren(el('strong',{},'Compared with the rest of '+up.name),
         el('span',{},'Select the center to return to the parent folder.'));
     } else {
-      const top=(tree.children || []).slice(0,3);
-      const partial=top.reduce((sum,n)=>sum+BigInt(n[metric]),0n);
-      const headline=top.length===3 ?
-        `The top three folders hold ${share(partial,tree[metric])} of ${numeric ? 'the files' : 'the space'}.` :
-        tree.descendants ? 'Each ring shows the next folder level.' : 'No readable subfolders.';
-      caption.replaceChildren(el('strong',{},headline),
+      caption.replaceChildren(el('strong',{},tree.descendants ? 'Each ring shows the next folder level.' : 'No readable subfolders.'),
         el('span',{},tree.descendants ? 'Select a slice or folder to explore deeper.' :
-          `${amount(tree,'size')} · ${quantity(tree.files,'file')} in this folder`));
+          tree.files ? 'Only direct files are shown.' : 'No files were recorded here.'));
     }
   }
   if(!arcs.length) svg.append(svgNode('circle',{cx:280,cy:280,r:168,class:'scan-zero'}));

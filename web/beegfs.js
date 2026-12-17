@@ -63,11 +63,23 @@ function poolGauge(pool,labels) {
       ['warning','critical'].includes(pool.pressure) && badge('Low free space',pool.pressure)));
 }
 
+export const ACCOUNT_LIMIT=6;
+export function rankedAccounts(usage) {
+  return [...usage.rows].sort((a,b)=>Number(BigInt(b.used_bytes)-BigInt(a.used_bytes)));
+}
+
 function quotaSummary(snapshot) {
   const {own}=poolSummary(snapshot);
   const quotas=snapshot.sections.quotas;
   const pools=quotas.data?.pools || {};
   const group=!snapshot.personal_only && pools['1']?.lab;
+  const usage=quotas.data?.usage_1;
+  // The two checks can finish seconds apart. Suppress only the duplicate
+  // display value. Quota details and limits keep their own measurements.
+  const personal=bytes(own?.used_bytes);
+  const listed=own?.used_bytes!=null && usage?.used_bytes!=null && !snapshot.preferences?.hidden?.includes('usage') &&
+    rankedAccounts(usage).slice(0,ACCOUNT_LIMIT).some(row=>
+      row.name===snapshot.account && row.id===own.id && bytes(row.used_bytes)===personal);
   const quotaRows=Object.entries(pools).flatMap(([id,scopes])=>Object.entries(scopes).filter(([scope])=>
     scope==='you' || (scope==='lab' && !snapshot.personal_only) || (scope==='service' && hasService(snapshot))).map(([scope,quota])=>[
     el('span',{},'Pool '+id+' · '+(scope==='you' ? 'You' : scope==='lab' ? 'Lab group' : 'CryoSPARC'),
@@ -77,14 +89,15 @@ function quotaSummary(snapshot) {
   return el('details',{id:'quota-detail',class:'bee-quotas'},
     el('summary',{id:'quota-detail-summary'},
       el('span',{class:'personal-storage'},
-        el('span',{title:snapshot.account},'You on Pool 1 ',el('strong',{},bytes(own?.used_bytes))),
+        listed ? el('span',{title:snapshot.account},'Your Pool 1 quota') :
+          el('span',{title:snapshot.account},'You on Pool 1 ',el('strong',{},personal)),
         exceeded(own) && badge('Over quota','critical'),
         el('span',{},quotaLabel(own),own?.limit_kind==='finite' ? ' · '+bytes(own.hard_bytes)+' limit' : ''),
         own?.chunk_limit_kind==='finite' && el('span',{},count(own.chunk_headroom)+' chunks remaining'),
         group && el('span',{class:'bee-group',title:'The lab group overlaps individual accounts.'},
           'Lab group ',el('strong',{},bytes(group.used_bytes)),exceeded(group) && badge('Over quota','critical')),
         hasService(snapshot) && exceeded(pools['1']?.service) && badge('CryoSPARC over quota','critical'),
-        el('span',{class:'source-stamp'},'Quota · ',observedTime(quotas.data?.checks?.users_1?.last_success_at,{id:'quota-observed'}),
+        el('span',{class:'source-stamp'},observedTime(quotas.data?.checks?.users_1?.last_success_at,{id:'quota-observed'}),
           el('span',{id:'quota-age-qualifier'},fresh(quotas) ? '' : ' · incomplete or cached check'))),
       el('span',{class:'bee-more'},'All quotas')),
     el('div',{class:'bee-expanded'},

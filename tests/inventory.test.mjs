@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {amount,inventoryLayout,leafLayout,share} from '../web/inventory_chart.js';
+import {amount,centerReading,inventoryLayout,leafLayout,share} from '../web/inventory_chart.js';
 import {arcPath} from '../web/sunburst.js';
 
 const leaf=(id,size,files)=>({id,name:'sample'+id,files,size:String(size),own:String(size),own_files:files,descendants:0});
@@ -65,6 +65,25 @@ test('a folder keeps its color across pool snapshots with different IDs',()=>{
   assert.equal(first[0].color,next[1].color);
   assert.equal(first[1].color,next[0].color);
   assert.notEqual(next[0].color,next[1].color);
+});
+
+test('the center summarizes only named folders against the complete selection',()=>{
+  const root=example();
+  assert.deepEqual(centerReading(root,'size'),['Top 2 folders','90.0%','of mapped space']);
+  assert.deepEqual(centerReading(root,'files'),['Top 2 folders','85.0%','of mapped files']);
+  const selected=root.children[0];
+  assert.deepEqual(centerReading(selected,'size',root),['a','70.0%','of parent · ↑ Back']);
+  assert.equal(centerReading(selected,'files',root)[1],'25.0%');
+  assert.deepEqual(centerReading(selected,'size'),['Largest folder','57.1%','of mapped space']);
+  const many={...root,children:[...root.children,leaf(6,30,20),leaf(7,20,9)],other:null};
+  assert.deepEqual(centerReading(many,'size'),['Top 3 folders','93.0%','of mapped space']);
+});
+
+test('the center distinguishes empty, direct and grouped allocations',()=>{
+  assert.deepEqual(centerReading(leaf(1,0,0),'files'),['sample1','—','No files recorded']);
+  assert.deepEqual(centerReading(leaf(2,10,2),'size'),['Direct files','100%','of mapped space']);
+  const grouped={...leaf(3,1000,1000),own:'50',children:[],other:{size:'950',count:220}};
+  assert.deepEqual(centerReading(grouped,'size'),['Grouped folders','95.0%','of mapped space']);
 });
 
 test('a terminal folder compares its own allocation with the rest of its parent',()=>{

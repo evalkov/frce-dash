@@ -418,20 +418,25 @@ try {
   // Use the real imported index on the local fixture server before switching
   // to the independent Pool 1 and compute fixtures.
   await until("document.querySelector('#inventory-content .scan-row')");
-  assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'16.0 GiB');
+  assert.equal(await evaluate("document.querySelector('#inventory-pool-all span').textContent"),'16.0 GiB');
+  assert.equal(await evaluate("document.querySelector('.scan-center-name').textContent"),'Largest folder');
+  assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'50.0%');
   assert.equal(await evaluate("document.querySelector('.scan-row-name strong').textContent"),'a');
   assert.equal(await evaluate("document.querySelector('.scan-gaps').textContent"),'2 gaps');
   assert.equal(await evaluate("document.querySelector('#pool1-inventory span').textContent"),'6.0 GiB');
-  await until("document.querySelector('#project-content .usage-totals strong')?.textContent==='6.0 GiB'");
+  await until("!document.querySelector('#usage-scopes').hidden");
+  const rootDifference=await evaluate("document.querySelector('#usage-comparison').textContent");
+  assert.equal(rootDifference,'The folder map shows 3.0 GiB more.');
+  assert.equal(requests.filter(r=>new URL(r.url).pathname==='/api/inventory').length,1,
+    'The account comparison reuses the explorer request');
+  assert.equal(await evaluate("document.querySelectorAll('.scan-rings').length"),1);
+  assert.equal(await evaluate("document.querySelector('#project-column').hidden"),true);
   assert.equal(await evaluate("document.querySelector('#folders-panel, #account-content, .account-sector, a[href=\"#account-sunburst\"]')"),null);
-  assert.equal(await evaluate("document.querySelector('#project-content .usage-source-note a').hash"),'#pool1-inventory');
-  // The dashboard uses the same saved inventory for its preview and full map.
   await click('#beegfs-link');
-  await until("location.hash==='#usage-panel' && document.querySelector('#usage-panel .bee-mini')");
+  await until("location.hash==='#usage-panel' && document.querySelector('#usage-panel .bee-band')");
   assert.equal(await evaluate("document.querySelectorAll('#usage-panel .bee-gauge').length"),3);
   assert.equal(await evaluate("document.querySelectorAll('#usage-panel .health-tile').length"),4);
-  assert.equal(await evaluate("document.querySelector('.bee-mini-value').textContent"),'83.3%');
-  assert.equal(await evaluate("document.querySelector('.bee-mini-name').textContent"),'a');
+  assert.equal(await evaluate("document.querySelector('#usage-panel .scan-rings, #usage-panel .scan-row, #usage-panel .scan-gaps')"),null);
   assert.equal(await evaluate("document.querySelector('#usage-panel .bee-quotas').open"),false);
   assert.equal(await evaluate("document.querySelector('#health-targets').open"),false);
   await screenshot('beegfs-overview');
@@ -457,30 +462,23 @@ try {
   await until("document.querySelectorAll('#bee-target-list tbody tr').length===13");
   await click('#bee-target-list-summary');
   await click('#health-targets-summary');
-  await click('#project-content .bee-gaps');
+  await click('#pool1-inventory');
+  await until("document.querySelector('#pool1-inventory').getAttribute('aria-pressed')==='true'");
+  assert.doesNotMatch(await evaluate("document.querySelector('.scan-totals').innerText"),/6.0 GiB/);
+  await click('.scan-gaps');
   await until("document.querySelector('#inventory-details').open && document.activeElement.id==='inventory-details-summary'");
   assert.match(await evaluate("document.querySelector('#inventory-details').innerText"),/unverified placement/);
   await click('#inventory-details-summary');
-  await evaluate("document.querySelector('#usage-panel').scrollIntoView()");
-  const pointInFirstSlice=await evaluate(`(()=>{
-    const r=document.querySelector('.bee-mini').getBoundingClientRect();
-    return {x:r.left+r.width*.71,y:r.top+r.height*.5};
-  })()`);
-  for(const type of ['mousePressed','mouseReleased']) await send('Input.dispatchMouseEvent',
-    {type,...pointInFirstSlice,button:'left',clickCount:1});
+  await click('.scan-row[data-id="3"]');
   await until("document.querySelector('.scan-crumbs strong')?.textContent==='a'");
-  await click('#project-content .usage-source-note a');
-  await until("document.querySelector('.scan-crumbs strong')?.textContent==="+JSON.stringify(rootPath));
-  await click('#project-content .folder-link');
-  await until("document.querySelector('.scan-crumbs strong')?.textContent==='a' && document.querySelector('#pool1-inventory')?.getAttribute('aria-pressed')==='true'");
-  assert.equal(await evaluate("document.querySelector('.scan-totals strong').textContent"),'5.0 GiB');
-  await click('#inventory-files');
-  await until("document.querySelector('#inventory-files').getAttribute('aria-pressed')==='true'");
-  await click('#project-content .usage-source-note a');
-  await until("document.querySelector('.scan-center-value')?.textContent==='6.0 GiB'");
-  assert.equal(await evaluate("document.querySelector('.bee-mini path').getAttribute('fill')===document.querySelector('.scan-rings .scan-slice').getAttribute('fill')"),true);
+  assert.equal(await evaluate("document.querySelector('#pool1-inventory span').textContent"),'5.0 GiB');
+  assert.equal(await evaluate("document.querySelector('#usage-comparison').textContent"),rootDifference);
   await click('#inventory-pool-all');
-  await until("document.querySelector('.scan-center-value')?.textContent==='16.0 GiB'");
+  await until("document.querySelector('#inventory-pool-all').getAttribute('aria-pressed')==='true'");
+  assert.equal(await evaluate("document.querySelector('.scan-crumbs strong').textContent"),'a');
+  assert.equal(await evaluate("document.querySelector('#usage-comparison').textContent"),rootDifference);
+  await click('.scan-crumbs button');
+  await until("document.querySelector('.scan-crumbs strong')?.textContent==="+JSON.stringify(rootPath));
   await click('#open-settings');
   await until("document.querySelector('#show-inventory')");
   assert.equal(await evaluate("document.querySelectorAll('.bee-settings input').length"),3);
@@ -493,8 +491,8 @@ try {
   assert(!requests.some(r=>/\/api\/(folders|project-activity|inventory\/pool1)/.test(r.url)),
     'The new explorer must not start or poll the legacy scanner');
   await click('#pool1-inventory');
-  await until("document.querySelector('.scan-center-note')?.textContent==='on Pool 1'");
-  assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'6.0 GiB');
+  await until("document.querySelector('.scan-rings')?.getAttribute('aria-label').startsWith('Pool 1 · Space')");
+  assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'83.3%');
   assert.match(await evaluate("document.querySelector('#inventory-details').textContent"),/328 regular files/);
   assert.match(await evaluate("document.querySelector('.scan-rings').getAttribute('aria-label')"),/^Pool 1/);
   assert.equal(await evaluate("document.querySelector('#folders-content')"),null);
@@ -508,16 +506,20 @@ try {
   for(const width of [320,390,601,768,1024,1241,1440]) {
     await viewport(width,900);
     assert.equal(await evaluate("document.querySelector('#inventory-panel').scrollWidth<=document.querySelector('#inventory-panel').clientWidth"),true);
-    assert.equal(await evaluate("['#usage-panel','.bee-capacity','#usage-accounts','.bee-preview','.masthead'].every(sel=>{const e=document.querySelector(sel);return e.scrollWidth<=e.clientWidth})"),true,'BeeGFS fits '+width+'px');
+    assert.equal(await evaluate("['#usage-panel','.bee-capacity','#usage-accounts','#usage-distribution','.masthead'].every(sel=>{const e=document.querySelector(sel);return e.scrollWidth<=e.clientWidth})"),true,'BeeGFS fits '+width+'px');
   }
   await click('#inventory-files');
   await until("document.querySelector('.scan-row-name strong')?.textContent==='0-new'");
+  assert.equal(await evaluate("document.querySelector('#pool1-inventory span').textContent"),'43');
+  assert.match(await evaluate("document.querySelector('.scan-totals').innerText"),/6.0 GiB/);
+  assert.doesNotMatch(await evaluate("document.querySelector('.scan-totals').innerText"),/43 files/);
   await click('.scan-row[data-id="3"]');
   await until("document.querySelector('.scan-crumbs strong')?.textContent==='a'");
   await click('#inventory-pool-all');
   await until("document.querySelector('#inventory-pool-all').getAttribute('aria-pressed')==='true'");
   assert.equal(await evaluate("document.querySelector('.scan-crumbs strong').textContent"),'a');
-  assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'29');
+  assert.equal(await evaluate("document.querySelector('#inventory-pool-all span').textContent"),'29');
+  assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'8.8%');
   await click('.scan-crumbs button');
   await until("document.querySelector('.scan-row-name strong')?.textContent==='a-other'");
   await click('.scan-row');
@@ -525,15 +527,18 @@ try {
   await click('#pool1-inventory');
   await until("document.querySelector('#inventory-notice')?.textContent.includes('nearest recorded parent')");
   await click('#inventory-size');
-  await until("document.querySelector('.scan-center-note')?.textContent==='on Pool 1'");
+  await until("document.querySelector('.scan-rings')?.getAttribute('aria-label').startsWith('Pool 1 · Space')");
   await click('#inventory-pool-all');
-  await until("document.querySelector('.scan-center-note')?.textContent==='across all pools'");
+  await until("document.querySelector('.scan-rings')?.getAttribute('aria-label').startsWith('All pools · Space')");
   const focusInventory=async selector=>{
     const {root}=await send('DOM.getDocument',{depth:0});
     const {nodeId}=await send('DOM.querySelector',{nodeId:root.nodeId,selector});
     await send('DOM.focus',{nodeId});
   };
   await focusInventory('.scan-slice[data-key="2"]');
+  assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'8.0 GiB');
+  assert.match(await evaluate("document.querySelector('.scan-inspect').textContent"),/29 files/);
+  assert.doesNotMatch(await evaluate("document.querySelector('.scan-inspect').textContent"),/8\.0 GiB/);
   await key('Enter');
   await until("document.querySelector('.scan-crumbs strong')?.textContent==='a'");
   await focusInventory('.scan-slice[data-key="6"]');
@@ -569,9 +574,9 @@ try {
   await until("document.querySelector('#pool1-progress')?.textContent.includes('7654')");
   await send('Page.reload',{ignoreCache:true});
   await until("document.querySelector('#pool1-progress')?.textContent.includes('12,345')");
-  await until("document.querySelector('.scan-center-note')?.textContent==='on Pool 1'");
+  await until("document.querySelector('.scan-rings')?.getAttribute('aria-label').startsWith('Pool 1 · Space')");
   assert.equal(await evaluate("document.querySelector('#pool1-update').hidden"),true);
-  assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'6.0 GiB');
+  assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'83.3%');
   const poolActions=requests.filter(r=>r.url.endsWith('/api/inventory/pool1')).map(r=>JSON.parse(r.postData).action);
   assert.deepEqual(poolActions,['start','check']);
   assert(!requests.some(r=>/\/api\/(folders|project-activity)/.test(r.url)));
@@ -594,7 +599,7 @@ try {
   const accounts=fixture.sections.quotas.data.usage_1;
   accounts.requested=9;
   accounts.used_bytes=String(4n*1024n**4n);
-  for(let i=0;i<6;i++) accounts.rows.push({id:310+i,name:'member'+i,
+  for(let i=0;i<6;i++) accounts.rows.push({id:310+i,name:i===0 ? 'member_with_a_long_username' : 'member'+i,
     used_bytes:i===5 ? String(1024n**4n) : '0',delta:'0'});
   await send('Page.navigate',{url:url+'/?accounts#account-sunburst'});
   await until("location.hash==='#usage-panel' && document.querySelector('#usage-show-all') && !document.querySelector('#usage-panel').hidden");
@@ -607,6 +612,10 @@ try {
   assert.equal(await evaluate(reportedRows),8);
   assert.match(await evaluate("document.querySelector('#usage-accounts tbody tr:nth-child(3)').textContent"),/member5.*25.0%/);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.bee-band span')].map(s=>s.style.width)"),['50%','25%','25%']);
+  for(const width of [390,610,942,1024,1440]) {
+    await viewport(width,900);
+    assert.equal(await evaluate("[...document.querySelectorAll('#usage-distribution td, .bee-owner')].every(cell=>cell.scrollWidth<=cell.clientWidth+1)"),true,'Account cells fit '+width+'px');
+  }
   accounts.requested=10;
   await click('#refresh');
   await until("document.querySelector('#usage-accounts').innerText.includes('8 of 10 accounts reported')");
@@ -2061,7 +2070,7 @@ try {
     fixtures:['first launch','personal profile','optional team, folder and shares','policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return','background opt-in and due continuation','background stop while waiting and running','hidden-tab authentication race','stop during continuation authentication','verified and cached background measurements','saved owner reconciliation','personal and CryoSPARC job rows','job GPU devices and folder provenance','literal unsafe job names and paths','keyboard job state filters','empty versus unavailable job readings','job readings without node availability','cached and legacy job readings','responsive jobs layout'],
     historyFixtures:['92 consecutive personal days','three-month and shorter-range hour totals','weekly and daily buckets','one accessible shared date cursor','keyboard date and synchronized resource detail','cached history after failed refresh','unavailable history remains unknown','successful zero-hour reading','narrow weekly and daily graphics'],
     beegfsFixtures:['shared free rings','target map keyboard controls','full quota details','account shares',
-      'scan gaps','preview slice and folder navigation','shared palette','no implicit scan','grouped settings'],
+      'scan gaps','single inventory request','root comparison through folder and pool changes','no implicit scan','grouped settings'],
     storageHistoryFixtures:['seven Eastern calendar dates and older reading','range-specific first-to-last growth','independent owner and pool scopes','decreasing service usage','network shares','calendar cursor through missing day','cached source retains measured values','missing series stays unknown','320px storage history'],
     labFixtures:['isolated membership','nonduplicated lab compute and quota totals','independent lab history ranges','keyboard member selection','member jobs and history and storage','zero history versus missing member quota','former storage included without stale compute history','former UID selects its reported pool','all-member reset','responsive recovery'],
     clusterFixtures:['synthetic users only','aggregation across partitions','descending CPU sort','search independent totals','partition allocation and pending totals','lab filter independence','no job details in aggregate queue','cached failure and unknown first reading','recovery and 320px layout'],

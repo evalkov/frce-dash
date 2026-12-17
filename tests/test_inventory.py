@@ -132,7 +132,10 @@ class InventoryTests(unittest.TestCase):
         match = self.view(id=2)['alternate']
         self.assertTrue(match['exact'])
         self.assertEqual(match['id'],3)
+        self.assertEqual(match['size'], str(5*GIB))
+        self.assertEqual(match['root_size'], str(6*GIB))
         self.assertEqual(self.view(pool='1',id=3)['alternate']['id'],2)
+        self.assertEqual(self.view(pool='1',id=3)['alternate']['root_size'], str(16*GIB))
         self.assertFalse(self.view(id=3)['alternate']['exact'])
         self.assertEqual(self.view(id=3)['alternate']['id'],1)
         with self.assertRaises(ValueError):

@@ -1,7 +1,8 @@
 import {hasService,labRoot} from './scope.js';
 import {el, bytes, count, percent, badge, empty, muted, table, disclosure, observedTime, dateTime, shortDate, age} from './ui.js';
 import {signedBytes} from './sunburst.js';
-import {folderPreview,share,quantity} from './inventory_chart.js';
+import {share} from './inventory_chart.js';
+import {ACCOUNT_LIMIT,rankedAccounts} from './beegfs.js';
 export {poolSummary,poolCapacityLabel,quotaLabel,healthPresentation,renderPool,renderHealth} from './beegfs.js';
 
 export function updateUsageAge(section, online) {
@@ -61,55 +62,29 @@ export function setFolderTotal(value,ownership) {
   compareUsage();
 }
 
-export function renderPool1Folders(data,openFolder,{unavailable=false,palette}={}) {
-  const section=document.getElementById('project-content');
-  const header=el('div',{class:'usage-heading'},el('h3',{},'Pool 1 · Folders'));
-  const link=el('a',{href:'#pool1-inventory'},data ? 'Explore Pool 1 sunburst →' : 'Open Pool 1 map');
-  setFolderTotal(data?.tree.size ?? null);
-  if(!data) {
-    section.replaceChildren(header,muted(unavailable ? 'Could not load the saved Pool 1 scan.' :
-      'The first Pool 1 scan will show which folders use the most space.'),link);
-    return;
-  }
-  const {tree,snapshot}=data;
-  header.append(el('span',{class:'source-stamp'},'Scanned ',observedTime(snapshot.finished)));
-  link.addEventListener('click',event=>{
-    if(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    openFolder(tree.id);
-  });
-  section.replaceChildren(header,el('div',{class:'usage-totals'},el('strong',{},bytes(tree.size)),
-    tree.gaps ? el('button',{type:'button',class:'badge warning bee-gaps',onclick:()=>openFolder(tree.id,true),
-      title:'Open scan details to see which paths could not be checked'},quantity(tree.gaps,'gap')) :
-      badge('Saved map','neutral')),
-    muted(quantity(tree.files,'file')+' under '+snapshot.root),
-    folderPreview(data,openFolder,palette),el('p',{class:'help usage-source-note'},link));
-}
-
 function ownerName(row,service,account) {
   return row.name===account ? `${row.name} (you)` : service && row.name===service ? 'CryoSPARC' : row.name;
 }
 
 function usageCoverage(usage,status) {
-  if(status?.personal_only) return badge('Your account','neutral');
+  if(status?.personal_only) return null;
   return usage.source==='users_1' ? badge(hasService(status) ? 'Personal + service only' : 'Personal account only','warning') :
     badge(`${usage.rows.length} of ${usage.requested} accounts reported`,usage.rows.length<usage.requested ? 'warning' : 'neutral');
 }
 
 function accountBreakdown(usage,account,service) {
   const {used_bytes,baseline_at}=usage;
-  const since=baseline_at ? el('span',{title:'Since '+dateTime(baseline_at)},
-    el('span',{class:'bee-since'},'Since '+shortDate(baseline_at)),el('span',{class:'bee-change'},'Change')) : 'Change';
-  const rows=[...usage.rows].sort((a,b)=>Number(BigInt(b.used_bytes)-BigInt(a.used_bytes)));
+  const since=baseline_at ? 'Since '+dateTime(baseline_at) : '';
+  const rows=rankedAccounts(usage);
   // Show each major account at its true share of the reported subtotal.
   // A shared final shade groups the tail, including rows below Show all.
   const band=el('div',{class:'bee-band',role:'img','aria-label':'Share of reported Pool 1 usage by account'});
   const segments=[];
-  const grid=table(['Account','Used','Share',since],rows.map((row,index)=>{
+  const grid=table(['Account','Used','Share','Change'],rows.map((row,index)=>{
     const ratio=percent(row.used_bytes,used_bytes);
     const name=ownerName(row,service,account);
     const label=share(row.used_bytes,used_bytes);
-    const color='var(--bee-owner-'+Math.min(index,6)+')';
+    const color='var(--bee-owner-'+Math.min(index,ACCOUNT_LIMIT)+')';
     if(ratio) {
       const segment=el('span',{title:name+' · '+bytes(row.used_bytes)+' · '+label,
         class:ratio>=1?'wide':'',style:{width:ratio+'%',backgroundColor:color}});
@@ -121,7 +96,8 @@ function accountBreakdown(usage,account,service) {
         el('span',{class:'bee-key','aria-hidden':'true',style:{backgroundColor:color}}),name),
       bytes(row.used_bytes),el('span',{class:'usage-share'},label),
       el('span',{class:BigInt(row.delta || 0)>0n ? 'usage-increase' : '',
-        title:row.delta==null ? 'No comparable reading' : dateTime(baseline_at)},signedBytes(row.delta))
+        title:row.delta==null ? 'No comparable reading' : since},
+        row.delta!=null && BigInt(row.delta)===0n ? 'No change' : signedBytes(row.delta))
     ];
   }),'Pool 1 account usage');
   const lines=[...grid.querySelectorAll('tbody tr')];
@@ -138,8 +114,8 @@ function accountBreakdown(usage,account,service) {
       });
     }
   }
-  const content=BigInt(used_bytes) && rows.length>1 ? [band,grid] : [grid];
-  const extra=lines.slice(6);
+  const content=BigInt(used_bytes) ? [band,grid] : [grid];
+  const extra=lines.slice(ACCOUNT_LIMIT);
   if(!extra.length) return content;
   const more=el('button',{id:'usage-show-all',type:'button',class:'folder-link','aria-controls':grid.id});
   function expand(open) {
@@ -164,22 +140,23 @@ function projectHints(data) {
 
 export function renderUsage(snapshot) {
   const section=snapshot.sections.quotas, data=section.data, usage=data?.usage_1;
-  const accounts=document.getElementById('usage-accounts');
+  const summary=document.getElementById('usage-summary');
+  const distribution=document.getElementById('usage-distribution');
   const stamp=document.getElementById('usage-stamp');
   const folders=Boolean(labRoot(snapshot));
   const modern=Boolean(snapshot.pool1_scan);
   document.getElementById('usage-title').textContent=snapshot.personal_only ? 'Pool 1 · My account' : 'Pool 1 · Lab accounts';
-  if(!folders) {
-    document.getElementById('project-content').replaceChildren(el('h3',{},'Folder sizes'),
-      muted('Add a BeeGFS folder in Settings → Profile & lab to explore storage by folder.'));
-  }
+  // The legacy level scanner has its own activity report. Saved inventories
+  // have a single full explorer, with no second chart or folder list here.
+  document.getElementById('project-column').hidden=modern || !folders;
   accountUsage=usage;
   compareUsage();
   document.getElementById('project-hints').replaceChildren(modern ? '' : projectHints(data));
   stamp.replaceChildren();
   if(usage) stamp.append(el('span',{id:'usage-cached',class:'warning-text'}),observedTime(usage.observed_at,{id:'usage-time'}));
   if(!usage) {
-    accounts.replaceChildren(muted(section.refreshing ? 'Checking BeeGFS account usage…' :
+    distribution.replaceChildren();
+    summary.replaceChildren(muted(section.refreshing ? 'Checking BeeGFS account usage…' :
       'Account readings unavailable. See collection details for the latest checks.'));
     return;
   }
@@ -187,16 +164,21 @@ export function renderUsage(snapshot) {
   const service=hasService(snapshot) ? data.pools['1']?.service?.name : null;
   const totals=el('div',{class:'usage-totals'},el('strong',{},bytes(used_bytes)),usageCoverage(usage,snapshot));
   if(used_bytes==null || !usage.rows.length) {
-    accounts.replaceChildren(totals,muted('No account readings available.'));
+    distribution.replaceChildren();
+    summary.replaceChildren(totals,muted('No account readings available.'));
     return;
   }
   const change=delta!=null ? el('p',{class:'usage-change',title:dateTime(baseline_at)},
-    el('strong',{},signedBytes(delta)),` net since ${shortDate(baseline_at)} across ${matched} matched account${matched===1 ? '' : 's'}`) :
+    el('strong',{},signedBytes(delta)),` net since ${shortDate(baseline_at)}`,
+    matched<usage.rows.length && ` · ${matched} matched account${matched===1 ? '' : 's'}`) :
     muted(usage.history_error ? 'Account history unavailable.' : 'Waiting for comparable account readings.');
-  accounts.replaceChildren(totals,change,...accountBreakdown(usage,snapshot.account,service),
-    muted('Shares include only accounts with a Pool 1 reading.'),
-    ...(folders && !modern ? [el('p',{class:'help usage-source-note'},'Refresh checks accounts. ',
-      el('a',{href:'#folders-panel',id:'manual-scan-link'},'Scan 3 levels'),' updates the folder map.')] : []));
+  summary.replaceChildren(totals,change);
+  distribution.replaceChildren(...(usage.rows.length>1 ? accountBreakdown(usage,snapshot.account,service) : []));
+  if(usage.rows.length===1 && !snapshot.personal_only) summary.append(muted(ownerName(usage.rows[0],service,snapshot.account)));
+  if(!folders) distribution.append(muted('Add a BeeGFS folder in Settings → Profile & lab to explore storage by folder.'));
+  else if(!modern) distribution.append(el('p',{class:'help usage-source-note'},'Refresh checks accounts. ',
+    el('a',{href:'#folders-panel',id:'manual-scan-link'},'Scan 3 levels'),' updates the folder map.'));
+  else if(!snapshot.pool1_inventory_version) summary.append(el('a',{href:'#pool1-inventory',class:'folder-link'},'Open Pool 1 scan options →'));
 }
 
 function capacityBar(total, used, available, label, reserved) {

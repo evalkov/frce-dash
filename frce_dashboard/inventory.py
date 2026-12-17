@@ -119,6 +119,11 @@ def _matching_folder(config, cache, pool, trail):
             if info.get('pool', 'all') != pool or info['root'] != config['beegfs_path'].rstrip('/'):
                 return None
             node = db.execute('SELECT id,size,files FROM nodes WHERE id=1').fetchone()
+            if node is None:
+                return None
+            # Account usage is compared to the saved root, even while drilling
+            # into a subfolder or matching the nearest available ancestor.
+            root_size = str(node[1])
             depth = 0
             for part in trail[1:]:
                 child = db.execute('SELECT id,size,files FROM nodes WHERE parent=? AND name=?',
@@ -129,7 +134,7 @@ def _matching_folder(config, cache, pool, trail):
                 depth += 1
             if version == inventory_version(config, cache, pool):
                 return dict(pool=pool, version=version, id=node[0], exact=depth==len(trail)-1,
-                            size=str(node[1]), files=node[2], finished=info['finished'])
+                            size=str(node[1]), files=node[2], root_size=root_size, finished=info['finished'])
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
         # An unavailable sibling snapshot must never hide the selected one.
         return None

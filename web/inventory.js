@@ -1,7 +1,7 @@
 import {el,count,disclosure,muted} from './ui.js';
 import {labRoot,profileKey} from './scope.js';
 import {amount,inventoryChart,quantity,share} from './inventory_chart.js';
-import {renderPool1Folders} from './storage.js';
+import {setFolderTotal} from './storage.js';
 import {firstMap,syncPoolScan} from './pool_scan.js';
 
 const byId=id=>document.getElementById(id);
@@ -51,8 +51,9 @@ function header(data,navigate,back) {
     try {await navigator.clipboard.writeText(path);copy.textContent='Copied';}
     catch {copy.textContent='Copy unavailable';}
   },{class:'scan-copy'});
-  const summary=el('div',{class:'scan-totals'},el('strong',{},amount(tree,'size')),
-    el('span',{},quantity(tree.files,'file')),
+  // The pool switch already carries the selected metric for both snapshots.
+  const summary=el('div',{class:'scan-totals'},
+    el('span',{},data.metric==='files' ? amount(tree,'size') : quantity(tree.files,'file')),
     el('span',{},quantity(tree.descendants+1,'folder')),
     tree.gaps>0 && button(quantity(tree.gaps,'gap'),openCoverage,{class:'scan-gaps'}));
   return el('div',{class:'scan-location'},el('div',{class:'scan-path'},
@@ -178,7 +179,8 @@ function paletteFor(data,palettes) {
   return palettes.get(path);
 }
 
-function explorer(versions,root,initial,restore,palettes) {
+function explorer(versions,root,initial,restore) {
+  const palettes=restore?.palettes || new Map();
   const content=byId('inventory-content'), notice=byId('inventory-notice');
   const reset={id:1,mode:'children',q:'',large:'0',offset:0};
   let state=restore?.state || {...reset,pool:initial,version:versions[initial],metric:'size'};
@@ -252,6 +254,10 @@ function explorer(versions,root,initial,restore,palettes) {
       state=requested={...next,offset:data.offset};
       savedView={state,results,palettes,root,profile:profileKey(latest)};
       const {snapshot}=data;
+      if(latest.pool1_scan) {
+        const pool1=alternate?.pool==='1' && alternate.version===versions['1'] ? alternate : null;
+        setFolderTotal(next.pool==='1' ? data.trail[0].size : pool1?.root_size ?? null);
+      }
       updateHeading(next.pool,data);
       byId('inventory-stamp').textContent=(snapshot.partial?'Partial snapshot':'Snapshot')+' · '+snapshotDate(snapshot.finished);
       for(const key of ['size','files']) byId('inventory-'+key).setAttribute('aria-pressed',String(state.metric===key));
@@ -264,7 +270,6 @@ function explorer(versions,root,initial,restore,palettes) {
         if(focus==='inventory-path' && section.getBoundingClientRect().top<0)
           byId('inventory-panel').scrollIntoView({block:'start'});
       }
-      return true;
     } catch {
       if(!signal.aborted) {
         requested=state;
@@ -280,19 +285,18 @@ function explorer(versions,root,initial,restore,palettes) {
       }
     }
   }
-  selectPool=(pool,id)=>{
+  selectPool=pool=>{
     if(poolButton(pool).hidden) return;
     const match=alternate?.pool===pool && alternate.version===versions[pool] ? alternate : null;
     const same=pool===state.pool;
-    const target=id ?? (same ? state.id : match?.id ?? 1);
-    const fallback=id==null && !same && match?.exact===false;
+    const target=same ? state.id : match?.id ?? 1;
+    const fallback=!same && match?.exact===false;
     const folder=byId('inventory-path')?.querySelector('[aria-current]')?.textContent || 'This folder';
     const message=fallback ? folder+' has no reading in '+poolLabel(pool)+'. Showing its nearest recorded parent.' : '';
-    const selection=id==null && (same || match?.exact) ?
+    const selection=same || match?.exact ?
       {mode:state.mode,large:state.large,q:byId('inventory-search')?.value ?? state.q} : {};
-    if(id!=null) results=null;
-    return update({...reset,...selection,pool,version:versions[pool],id:target,metric:id==null ? state.metric : 'size'},
-      id!=null?'inventory-path':undefined,false,message);
+    return update({...reset,...selection,pool,version:versions[pool],id:target,metric:state.metric},
+      undefined,false,message);
   };
   for(const key of ['all','1']) poolButton(key).onclick=()=>{
     history.replaceState(history.state,'',key==='1'?'#pool1-inventory':'#inventory-panel');
@@ -311,27 +315,6 @@ window.addEventListener('hashchange',()=>{
     if(!byId('inventory-panel').hidden) byId('inventory-panel').scrollIntoView();
   }
 });
-
-async function loadSummary(key,root,version,palettes) {
-  if(!version) return renderPool1Folders(null);
-  try {
-    const response=await fetch('/api/inventory?'+new URLSearchParams({pool:'1',version}),{cache:'no-store'});
-    if(!response.ok) throw new Error();
-    const data=await response.json();
-    if(current!==key) return;
-    if(data?.snapshot.pool!=='1' || data.snapshot.root!==root) throw new Error();
-    renderPool1Folders(data,async (id,showGaps=false)=>{
-      if(current!==key) return;
-      if(location.hash!=='#pool1-inventory') history.pushState(history.state,'','#pool1-inventory');
-      byId('inventory-panel').hidden=false;
-      byId('inventory-panel').scrollIntoView();
-      const opened=await selectPool('1',id);
-      if(opened && current===key && showGaps) openCoverage();
-    },{palette:paletteFor(data,palettes)});
-  } catch {
-    if(current===key) renderPool1Folders(null,null,{unavailable:true});
-  }
-}
 
 export function syncInventory(status) {
   latest=status;
@@ -356,6 +339,7 @@ export function syncInventory(status) {
   const enabled=available && !status.preferences?.hidden?.includes('inventory');
   byId('inventory-link').hidden=!enabled;
   byId('inventory-panel').hidden=!available || (!enabled && !['#inventory-panel','#pool1-inventory'].includes(location.hash));
+  if(status.pool1_scan) setFolderTotal(null);
   if(!available) return load=null;
   poolButton('all').hidden=!versions.all;
   poolButton('1').hidden=!versions['1'] && !status.pool1_scan;
@@ -364,8 +348,6 @@ export function syncInventory(status) {
   const restore=previous?.root===root && previous.profile===profileKey(status) &&
     previous.state.pool===activePool && previous.state.version===versions[activePool] ? {...previous,scroll} : null;
   updateHeading(activePool);
-  const palettes=restore?.palettes || new Map();
-  load=Promise.all([explorer(versions,root,activePool,restore,palettes),
-    status.pool1_scan && loadSummary(key,root,versions['1'],palettes)]);
+  load=explorer(versions,root,activePool,restore);
   return load;
 }

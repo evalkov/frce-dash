@@ -64,7 +64,7 @@ test('storage rows keep access, copy and available space visible and put host de
 function usageView(t,rows,total) {
   view(t,null);
   const panel=new Element('section');
-  for(const id of ['usage-accounts','usage-title','usage-stamp','usage-comparison','usage-scopes','usage-owners','project-hints']) {
+  for(const id of ['usage-summary','usage-distribution','usage-title','usage-stamp','usage-comparison','usage-scopes','usage-owners','project-hints','project-column']) {
     panel.append(Object.assign(new Element('div'),{id}));
   }
   document.getElementById=id=>panel.byId(id);
@@ -78,7 +78,7 @@ function usageView(t,rows,total) {
 test('compact account shares use all reported bytes and keep small nonzero amounts visible',t=>{
   const panel=usageView(t,[{name:'alice',used_bytes:String(2n**54n)},
     {name:'bob',used_bytes:String(2n**53n)},{name:'other',used_bytes:'1'}],String(3n*2n**53n+1n));
-  assert.match(panel.byId('usage-accounts').textContent,/3 of 4 accounts reported/);
+  assert.match(panel.byId('usage-summary').textContent,/3 of 4 accounts reported/);
   assert.deepEqual(panel.find('tbody').children.map(row=>row.byClass('usage-share').textContent.trim()),
     ['66.7%','33.3%','<0.1%']);
   const band=panel.byClass('bee-band');
@@ -91,17 +91,47 @@ test('compact account shares use all reported bytes and keep small nonzero amoun
 
 test('an observed zero remains visible with no undefined percentage or invented change',t=>{
   const panel=usageView(t,[{name:'alice',used_bytes:'0',delta:null}],'0');
-  assert.deepEqual(panel.find('tbody').find('tr').children.map(c=>c.textContent.trim()),['alice (you)','0 B','—','—']);
+  assert.match(panel.byId('usage-summary').textContent,/0 B.*alice \(you\)/);
+  assert.equal(panel.find('table'),undefined,'A single reported owner needs no duplicate row');
   assert.equal(panel.byClass('bee-band'),undefined);
+  assert.equal(panel.byId('project-column').hidden,true);
   assert.equal(panel.byId('usage-comparison').textContent,'The folder map shows 1.0 KiB more.');
 });
 
 test('missing account readings retain the coverage count and suppress the comparison',t=>{
   const panel=usageView(t,[],null);
-  assert.match(panel.byId('usage-accounts').textContent,/—.*0 of 4 accounts reported.*No account readings/);
+  assert.match(panel.byId('usage-summary').textContent,/—.*0 of 4 accounts reported.*No account readings/);
   assert.equal(panel.find('table'),undefined);
   assert.equal(panel.byId('usage-scopes').hidden,true);
   assert.equal(panel.byId('usage-comparison').textContent,'');
+});
+
+test('the quota line omits personal bytes only when the visible breakdown already shows them',t=>{
+  view(t,null);
+  const you={name:'alice',id:731,used_bytes:gib(11),limit_kind:'finite',hard_bytes:gib(10),over_limit:true};
+  const usage_1={used_bytes:gib(11),rows:[you]};
+  const snapshot={account:'alice',sections:{beegfs:{data:null},quotas:{data:{pools:{'1':{you}},usage_1}}}};
+  const line=()=>renderPool(snapshot).byClass('personal-storage').textContent;
+  assert.doesNotMatch(line(),/11.0 GiB/);
+  assert.match(line(),/Over quota/);
+  snapshot.preferences={hidden:['usage']};
+  assert.match(line(),/11.0 GiB/);
+  snapshot.preferences.hidden=[];
+  usage_1.rows=[{...you,used_bytes:String(BigInt(you.used_bytes)+1024n)}];
+  assert.doesNotMatch(line(),/11.0 GiB/,'Independent readings can round to the same value');
+  usage_1.rows=[{...you,id:843}];
+  assert.match(line(),/11.0 GiB/,'A different UID is a separate account');
+  usage_1.rows=[{...you,used_bytes:gib(12)}];
+  assert.match(line(),/11.0 GiB/);
+  usage_1.rows=[you,...Array.from({length:6},(_,i)=>({name:'member'+i,used_bytes:gib(12)}))];
+  usage_1.used_bytes=gib(83);
+  assert.match(line(),/11.0 GiB/,'An account beyond the first six is initially collapsed');
+});
+
+test('a zero change and a missing comparison remain distinct in the account legend',t=>{
+  const panel=usageView(t,[{name:'alice',used_bytes:'8',delta:'0'},{name:'bob',used_bytes:'4',delta:null}],'12');
+  const changes=panel.find('tbody').children.map(row=>row.children.at(-1).textContent.trim());
+  assert.deepEqual(changes,['No change','—']);
 });
 
 test('Pool 1 raw capacity labels the free fraction and keeps faults and quota warnings visible',t=>{

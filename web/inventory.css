@@ -1,5 +1,5 @@
 /* Saved BeeGFS snapshots. Shared dashboard tokens adapt to the selected theme. */
-#inventory-panel, #usage-panel {
+#inventory-panel {
   --scan-other:#63748a;
   --scan-own:#536ea0;
   --folder-8:#7b5286;
@@ -44,7 +44,6 @@
 .scan-location button:hover,.scan-gap-list button:hover {text-decoration:underline;text-underline-offset:3px;}
 .scan-location .scan-copy {font-size:12px;}
 .scan-totals {color:var(--muted);gap:6px 16px;font-size:13px;}
-.scan-totals strong {font-size:16px;color:var(--ink);}
 .scan-location .scan-gaps {color:var(--amber);font-weight:550;text-decoration:underline dotted;text-underline-offset:4px;}
 .scan-body {display:grid;position:relative;grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr);gap:clamp(20px,3.2vw,48px);align-items:start;}
 .scan-skip:not(:focus) {clip-path:inset(50%);height:1px;width:1px;top:0;padding:0;}

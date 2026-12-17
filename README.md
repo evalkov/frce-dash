@@ -107,7 +107,7 @@ To explore folder sizes, add your folder under `/mnt/beegfs/` in
 there too. The dashboard uses the folder to identify your lab’s jobs.
 
 Choose **BeeGFS** to see free space, health checks, and who owns space on
-Pool 1. The small sunburst opens the latest saved folder map.
+Pool 1. Choose **Folders** to explore the latest saved scan.
 
 Open **Folders → Pool 1** and choose **Build Pool 1 map**. Confirm once to
 start a read-only Slurm job. You can close the dashboard while it runs.

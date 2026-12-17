@@ -150,7 +150,7 @@ export function initSettings(getToken,getStatus) {
         });
         return el('div',{class:'order-row'},
           name==='usage' ? el('fieldset',{class:'bee-settings'},el('legend',{},sections[name]),
-            toggle('health','Health'),toggle('pool',sections.pool),toggle('usage','Accounts & folders')) :
+            toggle('health','Health'),toggle('pool',sections.pool),toggle('usage','Pool 1 accounts')) :
             toggle(name,sections[name]),
           [-1,1].map(delta=>button('move-'+name+'-'+delta,delta===1?'↓':'↑',()=>move(delta),
             {'aria-label':'Move '+sections[name]+(delta===1?' down':' up'),disabled:!visible[index+delta]})));

@@ -478,13 +478,9 @@ and UID on both dates contribute to the net change. A dash means there is no
 comparable reading. The comparison favors a week-old reading, then a shorter
 span of at least one hour. The date shown is the actual baseline.
 
-**Pool 1 · Folders** previews the latest saved scan. The center shows the
-largest share. Choose a slice or a name to open that branch in the full
-sunburst, or choose the center to start at the root. Select the gap count
-to see what the scan missed. The map counts files your login could check
-under the configured path, regardless of ownership.
-Open **How the totals compare** for the difference between the two readings.
-The totals overlap, so avoid adding them or assigning the difference to a folder.
+Open **How accounts and folders compare** to see how the account subtotal
+differs from the saved Pool 1 map. The comparison always uses the entire
+configured folder, even when you explore a subfolder. These totals overlap.
 
 ## Pool 1 sunburst
 
@@ -504,14 +500,19 @@ the page, switching pools and pressing **Refresh** never submit a job.
 The sunburst shows allocated space for regular files whose storage targets
 all belong to Pool 1. It skips symlinks and files with no allocated space.
 Unreadable entries and uncertain placements appear in **Scan details** as
-gaps. Totals may be low for those branches. Only folders leading to verified
-files appear in this map. A missing reading does not establish zero usage.
+gaps. Select the gap count beside the path for details. Totals may be low
+for those branches. Only folders leading to verified files appear in this
+map. A missing reading does not establish zero usage.
 
 **All pools** and **Pool 1** use separate snapshots. Switch between them
 to compare the selected folder by space or file count. Each button shows
 the value for that folder. A dash means the other snapshot lacks a reading.
 Switching then opens the nearest recorded parent. Check the dates before
 comparing, especially if files were moved or changed during a scan.
+
+At the top level, the center of the sunburst shows the share held by the
+largest folders. Select a folder to see its share of its parent. Select
+the center to go back up.
 
 ### From Terminal
 
