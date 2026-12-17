@@ -23,6 +23,8 @@ if (process.env.FRCE_CHROME_INFO) {
   ownedDirectory=await fs.mkdtemp(path.join(os.tmpdir(),'frce-dashboard-browser-test.'));
   browserLog=await fs.open(path.join(ownedDirectory,'chrome.log'),'a',0o600);
   browser=spawn(binary,['--headless=new',`--user-data-dir=${ownedDirectory}`,'--remote-debugging-port=0','--remote-debugging-address=127.0.0.1',
+    // Keep disposable headless profiles independent of the Mac's login keychain.
+    ...(process.platform==='darwin' ? ['--use-mock-keychain'] : []),
     '--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync','--disable-extensions','about:blank'],
     {stdio:['ignore',browserLog.fd,browserLog.fd]});
   for(let attempt=0;attempt<300;attempt++) {try {await fs.access(path.join(ownedDirectory,'DevToolsActivePort'));break;} catch {await delay(100);}}
