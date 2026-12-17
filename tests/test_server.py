@@ -182,7 +182,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.request('GET', '/api/status', headers={'Host': 'evil.example'})[0], 403)
 
     def test_inventory_is_local_read_only_and_has_no_arbitrary_path_input(self):
-        for asset in ['inventory.js', 'inventory_chart.js', 'inventory.css']:
+        for asset in ['inventory.js', 'inventory_chart.js', 'inventory_gaps.js', 'inventory.css']:
             self.assertEqual(self.request('GET', '/'+asset)[0], 200)
         route = '/api/inventory'
         self.assertEqual(self.request('GET', route), (200, b'null'))

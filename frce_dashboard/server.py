@@ -29,7 +29,7 @@ ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'settings.js', 'setting
           'runway.js', 'runway.css', 'failures.js', 'failures.css',
           'alerts.js', 'alert_rules.js', 'alerts.css', 'monthly.js', 'reports.js', 'reports.css',
           'storage.js', 'beegfs.js', 'beegfs.css', 'trends.js', 'trends.css', 'lab.js', 'lab.css', 'folders.js', 'sunburst.js', 'favicon.svg',
-          'inventory.js', 'inventory_chart.js', 'pool_scan.js', 'inventory.css'}
+          'inventory.js', 'inventory_chart.js', 'inventory_gaps.js', 'pool_scan.js', 'inventory.css'}
 
 
 def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer:

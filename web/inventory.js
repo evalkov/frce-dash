@@ -1,6 +1,7 @@
 import {el,count,disclosure,muted} from './ui.js';
 import {labRoot,profileKey} from './scope.js';
 import {amount,inventoryChart,quantity,share} from './inventory_chart.js';
+import {gapWarning} from './inventory_gaps.js';
 import {setFolderTotal} from './storage.js';
 import {firstMap,syncPoolScan} from './pool_scan.js';
 
@@ -30,13 +31,6 @@ function updateHeading(pool,data) {
   }
 }
 
-function openCoverage() {
-  const details=byId('inventory-details');
-  details.open=true;
-  details.querySelector('summary').focus({preventScroll:true});
-  details.scrollIntoView({block:'nearest'});
-}
-
 function header(data,navigate,back) {
   const {snapshot,trail,tree}=data;
   const crumbs=el('nav',{class:'scan-crumbs','aria-label':'Snapshot folder path'});
@@ -54,8 +48,7 @@ function header(data,navigate,back) {
   // The pool switch already carries the selected metric for both snapshots.
   const summary=el('div',{class:'scan-totals'},
     el('span',{},data.metric==='files' ? amount(tree,'size') : quantity(tree.files,'file')),
-    el('span',{},quantity(tree.descendants+1,'folder')),
-    tree.gaps>0 && button(quantity(tree.gaps,'gap'),openCoverage,{class:'scan-gaps'}));
+    el('span',{},quantity(tree.descendants+1,'folder')));
   return el('div',{class:'scan-location'},el('div',{class:'scan-path'},
     back && button('← Results',back,{id:'inventory-back'}),crumbs,copy),summary);
 }
@@ -69,15 +62,11 @@ function coverage(data,navigate) {
     `BeeGFS reported ${s.target_count} targets in Pool 1. The map counts allocated space for files stored entirely on those targets. `+
     'It skips symlinks, empty files and other pools.' :
     `The snapshot covers all BeeGFS pools under ${s.root}. This scan did not record file placement.`;
-  const unreadable=s.unreadable-(s.unverified || 0);
-  const gaps=[unreadable && quantity(unreadable,'unreadable path'),
-    s.unverified && quantity(s.unverified,'unverified placement'),
-    s.pending && quantity(s.pending,'folder')+' left at the time limit'].filter(Boolean);
   return disclosure('inventory-details','Scan details · '+counts,
     muted(`Slurm job ${s.job} · ${s.partial ? 'Partial scan' : 'Scan finished'} · ${count(s.files)} files in ${count(s.folders)} folders. `+scope),
     muted('Each ring shows the next folder level. “Direct files” sit in the named folder. “Other” combines smaller folders. '+
       `Hard links count once per link (${s.linked_gib.toLocaleString()} GiB in linked files). The newest file date tells you when a file was last modified.`),
-    gapCount ? [muted(gaps.join(' · ')+'. Totals for these top-level folders may be low.'),
+    gapCount ? [muted('Scan gaps by top-level folder. Totals for these folders may be low.'),
       el('ul',{class:'scan-gap-list'},s.gaps.map(g=>el('li',{},
         g.id ? button(g.name,()=>navigate(g.id)) : g.name,
         ' · '+count(g.count)+(g.id ? '' : ' · unavailable'))))] : muted('No gaps reported.'));
@@ -184,7 +173,7 @@ function explorer(versions,root,initial,restore) {
   const content=byId('inventory-content'), notice=byId('inventory-notice');
   const reset={id:1,mode:'children',q:'',large:'0',offset:0};
   let state=restore?.state || {...reset,pool:initial,version:versions[initial],metric:'size'};
-  let results=restore?.results, alternate, requested=state;
+  let results=restore?.results, alternate, requested=state, warning;
   function navigate(id,other,fromRow=false) {
     if(fromRow && (state.mode!=='children' || state.q || state.large==='1' || state.offset)) {
       results={state,scroll:byId('inventory-list').scrollTop};
@@ -247,7 +236,9 @@ function explorer(versions,root,initial,restore) {
       if(!leaf) body.prepend(button('Skip chart and go to folders',()=>byId('inventory-children').focus(),
         {class:'skip-link scan-skip'}));
       const details=coverage(data,navigate);
-      details.open=Boolean(byId('inventory-details')?.open && data.tree.id===state.id && next.pool===state.pool);
+      const sameFolder=data.tree.id===state.id && next.pool===state.pool && next.version===state.version;
+      details.open=Boolean(byId('inventory-details')?.open && sameFolder);
+      if(!sameFolder || !warning) warning=gapWarning(data,next.version);
       const search=byId('inventory-search');
       const cursor=search?.selectionStart;
       if(focus==='inventory-search' && document.activeElement!==search) focus=null;
@@ -262,7 +253,7 @@ function explorer(versions,root,initial,restore) {
       byId('inventory-stamp').textContent=(snapshot.partial?'Partial snapshot':'Snapshot')+' · '+snapshotDate(snapshot.finished);
       for(const key of ['size','files']) byId('inventory-'+key).setAttribute('aria-pressed',String(state.metric===key));
       notice.textContent=message;
-      content.replaceChildren(section,body,details);
+      content.replaceChildren(section,...(warning ? [warning] : []),body,details);
       if(focus) {
         byId(focus).focus({preventScroll:true});
         if(focus==='inventory-search' && cursor!=null) byId(focus).setSelectionRange(cursor,cursor);

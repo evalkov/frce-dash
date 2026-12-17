@@ -1,10 +1,11 @@
 """Synthetic scan reports only. These tests neither run a scan nor use SSH."""
 
 import gzip
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 import io
 import json
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -46,15 +47,16 @@ def write_fixture(source, root, names=EXAMPLE_FOLDERS, partial=False):
             f.write(f'{own:.2f}\t{files}\t2025-09-04\t{root}{name}\n')
 
 
-def write_pool1_fixture(source, root):
+def write_pool1_fixture(source, root, denied=()):
     # Missing and added siblings force the same absolute path to have different
     # row IDs in the two independent snapshots.
     direct = {root+'/a': [2*GIB, 1, 1794096122], root+'/a/b/c/leaf': [3*GIB, 2, 1794096122],
               root+'/0-new': [GIB, 40, 1794096122]}
-    info = dict(checked_files=328, checked_dirs=9, unverified=1, unreadable=1, linked_gib=0,
+    gaps = [('unverified placement',root+'/a/mixed')] + [('Permission denied',root+path) for path in denied]
+    info = dict(checked_files=328, checked_dirs=9, unverified=1, unreadable=len(gaps), linked_gib=0,
                 pending=0, partial=False)
     with redirect_stdout(io.StringIO()):
-        write_report(source, root, '4321', {5, 6}, direct, [('unverified placement',root+'/a/mixed')], info)
+        write_report(source, root, '4321', {5, 6}, direct, gaps, info)
 
 
 class InventoryTests(unittest.TestCase):
@@ -113,6 +115,57 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(self.view(id=3)['tree']['gaps'], 0)
         self.assertEqual(self.view(id=6)['tree']['gaps'], 0)
 
+    def test_gap_paths_include_unindexed_children_and_stay_within_selection(self):
+        self.write_fixture(partial=True)
+        self.build()
+        tree = self.view()
+        self.assertEqual(tree['gap_counts'], dict(denied=2,pending=1))
+        self.assertNotIn('/b/locked', json.dumps(tree))
+        page = self.view(mode='gaps',kind='denied')
+        self.assertEqual(page['version'], inventory_version(self.config,self.cache))
+        self.assertEqual(page['rows'], [dict(kind='denied',reason='Permission denied',path=self.root+suffix)
+                                        for suffix in ('/a/b/locked','/missing')])
+        self.assertNotIn('tree', page)
+        self.assertEqual(self.view(id=4)['gap_counts'], dict(denied=1,pending=1))
+        self.assertEqual(self.view(id=5)['gap_counts'], dict(pending=1))
+        self.assertEqual(self.view(id=3)['gap_counts'], {})
+        self.assertEqual(self.view(mode='gaps',id=5)['rows'][0]['path'], self.root+'/a/b/c/more')
+        self.assertEqual(self.view(mode='gaps',id=4,kind='denied')['rows'], page['rows'][:1])
+        self.assertEqual(self.view(mode='gaps',id=3)['rows'], [])
+        self.assertEqual(self.view(mode='gaps',q='B/LOCK')['rows'], page['rows'][:1])
+
+    def test_gap_pages_are_sorted_and_bounded_with_literal_search(self):
+        summary = self.source/'summary.md'
+        summary.write_text(summary.read_text().replace('be read: 2','be read: 124'))
+        paths = [self.root+f'/a/b/c/leaf/{i:03d}' for i in range(123)]
+        (self.source/'errors.tsv').write_text(
+            ''.join('Permission denied\t'+p+'\n' for p in reversed(paths))+
+            f'Input/output error\t{self.root}/<x>%_\\tfile\n')
+        self.build()
+        self.assertEqual(self.view(id=6)['gap_counts'], dict(denied=123))
+        first = self.view(mode='gaps',kind='denied')
+        self.assertEqual(first['total'], 123)
+        self.assertLess(len(first['rows']), 123)
+        self.assertEqual(first['limit'], len(first['rows']))
+        actual = [r['path'] for start in range(0,123,first['limit'])
+                  for r in self.view(mode='gaps',id=6,offset=start)['rows']]
+        self.assertEqual(actual, paths)
+        self.assertEqual(self.view(mode='gaps',id=6,offset=999)['rows'][-1]['path'],paths[-1])
+        self.assertEqual(self.view(mode='gaps',q='%_')['rows'],
+                         [dict(path=self.root+'/<x>%_\tfile',reason='Input/output error',kind='other')])
+        self.assertEqual(self.view(mode='gaps',q="' OR 1=1")['total'],0)
+
+    def test_old_snapshot_still_browses_without_inventing_gap_paths(self):
+        info = self.build()
+        info.pop('gap_counts')
+        with closing(sqlite3.connect(self.target)) as db, db:
+            db.execute('DROP TABLE scan_gaps')
+            db.execute('UPDATE snapshot SET data=?',(json.dumps(info),))
+        self.assertNotIn('gap_counts', self.view())
+        self.assertEqual(self.view()['tree']['gaps'],2)
+        with self.assertRaises(ValueError):
+            self.view(mode='gaps')
+
     def test_pool1_is_independent_and_switching_matches_names_not_row_ids(self):
         self.build()
         self.assertIsNone(self.view(pool='1'))
@@ -129,6 +182,10 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(self.view(pool='1',metric='files')['rows'][0]['name'],'0-new')
         self.assertEqual(self.view(pool='1',q='leaf')['rows'][0]['size'],str(3*GIB))
         self.assertEqual(self.view(pool='1')['tree']['gaps'],1)
+        self.assertEqual(self.view(pool='1')['gap_counts'],dict(unverified=1))
+        self.assertEqual(self.view(pool='1',mode='gaps',kind='denied')['rows'],[])
+        self.assertEqual(self.view(pool='1',mode='gaps',kind='unverified')['rows'],
+                         [dict(path=self.root+'/a/mixed',reason='unverified placement',kind='unverified')])
         match = self.view(id=2)['alternate']
         self.assertTrue(match['exact'])
         self.assertEqual(match['id'],3)
@@ -199,7 +256,9 @@ class InventoryTests(unittest.TestCase):
     def test_untrusted_input_cannot_choose_a_file_or_query(self):
         self.build()
         for bad in [dict(pool='2'),dict(pool='../1'),dict(mode='delete'), dict(metric='files DESC'), dict(q='ab'*65), dict(id=0),
-                    dict(id=2**63), dict(id=100), dict(offset=-1), dict(path='/etc'), dict(version='stale')]:
+                    dict(id=2**63), dict(id=100), dict(offset=-1), dict(path='/etc'), dict(version='stale'),
+                    dict(kind='denied'), dict(mode='gaps',kind='invalid'), dict(mode='gaps',large='1'),
+                    dict(mode='gaps',version='stale'), dict(mode='gaps',q='x'*4097)]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.view(**bad)
         self.assertEqual(self.view(q='%')['total'], 0)

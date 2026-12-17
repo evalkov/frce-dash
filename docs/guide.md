@@ -499,10 +499,16 @@ the page, switching pools and pressing **Refresh** never submit a job.
 
 The sunburst shows allocated space for regular files whose storage targets
 all belong to Pool 1. It skips symlinks and files with no allocated space.
-Unreadable entries and uncertain placements appear in **Scan details** as
-gaps. Select the gap count beside the path for details. Totals may be low
-for those branches. Only folders leading to verified files appear in this
-map. A missing reading does not establish zero usage.
+Only folders leading to verified files appear in this map. A missing
+reading does not establish zero usage.
+
+Open the **amber warning** below the folder path to see what the scan
+skipped. Start at the root for the full list, or select a folder to
+narrow it down. Permission denials are listed separately from files
+whose Pool 1 placement was uncertain. Search by path, copy a single
+entry or choose **Download paths** to save every match across all pages.
+The list comes from the saved scan. For older maps that only have counts,
+re-import the original report using the job ID in **Scan details**.
 
 **All pools** and **Pool 1** use separate snapshots. Switch between them
 to compare the selected folder by space or file count. Each button shows

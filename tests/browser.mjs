@@ -422,13 +422,32 @@ try {
   assert.equal(await evaluate("document.querySelector('.scan-center-name').textContent"),'Largest folder');
   assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'50.0%');
   assert.equal(await evaluate("document.querySelector('.scan-row-name strong').textContent"),'a');
-  assert.equal(await evaluate("document.querySelector('.scan-gaps').textContent"),'2 gaps');
+  assert.match(await evaluate("document.querySelector('.scan-gaps').textContent"),/2 inaccessible paths/);
+  assert.equal(await evaluate("document.querySelector('#inventory-gaps').open"),false);
+  assert.equal(await evaluate("document.querySelector('#inventory-gap-list').childElementCount"),0);
   assert.equal(await evaluate("document.querySelector('#pool1-inventory span').textContent"),'6.0 GiB');
   await until("!document.querySelector('#usage-scopes').hidden");
   const rootDifference=await evaluate("document.querySelector('#usage-comparison').textContent");
   assert.equal(rootDifference,'The folder map shows 3.0 GiB more.');
   assert.equal(requests.filter(r=>new URL(r.url).pathname==='/api/inventory').length,1,
     'The account comparison reuses the explorer request');
+  await evaluate("document.querySelector('#inventory-gaps-summary').focus()");
+  await key('Enter');
+  await until("document.querySelectorAll('#inventory-gap-list code').length===2");
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#inventory-gap-list code'),e=>e.textContent)"),
+    [rootPath+'/a/b/locked',rootPath+'/missing']);
+  await key('Tab');
+  assert.equal(await evaluate("document.activeElement.id"),'inventory-gap-search');
+  await field('inventory-gap-search','none');
+  await until("document.querySelector('#inventory-gaps [role=status]').textContent==='No matching paths'");
+  assert.equal(await evaluate("document.querySelector('#inventory-gap-download').disabled"),true);
+  await field('inventory-gap-search','LOCK');
+  await key('Enter');
+  await until("document.querySelector('#inventory-gap-list code')?.textContent.endsWith('/locked')");
+  assert.equal(await evaluate("document.querySelectorAll('#inventory-gap-list code').length"),1);
+  await evaluate("document.querySelector('#inventory-gaps-summary').focus()");
+  await key(' ','Space');
+  await until("!document.querySelector('#inventory-gaps').open");
   assert.equal(await evaluate("document.querySelectorAll('.scan-rings').length"),1);
   assert.equal(await evaluate("document.querySelector('#project-column').hidden"),true);
   assert.equal(await evaluate("document.querySelector('#folders-panel, #account-content, .account-sector, a[href=\"#account-sunburst\"]')"),null);
@@ -465,12 +484,37 @@ try {
   await click('#pool1-inventory');
   await until("document.querySelector('#pool1-inventory').getAttribute('aria-pressed')==='true'");
   assert.doesNotMatch(await evaluate("document.querySelector('.scan-totals').innerText"),/6.0 GiB/);
-  await click('.scan-gaps');
-  await until("document.querySelector('#inventory-details').open && document.activeElement.id==='inventory-details-summary'");
-  assert.match(await evaluate("document.querySelector('#inventory-details').innerText"),/unverified placement/);
-  await click('#inventory-details-summary');
+  assert.match(await evaluate("document.querySelector('.scan-gaps').textContent"),/51 inaccessible paths.*1 file with unverified placement/);
+  assert.equal(await evaluate("document.querySelector('#inventory-gaps').open"),false);
+  await click('#inventory-gaps-summary');
+  await until("document.querySelectorAll('#inventory-gap-list code').length===50");
+  assert.equal(await evaluate("document.querySelector('#inventory-gap-kind').value"),'denied');
+  await click('#inventory-gaps [aria-label="Next paths"]');
+  await until("document.querySelector('#inventory-gap-list code')?.textContent.endsWith('/<img src=x>')");
+  assert.equal(await evaluate("document.querySelector('#inventory-gap-list img')"),null);
+  assert.equal(await evaluate("document.activeElement.getAttribute('aria-label')"),'Previous paths');
+  const paths=await evaluate(`(async()=>{
+    const create=URL.createObjectURL,click=HTMLAnchorElement.prototype.click;
+    let blob;
+    try {
+      URL.createObjectURL=b=>{blob=b;return create(b)};
+      HTMLAnchorElement.prototype.click=()=>{};
+      const download=document.querySelector('#inventory-gap-download');
+      download.click();
+      while(download.disabled) await new Promise(r=>setTimeout(r,20));
+      return await blob.text();
+    } finally {URL.createObjectURL=create;HTMLAnchorElement.prototype.click=click;}
+  })()`);
+  assert.deepEqual(paths.trimEnd().split('\n'),[...Array.from({length:50},(_,i)=>rootPath+'/private/'+String(i).padStart(2,'0')),
+    rootPath+'/private/<img src=x>']);
+  await field('inventory-gap-kind','unverified');
+  await until("document.querySelector('#inventory-gap-list code')?.textContent.endsWith('/a/mixed')");
+  assert.equal(await evaluate("document.querySelector('#inventory-gap-search').value"),'');
+  assert.equal(await evaluate("document.querySelector('#inventory-details').open"),false);
+  await click('#inventory-gaps-summary');
   await click('.scan-row[data-id="3"]');
   await until("document.querySelector('.scan-crumbs strong')?.textContent==='a'");
+  assert.equal(await evaluate("document.querySelector('#inventory-gaps').open"),false);
   assert.equal(await evaluate("document.querySelector('#pool1-inventory span').textContent"),'5.0 GiB');
   assert.equal(await evaluate("document.querySelector('#usage-comparison').textContent"),rootDifference);
   await click('#inventory-pool-all');
@@ -524,6 +568,7 @@ try {
   await until("document.querySelector('.scan-row-name strong')?.textContent==='a-other'");
   await click('.scan-row');
   await until("document.querySelector('.scan-leaf h3')?.textContent==='a-other'");
+  assert.equal(await evaluate("document.querySelector('#inventory-gaps')"),null);
   await click('#pool1-inventory');
   await until("document.querySelector('#inventory-notice')?.textContent.includes('nearest recorded parent')");
   await click('#inventory-size');
@@ -552,7 +597,7 @@ try {
   await click('#inventory-direct');
   await until("document.querySelector('#inventory-direct')?.getAttribute('aria-pressed')==='true'");
   await click('#inventory-large');
-  await until("document.querySelector('.scan-pages')?.textContent.includes('of 3')");
+  await until("document.querySelector('.scan-ranking .scan-pages')?.textContent.includes('of 3')");
   await click('.scan-row');
   await until("document.querySelector('#inventory-back')");
   await click('#inventory-back');

@@ -54,7 +54,8 @@ class OfflineDashboard(LocalDashboard):
                 write_fixture(Path(folder), config['beegfs_path'])
                 build_inventory(Path(folder), inventory_path(config, dashboard.cache_path),
                                 config['beegfs_path'], '1234')
-                write_pool1_fixture(Path(folder), config['beegfs_path'])
+                write_pool1_fixture(Path(folder), config['beegfs_path'],
+                                    [f'/private/{i:02d}' for i in range(50)] + ['/private/<img src=x>'])
                 build_inventory(Path(folder), inventory_path(config, dashboard.cache_path, '1'),
                                 config['beegfs_path'], '4321', '1')
         return dashboard

@@ -172,6 +172,16 @@ def _index(db, directory, info):
         raise ValueError('Incomplete inventory. The previous snapshot has been kept.')
 
 
+def _gap_kind(reason):
+    if reason.casefold() in ('permission denied', 'operation not permitted'):
+        return 'denied'
+    if reason == 'unverified placement':
+        return 'unverified'
+    if reason == 'not scanned: time limit':
+        return 'pending'
+    return 'other'
+
+
 def _annotate(db, directory, info):
     root = info['root']
 
@@ -187,26 +197,33 @@ def _annotate(db, directory, info):
             key = row[0]
             yield key
 
+    # A blocked directory usually has no node of its own. Associate each
+    # original path with the nearest indexed ancestor, even for root-only gaps.
+    db.execute('''CREATE TABLE scan_gaps(
+        node INTEGER NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, reason TEXT NOT NULL)''')
     groups = {}
-    pending = errors = unverified = 0
+    kinds = {}
     with (directory / 'errors.tsv').open(errors='replace', newline='\n') as report:
         for line in report:
             reason, raw = line.rstrip('\n').split('\t', 1)
             path = _path(raw, root)
             ids = list(ancestors(path))
+            kind = _gap_kind(reason)
+            kinds[kind] = kinds.get(kind, 0) + 1
+            db.execute('INSERT INTO scan_gaps VALUES(?,?,?,?)', (ids[-1], kind, path, reason))
             db.executemany('UPDATE nodes SET gaps=gaps+1 WHERE id=?', ((i,) for i in ids))
             group = path[len(root)+1:].partition('/')[0] or root
             row = groups.setdefault(group, dict(name=group, id=ids[1] if len(ids)>1 else None, count=0))
             row['count'] += 1
-            if reason == 'not scanned: time limit':
-                pending += 1
-            else:
-                errors += 1
-                unverified += reason == 'unverified placement'
+    pending = kinds.get('pending', 0)
+    unverified = kinds.get('unverified', 0)
+    errors = sum(kinds.values()) - pending
     if ((errors, pending) != (info['unreadable'], info['pending'])
             or unverified != info.get('unverified', unverified)):
         raise ValueError('Coverage counts do not match the scan summary.')
     info['gaps'] = sorted(groups.values(), key=lambda g: -g['count'])
+    info['gap_counts'] = kinds
+    db.execute('CREATE INDEX gaps_by_node ON scan_gaps(node,kind)')
     # The compressed inventory's date includes descendants. The direct report
     # supplies a separate date only for folders with over 1 GiB of own files.
     db.execute('CREATE TABLE dates(id INTEGER PRIMARY KEY, latest TEXT)')

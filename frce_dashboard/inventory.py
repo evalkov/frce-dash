@@ -9,6 +9,7 @@ from .service import configuration_id
 
 
 PAGE = 20
+GAP_PAGE = 50
 RINGS = 3
 BRANCHES = 10
 GIB = 1024**3
@@ -60,6 +61,42 @@ def _tree(db, selected, metric):
         return node
 
     return branch(selected, 0)
+
+
+def _gap_scope(selected):
+    # Rows are attached to the nearest indexed folder. An unreadable child
+    # may have no entry of its own, including when the selection is a leaf.
+    if selected['id'] == 1:
+        return '1', []
+    return '(node=? OR node BETWEEN ? AND ?)', [selected['id'], selected['first'], selected['last']]
+
+
+def _gap_counts(db, info, selected):
+    if selected['id'] == 1:
+        return info['gap_counts']
+    if not selected['gaps']:
+        return {}
+    scope, params = _gap_scope(selected)
+    return dict(db.execute(f'SELECT kind,count(*) FROM scan_gaps WHERE {scope} GROUP BY kind', params))
+
+
+def _gap_page(db, info, selected, kind, offset, search, version):
+    if 'gap_counts' not in info:
+        raise ValueError('Re-import this snapshot to list individual paths.')
+    scope, params = _gap_scope(selected)
+    if kind != 'all':
+        scope += ' AND kind=?'
+        params.append(kind)
+    if search:
+        scope += ' AND instr(lower(path),lower(?))>0'
+        params.append(search)
+    total = db.execute('SELECT count(*) FROM scan_gaps WHERE '+scope, params).fetchone()[0]
+    if offset >= total:
+        offset = max(0, (total-1)//GAP_PAGE*GAP_PAGE)
+    rows = db.execute(f'''SELECT path,reason,kind FROM scan_gaps WHERE {scope}
+                          ORDER BY path,reason,rowid LIMIT ? OFFSET ?''', (*params, GAP_PAGE, offset))
+    return dict(pool=info['pool'], root=info['root'], job=info['job'], id=selected['id'], version=version,
+                rows=[dict(row) for row in rows], total=total, offset=offset, limit=GAP_PAGE)
 
 
 def _view(db, info, selected, metric, mode, large, offset, search):
@@ -141,15 +178,20 @@ def _matching_folder(config, cache, pool, trail):
 
 
 def read_inventory(config, cache, query):
-    if (set(query) - {'id','metric','mode','offset','large','q','version','pool'}
-            or any(len(values)!=1 for values in query.values())):
+    if any(len(values)!=1 for values in query.values()):
         raise ValueError('Invalid snapshot query.')
     args = {k: v[0] for k, v in query.items()}
     key, offset = int(args.get('id', '1')), int(args.get('offset', '0'))
     metric = args.get('metric', 'size')
     mode, large, search = args.get('mode', 'children'), args.get('large', '0'), args.get('q', '').strip()
-    if (metric not in ('size','files') or mode not in ('children','all','direct') or large not in ('0','1')
-            or not 1 <= key < 2**63 or not 0 <= offset < 2**31 or len(search)>128 or '\0' in search):
+    gaps = mode == 'gaps'
+    allowed = {'id','mode','offset','q','version','pool'} | ({'kind'} if gaps else {'metric','large'})
+    kind = args.get('kind', 'all')
+    if (set(args) - allowed or mode not in ('children','all','direct','gaps')
+            or kind not in ('all','denied','unverified','pending','other')
+            or metric not in ('size','files') or large not in ('0','1')
+            or not 1 <= key < 2**63 or not 0 <= offset < 2**31
+            or len(search) > (4096 if gaps else 128) or '\0' in search):
         raise ValueError('Invalid snapshot query.')
     pool = args.get('pool', 'all')
     version = inventory_version(config, cache, pool)
@@ -168,6 +210,10 @@ def read_inventory(config, cache, query):
         row = db.execute('SELECT * FROM nodes WHERE id=?', (key,)).fetchone()
         if not row:
             raise ValueError('This folder is outside the snapshot.')
+        if gaps:
+            return _gap_page(db, info, row, kind, offset, search, version)
         view = _view(db, info, row, metric, mode, large=='1', offset, search)
+        if 'gap_counts' in info:
+            view['gap_counts'] = _gap_counts(db, info, row)
     view['alternate'] = _matching_folder(config, cache, '1' if pool == 'all' else 'all', view['trail'])
     return view
