@@ -1,40 +1,36 @@
 # FRCE dashboard
 
-Check your jobs, find available GPUs, and see how much storage is left.
-The dashboard runs on your Mac using your FRCE login.
+Check your Slurm jobs, find free GPUs, and explore BeeGFS storage in your
+Mac’s browser.
 
-> **GPU utilization statistics are unavailable.** If a job is allocated two
-> GPUs for one hour, the dashboard counts two GPU-hours even if both GPUs sit idle.
+[Install](#install-on-a-mac) · [Jobs and GPUs](#jobs-and-gpus) · [Pool 1](#pool-1-folders) · [Settings](#settings)
 
-**Already installed?** Double-click **Open FRCE Dashboard.command** in the
-`frce-dash` folder. It starts the local service and opens your browser.
+![FRCE overview for the fictional Linden lab, with five active jobs, one pending job, available CPUs and GPUs, and usage by account.](.github/screenshots/overview.png)
 
-## Install on macOS
+*All screenshots show a fictional lab with simulated accounts, jobs, paths, and usage.*
 
-You’ll need Git, Python 3.11 or newer, and an FRCE account.
+## Install on a Mac
 
-### Check your FRCE login
+You need an FRCE account and [Python 3.11 or newer](https://www.python.org/downloads/macos/).
+No Git or extra Python packages required.
 
-Connect to the NIH network or VPN. The dashboard needs to log in to both
-FRCE hosts without prompting you. In Terminal, run these two checks.
+1. Connect to the [NIH network or VPN](https://ncifrederick.cancer.gov/staff/FRCE/Documentation/UsageGuides/ConnectingFRCE).
+2. Choose **Code → Download ZIP** on GitHub. Unzip the download.
+3. Double-click **Open FRCE Dashboard.command**. Use the same file next time.
 
-```sh
-ssh -S none -o BatchMode=yes -o StrictHostKeyChecking=yes frce whoami
-ssh -S none -o BatchMode=yes -o StrictHostKeyChecking=yes frce-xfer whoami
-```
-
-If both print your NIH username, skip to [Download and open](#download-and-open).
-Otherwise, expand the instructions below.
+The dashboard signs in to `frce` and `frce-xfer` over SSH. Both connections
+need to work without a password prompt.
 
 <details>
 <summary><strong>Set up passwordless SSH on your Mac and FRCE</strong></summary>
 
-Run these steps in Terminal on your Mac. [macOS Keychain](https://developer.apple.com/library/archive/technotes/tn2449/_index.html)
-remembers your SSH key’s passphrase so you don’t have to type it on every refresh.
+Open Terminal on your Mac. If you’ve set up SSH before, start with the
+two checks in step 4.
 
-**1. Create a key.** Choose a passphrase when prompted. If you already have
-an FRCE key, skip `ssh-keygen` and use your existing key’s filename throughout.
-Never overwrite an existing key.
+**1. Create a key.** Pick a passphrase when prompted. Your Mac’s
+[Keychain](https://developer.apple.com/library/archive/technotes/tn2449/_index.html)
+can remember it. If you have an FRCE key, skip `ssh-keygen` and use that
+key’s filename below. Never overwrite an existing key.
 
 ```sh
 mkdir -p ~/.ssh
@@ -43,7 +39,7 @@ ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_frce
 /usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519_frce
 ```
 
-**2. Give the [FRCE hosts](https://ncifrederick.cancer.gov/staff/FRCE/Documentation/UsageGuides/QuickStart) short names.**
+**2. Give the [two FRCE hosts](https://ncifrederick.cancer.gov/staff/FRCE/Documentation/UsageGuides/QuickStart) short names.**
 Run `nano ~/.ssh/config`. Add or update these entries above any `Host *`
 section. Replace `your_nih_id` with your lowercase NIH username, without
 the domain.
@@ -65,10 +61,10 @@ Host frce frce-xfer
 
 Press **Control-O**, **Return**, then **Control-X** to save and exit.
 
-**3. Add your public key to FRCE.** Check each new host’s fingerprint with
-[FRCE support](https://ncifrederick.cancer.gov/staff/FRCE/Support/ContactUs)
-before accepting it. Enter your NIH password if prompted during setup.
-Only the `.pub` file goes to FRCE. Keep the private key on your Mac.
+**3. Copy your public key to FRCE.** Verify each new host’s fingerprint
+with [FRCE support](https://ncifrederick.cancer.gov/staff/FRCE/Support/ContactUs)
+before accepting it. Enter your NIH password if prompted. Only the
+`.pub` file goes to FRCE. Keep the private key on your Mac.
 
 ```sh
 chmod 600 ~/.ssh/config
@@ -76,82 +72,106 @@ ssh-copy-id -i ~/.ssh/id_ed25519_frce.pub frce
 ssh-copy-id -i ~/.ssh/id_ed25519_frce.pub frce-xfer
 ```
 
-It’s fine if the second host says the key already exists. Rerun the
-[two login checks](#check-your-frce-login) above. If you’re still stuck,
+It’s fine if the second host says the key already exists.
+
+**4. Check both logins.** Each command should print the same NIH username
+without prompting you.
+
+```sh
+ssh -S none -o BatchMode=yes -o StrictHostKeyChecking=yes frce whoami
+ssh -S none -o BatchMode=yes -o StrictHostKeyChecking=yes frce-xfer whoami
+```
+
+If both checks pass, click **Detect account** in the dashboard. For help,
 see [FRCE’s SSH key guide](https://ncifrederick.cancer.gov/staff/FRCE/Documentation/UsageGuides/SSHkeybasedauthentication).
 
 </details>
 
-### Download and open
+### First launch
 
-On GitHub, click **Code** and copy the repository URL. In Terminal, go to
-the folder where you want to install the dashboard and replace
-`REPOSITORY_URL` below with the URL you copied.
+In **Profile & lab**, keep **My account only** or choose your **FRCE group**.
+For the folder map, enter your **BeeGFS folder** (for example,
+`/mnt/beegfs/your-lab`). If your group shares a CryoSPARC account, add it here too.
 
-```sh
-git clone REPOSITORY_URL frce-dash
-cd frce-dash
-./"Open FRCE Dashboard.command"
-```
+To use the defaults, click **Continue** twice, then **Open dashboard**.
 
-## First launch
+## Jobs and GPUs
 
-1. Check the login shown in **Profile & lab**. Keep **My account only** to
-   get started. To see lab jobs, choose your FRCE group.
-2. In **Storage**, check your home and scratch folders. Add any network
-   shares you use, or leave the list empty.
-3. Review **Defaults** and click **Open dashboard**.
+Select a name in **Accounts** to filter jobs and history. In **Jobs → Pending**,
+expand a job to see why it’s waiting. **Check fit** finds nodes that meet
+the request. **Compare waits** shows how long similar jobs waited.
 
-To explore folder sizes, add your folder under `/mnt/beegfs/` in
-**Profile & lab**. If your lab uses a shared CryoSPARC account, enter it
-there too. The dashboard uses the folder to identify your lab’s jobs.
+![A pending particle-picking job asks for two L40S GPUs, 16 CPUs, and 128 GiB of RAM on one node. Check fit and Compare waits are on the right.](.github/screenshots/pending.png)
 
-## Finding your way around
+<details>
+<summary><strong>Why is this job waiting when five L40S GPUs are free?</strong></summary>
 
-If you’ve set up a lab, choose a name in the top bar to follow that account
-through **Jobs** and **Utilization**. **Accounts** compares your lab with
-the rest of FRCE.
+The job needs two GPUs on one node. Each of the five available GPUs is on
+a different node. In **Planner → Availability & fit**, try changing the
+request to see what would fit. This preview leaves your queued job alone.
 
-In **Jobs**, expand a pending request. **Check fit** previews which nodes
-could take a single-node job. **Compare waits** shows similar requests.
-You can also try your own request in **Planner → Availability & fit**.
+![The resource planner shows five free L40S GPUs, a maximum of one per node, and zero nodes that fit the request.](.github/screenshots/planner.png)
 
-**Storage** brings four views together.
+</details>
 
-- **Overview** shows shared capacity, health, quotas and growth forecasts.
-- **By account** shows who owns space and how usage has changed.
-- **By folder** opens the sunburst. Use **Folders** in the top bar to jump here.
-- **Locations** shows home, scratch and network shares, including paths and permissions.
+<details>
+<summary><strong>How much compute time did we use?</strong></summary>
 
-Use the **bell** for alerts and **Export** for a monthly CSV or printable report.
+Open **Utilization**, pick a time range, and choose **By GPU model**.
+Point to a day to see how many hours Slurm allocated.
 
-Open **Folders → Pool 1** and choose **Build Pool 1 map**. Confirm once to
-start a read-only Slurm job. You can close the dashboard while it runs.
-Reopen it to explore the sunburst or choose **Update Pool 1** for a fresh scan.
+![Thirty days of GPU-hours by model and CPU-hours alongside CPU efficiency, peak memory use, and failed jobs.](.github/screenshots/utilization.png)
 
-If you already have an all-pools report for the same folder, import it
-from the dashboard directory on your Mac. Replace `JOB_ID` with the
-report’s Slurm job number.
+</details>
+
+**GPU utilization statistics are unavailable.** Two GPUs reserved for one
+hour count as two GPU-hours, even if they sat idle.
+
+## Pool 1 folders
+
+1. Open **Folders → Pool 1** and choose **Build Pool 1 map**.
+2. Confirm **Start Pool 1 scan**. You can close the dashboard while the
+   read-only Slurm job runs.
+3. When it finishes, click a slice of the sunburst or a folder name to
+   explore. Expand the amber warning to see paths the scan couldn’t read.
+
+![Pool 1 sunburst with CryoSPARC taking 61% of the mapped space. The amber warning lists 19 inaccessible paths.](.github/screenshots/folders.png)
+
+Use **Update Pool 1** to scan again. **Refresh** keeps the saved map.
+
+**By account** counts files each account owns across Pool 1. **By folder**
+counts files the scan could verify under your chosen path. The totals can differ.
+
+<details>
+<summary><strong>Already have an all-pools scan?</strong></summary>
+
+To import a `scan_usage.py` report for the same BeeGFS folder, run this
+in Terminal from the dashboard folder. Replace `JOB_ID` with the report’s
+Slurm job number.
 
 ```sh
 python3 -m frce_dashboard import-scan --job-id JOB_ID
 ```
 
+Open **Folders → All pools** to explore it. The two maps update separately.
+
+</details>
+
 ## Settings
 
-Click the gear in the top bar, make your changes, then click **Save changes**.
+Click the **gear** in the top bar. Click **Save changes** when you’re done.
 
-| Page | What you can change |
-| --- | --- |
-| Dashboard | Which sections appear and in what order |
-| Appearance | Theme, colors, and spacing |
-| Defaults | Opening view, GPU model, partitions, history ranges, and auto-refresh |
-| Profile & lab | Lab details and CryoSPARC account. Use **Detect account** if your SSH login changes. |
-| Storage | Network shares shown alongside your home and scratch folders |
-| Monitoring | Refresh intervals, low-space warnings, and daily scratch checks |
+- To add a group later, use **Profile & lab → Detect account**. Add network shares in **Storage**.
+- Set your preferred GPU and auto-refresh in **Defaults**, and low-space alerts in **Monitoring**.
+- Rearrange sections in **Dashboard** or change the theme in **Appearance**.
 
-Your settings stay on your Mac in `~/Library/Application Support/FRCE Dashboard/`.
-The repository contains only shared FRCE defaults. Leave `config.json` as it is.
+Settings stay on your Mac. You can leave `config.json` alone.
 
-For the full guide and troubleshooting tips, switch to the `dev` branch on
-GitHub and open `docs/guide.md`.
+<details>
+<summary><strong>Trouble opening the dashboard?</strong></summary>
+
+In Terminal, type `sh` followed by a space, drag **Open FRCE Dashboard.command**
+into the window, and press **Return**. This also shows any startup errors.
+For more help, open `docs/guide.md` on the `dev` branch.
+
+</details>
