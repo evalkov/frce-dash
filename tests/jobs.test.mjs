@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {allocationLabel, deviceLabels, jobOverview, jobRows, readingStatus, runtime,queueTiming,queueReason,renderJobs} from '../web/jobs.js';
+import {allocationLabel, deviceLabels, folderLabel, jobOverview, jobRows, readingStatus, runtime,queueTiming,queueReason,renderJobs} from '../web/jobs.js';
 import {computeSummary, modelAvailability} from '../web/compute.js';
 
 const active={id:8,state:'RUNNING',cpus:6,gpus:2,gpu_types:{v100:2},nodes:'node8',
@@ -107,6 +107,51 @@ function withDocument(run) {
 }
 function descendants(node){return [node,...node.children.flatMap(descendants)];}
 
+test('short job folder labels retain context without changing the source path',()=>{
+  assert.equal(folderLabel({}), '');
+  assert.equal(folderLabel({folder:'/'}), '/');
+  assert.equal(folderLabel({folder:'/work/project/resolution-test/'}),'resolution-test');
+  assert.equal(folderLabel({folder:'/data/results/J144'}),'results/J144');
+  const output={folder:'/data/group/experiment/subrun-29',folder_source:'output'};
+  assert.equal(folderLabel(output),'experiment/subrun-29');
+  assert.equal(output.folder,'/data/group/experiment/subrun-29');
+});
+
+test('filter counts follow the account and omit incomplete totals, preserving saved summaries',()=>withDocument(()=>{
+  const owner={...group,account:'demo'};
+  const member={name:'team',label:'Team account',jobs:{...group,account:'team',rows:[active]}};
+  const status={account:'demo',sections:{compute:{data:{own:owner,checks:{}}}}};
+  const render=(filter='all',selected=null)=>descendants(renderJobs(status,{jobs:filter},()=>{},{rows:[member]},selected,null));
+  const counts=nodes=>nodes.filter(n=>n.className==='job-filter-count').map(n=>n.textContent);
+  assert.deepEqual(counts(render()),['3','2','1']);
+  assert.deepEqual(counts(render('pending')),['3','2','1']);
+  assert(!render('pending').some(n=>n.id==='jobs-member-team'));
+  assert.deepEqual(counts(render('all',member)),['1','1','0']);
+  assert(!render('all',member).some(n=>n.id==='jobs-personal'));
+  const noMatches=render('pending',member);
+  assert(noMatches.some(n=>n.id==='jobs-member-team-stamp'));
+  assert(noMatches.some(n=>n.textContent==='No pending jobs.'));
+  member.jobs=null;
+  assert.deepEqual(counts(render()),[]);
+  assert(render().some(n=>n.textContent.includes('Other member queues are unavailable')));
+  member.jobs={...group,rows:null};
+  assert.deepEqual(counts(render()),[]);
+  assert(render().some(n=>n.textContent.includes('1 active · 1 pending. Job details unavailable')));
+  member.jobs={...group,rows:[],running_records:0,pending_records:0};
+  assert.deepEqual(counts(render('all',member)),['0','0','0']);
+  assert(render('all',member).some(n=>n.textContent==='No active or pending jobs.'));
+}));
+
+test('separate ranges of a pending job array have independent disclosures',()=>withDocument(()=>{
+  const rows=['1-10%2','12,15-17'].map(array_task_string=>({...pending,array_job_id:7,array_task_string}));
+  const own={account:'demo',rows,running_records:0,pending_records:2};
+  const status={account:'demo',sections:{compute:{data:{own,checks:{}}}}};
+  const nodes=descendants(renderJobs(status,{jobs:'pending'},()=>{},{rows:[]},null,null));
+  assert.deepEqual(nodes.filter(n=>n.className==='job-number').map(n=>n.textContent),['#7_1-10%2','#7_12,15-17']);
+  const ids=nodes.map(n=>n.id).filter(Boolean);
+  assert.equal(new Set(ids).size,ids.length);
+}));
+
 test('pending rows use each account source time and show only verified request fields',()=>withDocument(()=>{
   const observed=1797445363, at=offset=>new Date((observed+offset)*1000).toISOString();
   const queued={...pending,name:'Queued fixture',reason:'Resources',submit_time:observed-3600,eligible_time:observed-600,
@@ -124,8 +169,7 @@ test('pending rows use each account source time and show only verified request f
     assert.equal(byId(`job-${group}-${id}-main-eligible`).attributes['data-seconds'],String(600+offset));
     assert.equal(byId(`job-${group}-${id}-main-queue`).attributes['data-observed-at'],at(offset));
   }
-  assert.match(root.textContent,/480.0 GiB RAM requested/);
-  assert.match(root.textContent,/2 nodes requested/);
+  assert.match(root.textContent,/Requested\s*2 nodes · 480.0 GiB RAM/);
   assert.match(root.textContent,/Resources/);
   assert.match(root.textContent,/requested resources to be available together/);
   delete status.sections.compute.data.checks.jobs;

@@ -7,7 +7,7 @@
 main > .panel[hidden], #settings [hidden], .masthead a[hidden] {display:none;}
 :root[data-density=compact] .panel {margin-bottom:12px;--radius:10px;}
 :root[data-density=compact] :is(.panel-heading,.job-controls,.metric) {padding-block:11px;}
-:root[data-density=compact] :is(.job-row,.panel td,#lab-table tbody th button) {padding-block:5px;}
+:root[data-density=compact] :is(.panel td,#lab-table tbody th button) {padding-block:5px;}
 :root[data-density=compact] :is(.panel-content,.lab-foot) {padding-bottom:12px;}
 :root[data-density=compact] .overview {margin-bottom:14px;}
 :root[data-density=compact] .metric {gap:3px;}

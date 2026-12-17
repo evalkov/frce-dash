@@ -390,19 +390,22 @@ Service jobs without a lab path are omitted and counted separately. Other
 members with jobs appear below these lists. Each queue check and the node
 inventory retain their own observation times.
 
-- Use **Active** or **Pending** to filter the lists. The account totals
-  always show allocated resources. Pending rows show the request and the
-  reason Slurm gives for waiting. Slurm can group pending array tasks.
-- Running rows show the job name, ID, partition, time since the recorded
-  start, CPUs, GPU model, node and assigned GPU indices. Device numbers are
-  local to a node. A missing or inconsistent assignment stays unverified.
-- Copy the full folder path with the button beside it. Personal jobs show
-  the Slurm working directory. CryoSPARC often launches from its master
-  directory, so the dashboard prefers the job's output folder, then its
-  error log folder, then its working directory. Expand the folder label
-  for a different launch directory. These paths come from Slurm. The
-  dashboard does not inspect running processes or scan the filesystem to
-  find them.
+- Choose an account, then **All jobs**, **Active** or **Pending**. Counts
+  follow your selection and disappear if a queue is unavailable. Slurm
+  can group several array tasks into one row. Select an account heading
+  to collapse its jobs.
+- **Elapsed** shows time since a running job started or a pending job was
+  submitted, as of the last queue check. Account totals include only
+  allocated resources. GPU numbers are local to each node.
+- Select a job or press **Enter** on its row to see the partition and
+  full folder path. Pending jobs also show the resource request, why the
+  job is waiting and when it became eligible, if known. **Compare waits**
+  opens similar requests in the planner.
+- The copy button copies the full path, even when the row shows only the
+  folder name. Personal jobs use the Slurm working directory. For
+  CryoSPARC, the dashboard uses the output folder, then the error log
+  folder, then the working directory. Expand the row to see a separate
+  launch directory. All paths come from Slurm.
 
 **CPU & GPU availability** starts with the `norm` and `gpu` partitions.
 The overview counts each node once even when partition rows overlap.

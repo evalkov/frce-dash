@@ -836,15 +836,18 @@ try {
     assert.equal(await bothJobPanelsVisible(),true,'Personal and service jobs must both be exposed without opening a disclosure');
     let personal=await jobText('#jobs-personal'), cryosparc=await jobText('#jobs-cryosparc');
     assert(personal.includes(unsafeJobName),'Remote job names must remain literal text');
-    assert(personal.includes('/home/fixture/personal-run'),'Personal working folders must be visible');
+    assert(personal.includes('personal-run') && !personal.includes('/home/fixture/'),'The preview shows the folder name');
+    assert.equal(await evaluate("document.querySelectorAll('#jobs-content .job-details[open]').length"),0);
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('#jobs-panel .job-filter-count')].map(e=>e.textContent)"),['4','2','2']);
     assert.match(personal,/cn001/);
     assert.match(personal,/V100/i);
     assert.match(personal,/GPU\s*3\b/i);
     assert.match(personal,/Pending/i);
-    assert.match(personal,/Requested/i);
+    assert.match(personal,/4 CPUs requested/i);
     assert.match(personal,/Resources/);
     assert(cryosparc.includes('example-run/J17'));
-    assert(cryosparc.includes(unsafeJobPath),'Output-derived paths must remain literal text');
+    assert.equal(await evaluate("document.querySelector('#job-cryosparc-201-main-details .job-path').textContent"),unsafeJobPath,
+      'Output-derived paths must remain literal text');
     assert.match(cryosparc,/cn002/);
     assert.match(cryosparc,/A100/i);
     assert.equal(await evaluate("document.querySelectorAll('#jobs-content img, #jobs-content [onerror]').length"),0);
@@ -852,6 +855,36 @@ try {
     assert.equal(await evaluate("['gpu-model','partition-picker','node-inventory'].every(id=>document.getElementById('compute-panel').contains(document.getElementById(id)))"),true,
       'Availability controls remain in their own panel');
     assert.equal(await evaluate("document.querySelectorAll('#jobs-content .job-copy').length>0"),true,'Measured job folders have copy controls');
+    // Intercept copying in the fixture so these checks never touch the system clipboard.
+    await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.fixtureCopy=value;}}}) && true");
+    await click('#job-cryosparc-200-main-copy');
+    assert.equal(await evaluate("window.fixtureCopy"),rootPath+'/projects/example-run/J17');
+    assert.equal(await evaluate("document.getElementById('job-cryosparc-200-main-details').open"),false);
+    await evaluate("navigator.clipboard.writeText=async()=>{throw new Error('Clipboard unavailable')};true");
+    await click('#job-cryosparc-200-main-copy');
+    await until("document.getElementById('job-cryosparc-200-main-details').open");
+    assert.equal(await evaluate('window.getSelection().toString()'),rootPath+'/projects/example-run/J17');
+    await evaluate("delete navigator.clipboard");
+    await click('#job-cryosparc-200-main-toggle');
+    await evaluate("document.getElementById('job-personal-100-main-toggle').focus()");
+    await key('Enter');
+    await until("document.getElementById('job-personal-100-main-details').open");
+    assert((await jobText('#jobs-personal')).includes('/home/fixture/personal-run'),'Expanding exposes the complete working path');
+    await key('Enter');
+    await click('#jobs-personal-toggle');
+    await until("document.querySelector('#jobs-personal-list').hidden");
+    assert.equal(await evaluate("document.getElementById('jobs-personal-toggle').getAttribute('aria-expanded')"),'false');
+    assert((await jobText('#jobs-cryosparc')).includes('CryoSPARC refinement'));
+    await click('#job-cryosparc-201-main-toggle');
+    const queued=fixture.sections.compute.data.cryosparc.rows[1];
+    queued.reason='JobArrayTaskLimit';
+    await click('#refresh');
+    await until("document.querySelector('#job-cryosparc-201-main-toggle').innerText.includes('Array limit')");
+    assert.equal(await evaluate("document.getElementById('jobs-personal-list').hidden"),true);
+    assert.equal(await evaluate("document.getElementById('job-cryosparc-201-main-details').open"),true);
+    assert((await jobText('#jobs-cryosparc')).includes('JobArrayTaskLimit'));
+    await click('#job-cryosparc-201-main-toggle');
+    await click('#jobs-personal-toggle');
     const toggle='#jobs-cryosparc .job-row:first-child summary';
     await click(toggle);
     await until("document.querySelector('#jobs-cryosparc').innerText.includes('/home/fixture-cryosparc')");
@@ -1403,7 +1436,8 @@ try {
       assert.equal(await evaluate("document.getElementById('job-personal-101-main-submitted').dataset.seconds"),'2400');
       assert.equal(await evaluate("document.getElementById('job-personal-101-main-eligible').dataset.seconds"),'1200');
       assert.match(await evaluate("document.getElementById('job-cryosparc-201-main-eligible').textContent"),/not established/i);
-      assert.match(await evaluate("document.getElementById('jobs-personal').textContent"),/64.0 GiB RAM requested/);
+      await click('#job-personal-101-main-toggle');
+      assert.match(await evaluate("document.getElementById('jobs-personal').innerText"),/64.0 GiB RAM/);
       await click('#job-personal-101-main-compare');
       await until("document.getElementById('queue-gpus')?.value==='2'");
       assert.deepEqual(await evaluate("['account','partition','model','gpus'].map(k=>document.getElementById('queue-'+k).value)"),['','gpu','a100','2']);

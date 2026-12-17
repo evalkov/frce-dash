@@ -72,7 +72,7 @@ function render(resetAccount=false) {
   }
   const member=model.rows.find(r=>r.name===view.focus);
   if(!member) view.focus='';
-  const select=name=>{view.personal=false;view.focus=name;view.jobs='all';render(true);};
+  const select=name=>{view.personal=false;view.focus=name;view.jobs='all';view.collapsedJobs?.clear();render(true);};
   const needsRoster=model.rows.some(row=>!row.owner && !row.service);
   const jobs = needsRoster && !status.sections.compute.data?.lab ? null : jobOverview(status.sections.compute.data,status);
   const {pool, own} = poolSummary(status);
