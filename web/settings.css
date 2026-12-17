@@ -70,6 +70,8 @@ body:has(#settings[open]) {overflow:hidden;}
 .login-card {flex-wrap:wrap;overflow-wrap:anywhere;}
 #settings-content .login-card .help {margin:2px 0 0;font-size:12px;}
 .login-card strong {font-size:16px;}
+.bookmark-card {margin:10px 0 6px;}
+.bookmark-card code {display:block;margin-top:4px;color:var(--muted);font-size:13px;}
 .settings-links {flex-wrap:wrap;}
 .profile-paths {display:grid;grid-template-columns:auto minmax(0,1fr);font-size:13px;gap:10px 16px;}
 .profile-paths dt {color:var(--muted);}

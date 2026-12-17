@@ -15,8 +15,8 @@ You need an FRCE account and [Python 3.11 or newer](https://www.python.org/downl
 No Git or extra Python packages required.
 
 1. Connect to the [NIH network or VPN](https://ncifrederick.cancer.gov/staff/FRCE/Documentation/UsageGuides/ConnectingFRCE).
-2. Choose **Code → Download ZIP** on GitHub. Unzip the download.
-3. Double-click **Open FRCE Dashboard.command**. Use the same file next time.
+2. Choose **Code → Download ZIP** on GitHub. Unzip it and move the folder somewhere permanent, like your home folder.
+3. Double-click **Open FRCE Dashboard.command**. Use it again after a break, or [set up a bookmark](#open-from-a-bookmark-optional).
 
 The dashboard signs in to `frce` and `frce-xfer` over SSH. Both connections
 need to work without a password prompt.
@@ -94,6 +94,18 @@ For the folder map, enter your **BeeGFS folder** (for example,
 `/mnt/beegfs/your-lab`). If your group shares a CryoSPARC account, add it here too.
 
 To use the defaults, click **Continue** twice, then **Open dashboard**.
+
+### Open from a bookmark (optional)
+
+1. Click the gear in the top bar and choose **Monitoring → Enable bookmark**.
+2. Press **Command-D** to bookmark `http://127.0.0.1:8765/` in your browser.
+
+After 15 minutes of inactivity, the dashboard goes to sleep. Opening the
+bookmark wakes it up, even after you restart your Mac and sign back in.
+This adds a macOS login item without adding any background checks on FRCE.
+
+Keep the dashboard folder in place. Before moving or deleting it, choose
+**Settings → Monitoring → Disable bookmark** to remove the login item.
 
 ## Jobs and GPUs
 

@@ -9,6 +9,7 @@ import sys
 import time
 import webbrowser
 
+from . import bookmark
 from .settings import Profiles
 from .service import APP_ID, project_build
 
@@ -18,9 +19,9 @@ CACHE_DIR = (Path.home() / 'Library' / 'Caches' / 'FRCE Dashboard' if sys.platfo
              else Path.home() / '.cache' / 'frce-dashboard')
 
 
-def service_identity(port: int) -> dict | None:
+def service_identity(port: int, *, timeout: float = 0.5) -> dict | None:
     # A small direct request has an absolute deadline and cannot follow redirects.
-    deadline = time.monotonic() + 0.5
+    deadline = time.monotonic() + timeout
     try:
         with socket.create_connection(('127.0.0.1', port), timeout=0.5) as connection:
             connection.sendall(f'GET /api/identity HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n'.encode())
@@ -51,10 +52,14 @@ def service_identity(port: int) -> dict | None:
     return {'other_service': True}
 
 
-def find_service(config_id: str, build_id: str, first_port: int) -> tuple[str | None, int | None]:
+def find_service(config_id: str, build_id: str, first_port: int, *,
+                 wait_for_bookmark: bool = False) -> tuple[str | None, int | None]:
     available = None
     for port in range(first_port, min(first_port + 20, 65536)):
-        identity = service_identity(port)
+        # macOS can accept the connection before Python has loaded the saved
+        # dashboard. Keep the short discovery deadline for every other port.
+        identity = (service_identity(port, timeout=6) if wait_for_bookmark and port == first_port
+                    else service_identity(port))
         if identity is None:
             if available is None:
                 available = port
@@ -71,7 +76,9 @@ def ensure_service(config_path: Path, first_port: int = 8765, open_browser: bool
     config_path = config_path.resolve()
     profiles = Profiles(config_path, cache_path or CACHE_DIR/'latest.json')
     config_id, build_id = profiles.launch_id, project_build()
-    url, port = find_service(config_id, build_id, first_port)
+    agent = bookmark.for_installation(profiles, first_port)
+    url, port = find_service(config_id, build_id, first_port,
+                             wait_for_bookmark=bool(agent and agent.status()['enabled']))
     if not url:
         if port is None:
             raise RuntimeError('The dashboard port range is occupied; choose a different --port')
