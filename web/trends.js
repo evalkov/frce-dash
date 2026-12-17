@@ -1,5 +1,5 @@
 import {calendarDates,hasService,profileKey,preferredRange} from './scope.js';
-import {age, bytes, count, dateTime, disclosure, el, empty, table} from './ui.js';
+import {isRecent, age, bytes, count, dateTime, disclosure, el, empty, table} from './ui.js';
 import {signedBytes} from './sunburst.js';
 import {locationSummary,locationDetails,policySource,updateScratchAge} from './storage.js';
 
@@ -85,7 +85,7 @@ export function storageAxis(days) {
 export function trendStamp(section,key,at,online) {
   if(!at) return section?.refreshing ? 'Checking…' : 'No readings';
   const live=online && ['ok','partial'].includes(section?.collection_state) &&
-    section.data?.checks?.[key]?.state==='ok' && Date.now()-Date.parse(at)<=section.cadence_seconds*2000;
+    section.data?.checks?.[key]?.state==='ok' && isRecent(at,section.cadence_seconds);
   return (live ? section.refreshing ? 'Updating' : 'Updated' : 'Cached')+' · '+age(at);
 }
 

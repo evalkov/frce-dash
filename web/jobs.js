@@ -1,6 +1,6 @@
 import {pendingFitRequest} from './fit.js';
 import {hasService,labName} from './scope.js';
-import {el, count, age, dateTime, bytes} from './ui.js';
+import {isRecent, el, count, age, dateTime, bytes} from './ui.js';
 
 export function jobOverview(data,status={}) {
   const groups=[data?.own,...(hasService(status) ? [data?.cryosparc] : []),...(status.personal_only ? [] : data?.lab?.accounts || [])];
@@ -24,7 +24,7 @@ export function readingStatus(section,key,online) {
   const check=section?.data?.checks?.[key];
   const when=check?.last_success_at;
   const fresh=Boolean(online && section.collection_state!=='error' && check?.state==='ok' && when &&
-    Date.now()-Date.parse(when)<=section.cadence_seconds*2000);
+    isRecent(when,section.cadence_seconds));
   const label=when ? (fresh ? 'Checked ' : 'Cached · ')+age(when) :
     section.refreshing ? 'Checking…' : 'Unavailable';
   return {fresh,label,when};

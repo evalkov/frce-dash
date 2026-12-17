@@ -1,5 +1,5 @@
 import {hasService} from './scope.js';
-import {badge, count, el, observedTime} from './ui.js';
+import {isRecent, badge, count, el, observedTime} from './ui.js';
 import {labModel} from './lab.js';
 
 export const failureLabels={
@@ -29,7 +29,7 @@ export function failureSummary(status,range,online,now=Date.now()) {
     }
     measured++;
     cached ||= !online || !['partial','ok'].includes(section.collection_state) ||
-      now-Date.parse(when)>(section.cadence_seconds || 3600)*2000;
+      !isRecent(when,section.cadence_seconds || 3600,now);
     partial ||= section.collection_state==='partial';
     stamps.set(owner ? 'Personal' : 'Lab',when);
     undated+=data.undated || 0;

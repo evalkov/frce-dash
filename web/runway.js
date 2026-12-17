@@ -1,4 +1,4 @@
-import {bytes, el, empty, observedTime, percent} from './ui.js';
+import {isRecent, bytes, el, empty, observedTime, percent} from './ui.js';
 import {storageDates} from './trends.js';
 import {signedBytes} from './sunburst.js';
 
@@ -53,7 +53,7 @@ function forecast(source,history,dates,threshold,now,online,errors) {
   model.days=points.length;
   model.gaps=Boolean(first && dates.indexOf(last.date)-dates.indexOf(first.date)+1>points.length);
   model.measured=dates.map(date=>points.some(d=>d.date===date));
-  const recent=stamp=>Math.abs(now-Date.parse(stamp))<=section.cadence_seconds*2000;
+  const recent=stamp=>isRecent(stamp,section.cadence_seconds,now);
   if(!online || !recent(at) || !['ok','partial'].includes(section.collection_state) ||
      !checks.every(key=>{
        const check=section.data.checks?.[key];

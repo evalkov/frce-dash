@@ -1,5 +1,5 @@
 import {hasService,preferredGpu,profileKey} from './scope.js';
-import {el,bytes,count,dateTime,badge,observedTime} from './ui.js';
+import {isRecent, el,bytes,count,dateTime,badge,observedTime} from './ui.js';
 
 const GIB=1024n**3n;
 export const fitPresets=Object.freeze({
@@ -93,9 +93,7 @@ const integer=value=>typeof value==='number' && Number.isSafeInteger(value) && v
 const cap=value=>integer(value) ? value : null;
 
 function current(check,cadence,online,now) {
-  const elapsed=now-Date.parse(check?.last_success_at);
-  return !!(online && check?.state==='ok' && Number.isFinite(elapsed) && elapsed>=-60000 &&
-    elapsed<=2*(Number(cadence)>0 ? Number(cadence) : 120)*1000);
+  return !!(online && check?.state==='ok' && isRecent(check.last_success_at,Number(cadence)>0 ? cadence : 120,now));
 }
 
 function available(resource) {

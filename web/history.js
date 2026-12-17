@@ -1,5 +1,5 @@
 import {calendarDates,profileKey,preferredRange} from './scope.js';
-import {age, count, dateTime, disclosure, el, empty, table} from './ui.js';
+import {isRecent, age, count, dateTime, disclosure, el, empty, table} from './ui.js';
 
 const shortDate=new Intl.DateTimeFormat(undefined,{timeZone:'UTC',month:'short',day:'numeric'});
 const fullDate=new Intl.DateTimeFormat(undefined,{timeZone:'UTC',year:'numeric',month:'short',day:'numeric'});
@@ -62,7 +62,7 @@ export function historyStamp(section,online) {
   const time=section?.data?.observed_at;
   if(!time) return section?.refreshing ? 'Checking…' : 'History unavailable';
   const cached=!online || !['ok','partial'].includes(section.collection_state) ||
-    Date.now()-Date.parse(time)>section.cadence_seconds*2000;
+    !isRecent(time,section.cadence_seconds);
   const state=cached ? 'Cached' : section.refreshing ? 'Updating' : section.collection_state==='partial' ? 'Partial' : 'Updated';
   return state+' · '+age(time);
 }

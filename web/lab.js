@@ -1,6 +1,6 @@
 import {hasService} from './scope.js';
 import {renderAccountShare} from './accounts.js';
-import {age, bytes, count, el} from './ui.js';
+import {isRecent, age, bytes, count, el} from './ui.js';
 import {historySeries, hours} from './history.js';
 import {signedBytes} from './sunburst.js';
 import {poolSamples, storageDates, storageSeries} from './trends.js';
@@ -246,7 +246,7 @@ export function updateLabAge(status,online) {
     const times=checks ? checks.map(c=>c?.last_success_at) : [section?.data?.observed_at];
     const stamp=times.every(Boolean) && times.sort()[0];
     const cached=!online || !['ok','partial'].includes(section?.collection_state) ||
-      checks?.some(c=>c?.state!=='ok') || Date.now()-Date.parse(stamp)>section?.cadence_seconds*2000;
+      checks?.some(c=>c?.state!=='ok') || !times.every(time=>isRecent(time,section?.cadence_seconds));
     const value=!stamp ? section?.refreshing ? 'checking' : 'unavailable' : (cached ? 'cached · ' : '')+age(stamp);
     return el('span',{class:cached ? 'warning-text' : ''},title+' '+value);
   });

@@ -2,7 +2,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {quotaLabel, healthPresentation, poolCapacityLabel, usageDifference, ownerReconciliation} from '../web/storage.js';
 import {backgroundDue,measurementSummary} from '../web/folders.js';
-import {bytes, percent, sumResource} from '../web/ui.js';
+import {age, ageKey, bytes, fresh, isRecent, percent, sumResource} from '../web/ui.js';
+import {readingStatus} from '../web/jobs.js';
+import {historyStamp} from '../web/history.js';
+
+test('readings tolerate one minute of skew and expire after two polling intervals',()=>{
+  const now=Date.parse('2026-01-01T00:00:00Z');
+  const recent=delta=>isRecent(new Date(now+delta).toISOString(),120,now);
+  assert.equal(recent(60000),true);
+  assert.equal(recent(60001),false);
+  assert.equal(recent(-240000),true);
+  assert.equal(recent(-240001),false);
+  assert.equal(isRecent('unavailable',120,now),false);
+  assert.equal(isRecent(new Date(now).toISOString(),0,now),false);
+});
+
+test('a clock correction cannot label a future snapshot as live',()=>{
+  const later=new Date(Date.now()+86400000).toISOString();
+  const section={collection_state:'ok',cadence_seconds:120,last_success_at:later,
+    data:{observed_at:later,checks:{nodes:{state:'ok',last_success_at:later}}}};
+  assert.equal(fresh(section),false);
+  assert.equal(readingStatus(section,'nodes',true).fresh,false);
+  assert.match(historyStamp(section,true),/^Cached/);
+  assert.match(age(later),/clock/i);
+  const status={sections:{compute:section}};
+  const previous=ageKey(status,true,['compute']);
+  section.data.checks.nodes.last_success_at=new Date().toISOString();
+  assert.notEqual(ageKey(status,true,['compute']),previous);
+});
 
 test('byte formatter preserves unknown and handles values above 2^53', () => {
   assert.equal(bytes(null), '—');

@@ -1,5 +1,5 @@
 import {hasService,labRoot} from './scope.js';
-import {el, bytes, count, percent, badge, empty, muted, table, disclosure, observedTime, dateTime, shortDate, age} from './ui.js';
+import {isRecent, el, bytes, count, percent, badge, empty, muted, table, disclosure, observedTime, dateTime, shortDate, age} from './ui.js';
 import {signedBytes} from './sunburst.js';
 import {share} from './inventory_chart.js';
 import {ACCOUNT_LIMIT,rankedAccounts} from './beegfs.js';
@@ -12,7 +12,7 @@ export function updateUsageAge(section, online) {
     const label=document.getElementById(id), check=checks?.[key];
     if(!label) continue;
     const current=online && section.collection_state!=='error' && check?.state==='ok' &&
-      Date.now()-Date.parse(check.last_success_at)<=2000*section.cadence_seconds;
+      isRecent(check.last_success_at,section.cadence_seconds);
     label.textContent=current || !key ? '' : 'Cached · ';
   }
 }

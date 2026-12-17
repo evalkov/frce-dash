@@ -1,4 +1,4 @@
-import {badge,count,disclosure,el,empty,observedTime} from './ui.js';
+import {isRecent, badge,count,disclosure,el,empty,observedTime} from './ui.js';
 import {profileKey} from './scope.js';
 import {efficiencyReport,workloads} from './efficiency_model.js';
 import {efficiencyNotes,efficiencyReview,amount,percent} from './efficiency_review.js';
@@ -69,7 +69,7 @@ function comparison({lab,rows,workload},{account,members,select}) {
 export function updateEfficiencyAge(status,online) {
   if(!stamp) return;
   const source=status.sections.planning || {};
-  const expired=Date.now()-Date.parse(stamp.when)>(source.cadence_seconds || 3600)*2000;
+  const expired=!isRecent(stamp.when,source.cadence_seconds || 3600);
   const tone=!online ? 'Offline' : !['ok','partial'].includes(source.collection_state) || expired ? 'Cached' : '';
   const target=byId('le-freshness');
   if(target && target.textContent!==tone) {
