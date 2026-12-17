@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {renderStorage,renderPool,renderHealth,renderUsage,setFolderTotal,updateScratchAge} from '../web/storage.js';
+import {locationSummary,locationDetails,policySource,renderPool,renderHealth,renderUsage,setFolderTotal,updateScratchAge} from '../web/storage.js';
 
 class Element {
   constructor(tag,text='') {this.tag=tag;this.text=text;this.children=[];this.style={};}
@@ -26,7 +26,13 @@ function view(t,row,scratch=null) {
   globalThis.document={createElement:tag=>new Element(tag),createTextNode:text=>new Element('#text',text)};
   t.after(()=>{delete globalThis.document;delete globalThis.Node;});
   const data=row ? {locations:[row]} : null;
-  const result=renderStorage({account:'alice',scratch,sections:{filesystems:{data}}});
+  const snapshot={account:'alice',scratch,sections:{filesystems:{data}}};
+  const result=new Element('section');
+  if(row) {
+    const {accessNote,usage,capacity}=locationSummary(snapshot,row);
+    result.append(accessNote,usage,capacity);
+  }
+  result.append(locationDetails(snapshot,row),policySource());
   document.getElementById=id=>result.byId(id);
   return result;
 }
@@ -42,22 +48,23 @@ const scratch={...home,id:'scratch',path:'/scratch/cluster_scratch/alice',label:
 const reading={account:'alice',owner_uid:731,path:scratch.path,bytes:'214870000000',owned_bytes:'47260000000',
   entries:27,gaps:0,job_id:'12345',node:'compute09',observed_at:new Date(Date.now()-120000).toISOString()};
 
-test('storage rows keep access, copy and available space visible and put host details one link away',t=>{
+test('location summary shows access and available space, with path and mount in the selected details',t=>{
   const content=view(t,{...home,available_bytes:gib(46),reserved_bytes:gib(10),writable:false,searchable:true,readable:true});
-  const table=content.find('table');
-  assert.equal(table.find('tbody').find('tr').children.length,4);
-  assert.equal(table.byId('copy-home').textContent,'Copy path');
-  assert.match(table.textContent,/Read only/i);
-  assert.match(table.textContent,/46\.0 GiB available/);
-  assert.match(table.textContent,/10\.0 GiB reserved/);
-  assert.doesNotMatch(table.textContent,/nfs\.example|traverse/i);
+  assert.equal(content.byId('copy-home').textContent,'Copy path');
+  assert.match(content.byClass('storage-access').textContent,/Read only/i);
+  assert.match(content.byClass('storage-available').textContent,/46\.0 GiB/);
+  assert.match(content.textContent,/10\.0 GiB reserved/);
+  assert.doesNotMatch(content.byClass('storage-info').textContent,/nfs\.example|traverse/i);
   assert.match(content.byId('location-home').textContent,/nfs\.example/);
-  assert.equal(table.find('a').href,'#location-home-summary');
-  const meter=table.byClass('capacity-meter');
+  const meter=content.byClass('capacity-meter');
   assert.equal(meter.children.length,1);
   assert.equal(meter.children[0].className,'segment allocated');
-  assert.equal(meter.children[0].style.width,'78.125%');
+  assert.equal(meter.children[0].style.width,'78.125%','Bar represents the used share');
+  assert.match(content.byClass('storage-used').textContent,/78%/);
   assert.match(meter['aria-label'],/200\.0 GiB used.*46\.0 GiB available.*10\.0 GiB reserved/);
+  const missing=view(t,{...home,available_bytes:null});
+  assert.match(missing.byClass('capacity-meter')['aria-label'],/Available space unknown/);
+  assert.equal(missing.byClass('storage-available').textContent,'Unknown');
   assert.equal(view(t,{...home,used_bytes:null}).byClass('capacity-meter'),undefined);
 });
 
@@ -209,15 +216,15 @@ test('profiles without a service account omit service quota placeholders',t=>{
 
 test('daily scratch shows decimal owned usage against the default, distinct from the shared export',t=>{
   const content=view(t,scratch,{reading});
-  const table=content.find('table');
-  assert.match(table.textContent,/50\.0 TiB available/);
-  assert.match(table.textContent,/Shared export/);
-  assert.equal(table.byId('scratch-owned').textContent,'47.26 GB');
-  assert.equal(table.byId('scratch-percent').textContent,'0.95%');
-  assert.equal(table.byId('scratch-remaining').textContent,'≈4.95 TB left');
-  assert.match(table.byId('scratch-estimate').textContent,/this folder/i);
-  assert.match(table.byId('scratch-estimate-stamp').textContent,/2m ago/);
-  assert.doesNotMatch(table.textContent,/hard limit|remaining unknown/i);
+  const summary=content.byClass('storage-info');
+  assert.match(content.byClass('storage-available').textContent,/50\.0 TiB/);
+  assert.match(summary.textContent,/Shared export/);
+  assert.equal(summary.byId('scratch-owned').textContent,'47.26 GB');
+  assert.equal(summary.byId('scratch-percent').textContent,'0.95%');
+  assert.equal(summary.byId('scratch-remaining').textContent,'≈4.95 TB left');
+  assert.match(summary.byId('scratch-estimate').textContent,/this folder/i);
+  assert.match(summary.byId('scratch-estimate-stamp').textContent,/2m ago/);
+  assert.doesNotMatch(summary.textContent,/hard limit|remaining unknown/i);
   const details=content.byId('location-scratch').byId('scratch-measurement');
   assert.match(details.textContent,/214\.87 GB/);
   assert.match(details.textContent,/12345.*compute09/);
@@ -282,53 +289,55 @@ test('scratch age tracks stale, offline, running and failed checks without disca
 });
 
 test('home directory counters remain independent of the published home policy',t=>{
-  const table=view(t,home).find('table').textContent;
-  assert.match(table,/Home directory/i);
-  assert.match(table,/256\.0 GiB total/);
-  assert.match(table,/56\.0 GiB available/);
-  assert.match(table,/256 GB/);
-  assert.match(table,/cannot be expanded/i);
-  assert.match(table,/snapshots.{0,20}30 days/i);
-  const changed=view(t,{...home,total_bytes:gib(512)}).find('table').textContent;
+  const row=view(t,home);
+  const info=row.byClass('storage-info').textContent;
+  assert.match(info,/Home directory/i);
+  assert.match(info,/256\.0 GiB total/);
+  assert.match(row.byClass('storage-available').textContent,/56\.0 GiB/);
+  assert.match(info,/256 GB/);
+  assert.match(info,/cannot be expanded/i);
+  assert.match(info,/snapshots.{0,20}30 days/i);
+  const changed=view(t,{...home,total_bytes:gib(512)}).byClass('storage-info').textContent;
   assert.match(changed,/512\.0 GiB total/);
   assert.doesNotMatch(changed,/256\.0 GiB/);
   for(const change of [{account:'other'},{backend:'nfs.example:/different'},{resolved_path:'/home/shared'}]) {
-    assert.doesNotMatch(view(t,{...home,...change}).find('table').textContent,/Home directory/i);
+    assert.doesNotMatch(view(t,{...home,...change}).textContent,/Home directory/i);
   }
 });
 
 test('shared scratch default never becomes measured usage or quota headroom',t=>{
-  const table=view(t,scratch).find('table').textContent;
-  assert.match(table,/Shared export/);
-  assert.match(table,/50\.0 TiB available/);
-  assert.match(table,/5 TB per user/);
-  assert.match(table,/default/i);
-  assert.match(table,/no data protection/i);
-  assert.match(table,/personal space remaining unknown/i);
-  assert.doesNotMatch(table,/5 TiB|quota headroom/i);
+  const row=view(t,scratch);
+  const info=row.byClass('storage-info').textContent;
+  assert.match(info,/Shared export/);
+  assert.match(row.byClass('storage-available').textContent,/50\.0 TiB/);
+  assert.match(info,/5 TB per user/);
+  assert.match(info,/default/i);
+  assert.match(info,/no data protection/i);
+  assert.match(info,/personal space remaining unknown/i);
+  assert.doesNotMatch(info,/5 TiB|quota headroom/i);
   const quota={state:'finite',used_bytes:gib(20),hard_bytes:gib(20),headroom_bytes:'0'};
-  const measured=view(t,{...scratch,quota}).find('table').textContent;
+  const measured=view(t,{...scratch,quota}).byClass('storage-info').textContent;
   assert.match(measured,/0 B/);
   assert.match(measured,/20\.0 GiB/);
   assert.doesNotMatch(measured,/remaining unknown/i);
-  const soft=view(t,{...scratch,quota:{state:'finite',soft_bytes:gib(12)}}).find('table').textContent;
+  const soft=view(t,{...scratch,quota:{state:'finite',soft_bytes:gib(12)}}).byClass('storage-info').textContent;
   assert.match(soft,/12\.0 GiB/);
   assert.doesNotMatch(soft,/hard quota headroom/i);
-  const legacy=view(t,{...scratch,quota:{state:'finite',headroom_bytes:'0'}}).find('table').textContent;
+  const legacy=view(t,{...scratch,quota:{state:'finite',headroom_bytes:'0'}}).byClass('storage-info').textContent;
   assert.match(legacy,/0 B to hard limit/);
   assert.doesNotMatch(legacy,/file limit/i);
 });
 
 test('node-local, BeeGFS and network shares retain their own scopes',t=>{
-  const local=view(t,{...home,id:'local',path:'/tmp',filesystem_type:'xfs',host:'transfer'}).find('table');
+  const local=view(t,{...home,id:'local',path:'/tmp',filesystem_type:'xfs',host:'transfer'});
   assert.match(local.textContent,/\/tmp/);
   assert.match(local.textContent,/no quota beyond disk capacity/i);
   assert.match(local.textContent,/no data protection/i);
   assert.match(local.textContent,/transfer/);
-  const pool=view(t,{...home,id:'beegfs',filesystem_type:'beegfs',quota:{state:'pool_quotas'}}).find('table');
+  const pool=view(t,{...home,id:'beegfs',filesystem_type:'beegfs',quota:{state:'pool_quotas'}});
   assert.equal(pool.find('a').href,'#pool-panel');
   assert.match(pool.textContent,/all pools/i);
-  const lab=view(t,{...home,id:'example-network',path:'/mnt/work/lab',quota:{state:'unlimited',used_bytes:'0'}}).find('table');
+  const lab=view(t,{...home,id:'example-network',path:'/mnt/work/lab',quota:{state:'unlimited',used_bytes:'0'}});
   assert.match(lab.textContent,/Shared export/);
   assert.match(lab.textContent,/No finite quota reported/);
   assert.doesNotMatch(lab.textContent,/5 TB|256 GB/);

@@ -99,13 +99,13 @@ the website or running additional cluster commands.
 
 ### Daily personal scratch estimate
 
-In **Storage across FRCE → Shared scratch**, the capacity column covers
-the entire export. The personal estimate uses the allocated blocks owned by
+In **Storage across FRCE → Shared scratch**, the **Used** and **Available**
+columns cover the entire export. The personal estimate uses the allocated blocks owned by
 your UID under `/scratch/cluster_scratch/<account>`. The dashboard subtracts
 that number from FRCE's published 5 TB default, using decimal TB for this
 estimate. A quota returned by the server takes priority.
 
-Expand **Paths, mounts and permissions → Shared scratch**
+Choose **Measurement details** under the estimate
 for the total readable size across owners, coverage gaps, timestamp and
 Slurm job. The scan stays on the same filesystem, counts hard links once
 and skips symlink targets. Files owned elsewhere, unreadable contents and
@@ -322,7 +322,7 @@ need a path inside the configured BeeGFS folder.
 
 Use **Profile & lab → Former members** to add a former login and its
 verified numeric UID. These entries contribute to storage only. You can
-review them in **Storage history → Former members**. The dashboard omits
+review them in **Storage across FRCE → Former members**. The dashboard omits
 ambiguous identities.
 
 ## Cluster usage by user
@@ -414,11 +414,21 @@ coverage and the comparison with Slurm summary reports.
 
 ## Storage history
 
-Select a location to see used space and its change from the first to the
-last reading in the selected window. The default **7 days** view shows the
-last reading each day. **30 days** and **3 months** extend the daily view.
-**24 hours** shows the current hour and the preceding 23 hours. Times are
-Eastern. The current hour and current day are partial.
+In **Storage across FRCE**, select a pool or location to see its usage
+chart. **Used** and **Available** show the latest capacity check.
+**Net change** shows how much used space grew or shrank between the first and
+last readings in the selected range. Select a location to copy its path,
+check its quota or expand **Mount & permissions**. The transfer host's
+local disk has a capacity reading only.
+
+The panel moves as one section in **Settings → Dashboard**. You can hide
+**Capacity & access** or **Usage history** independently.
+
+The default **7 days** view, **30 days** and **3 months** show the last
+reading each day. If just one day has readings, the chart shows that day
+by hour when the hourly records cover it fully. **24 hours** shows the
+current hour and the preceding 23 hours. Times are Eastern. The current
+hour and current day are partial.
 
 - For BeeGFS Pool 1 and Pool 2, choose **Lab accounts**, an individual,
   CryoSPARC or **Lab group · GID**. The group can overlap individual

@@ -8,7 +8,7 @@ import {renderHistory, updateHistoryAge} from './history.js';
 import {renderLabEfficiency,updateEfficiencyAge} from './lab_efficiency.js';
 import {renderTrends, updateTrendsAge} from './trends.js';
 import {labModel, chartHistory, accountPicker, renderLab, updateLabAge} from './lab.js';
-import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, updateUsageAge, updateScratchAge} from './storage.js';
+import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderHealth, renderUsage, updateUsageAge, updateScratchAge} from './storage.js';
 import {startFolders, setFolderScope} from './folders.js';
 import {syncInventory} from './inventory.js';
 import {initPoolScan} from './pool_scan.js';
@@ -36,6 +36,10 @@ function storageHash(hash) {
 window.addEventListener('hashchange',()=>{
   const target=storageHash(location.hash);
   if(target!==location.hash) location.replace(target);
+  if(target==='#trends-panel' && status) {
+    if(status.preferences?.hidden?.includes('trends')) render();
+    byId('storage-panel').scrollIntoView();
+  }
 });
 
 function render(resetAccount=false) {
@@ -103,7 +107,6 @@ function render(resetAccount=false) {
   renderTrends(status,model,member,resetAccount===true);
   renderUsage(status);
   byId('pool-content').replaceChildren(renderPool(status));
-  byId('storage-content').replaceChildren(renderStorage(status));
   // Keep the inspected target and table scroll position on unrelated updates.
   const healthKey=JSON.stringify([status.sections.beegfs,status.capacity_thresholds]);
   if(healthSignature!==healthKey) {
@@ -171,7 +174,7 @@ function updateFreshness() {
   }
   byId('pool-stamp').textContent = serviceOnline ? stamp(status.sections.beegfs) : 'Offline · saved readings';
   byId('health-content').classList.toggle('bee-stale',!serviceOnline || !fresh(status.sections.beegfs));
-  byId('storage-stamp').textContent = stamp(status.sections.filesystems);
+  byId('storage-stamp').textContent = serviceOnline ? 'Capacity · '+stamp(status.sections.filesystems) : 'Offline · saved readings';
   document.querySelectorAll('time[data-relative-time]').forEach(node => { node.textContent=age(node.dateTime); });
   updateUsageAge(status.sections.quotas, serviceOnline);
   updateScratchAge(status, serviceOnline);
@@ -309,6 +312,7 @@ if(['#usage-panel','#health-panel','#pool-panel','#account-sunburst','#folders-p
   firstRender.then(()=>{
     const target=storageHash(initialHash);
     const id=target==='#pool1-inventory' ? 'inventory-panel' :
+      target==='#trends-panel' ? 'storage-panel' :
       ['#health-panel','#pool-panel'].includes(target) ? 'usage-panel' : target.slice(1);
     if(!interaction.signal.aborted && location.hash===target) byId(id)?.scrollIntoView();
     interaction.abort();

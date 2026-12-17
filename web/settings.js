@@ -4,7 +4,7 @@ const byId=id=>document.getElementById(id);
 const sections={lab:'Usage by account',jobs:'Jobs',cluster:'Cluster usage by user',
   compute:'CPU & GPU availability',history:'Compute history',efficiency:'Efficiency',planner:'Resource planner',
   trends:'Storage history',usage:'BeeGFS overview',pool:'Capacity & quotas',
-  inventory:'BeeGFS folders',folders:'Pool 1 folder explorer',storage:'Network storage',health:'BeeGFS health'};
+  inventory:'BeeGFS folders',folders:'Pool 1 folder explorer',storage:'Storage across FRCE',health:'BeeGFS health'};
 const pages={layout:'Dashboard',look:'Appearance',defaults:'Defaults',profile:'Profile & lab',
   storage:'Storage',monitor:'Monitoring'};
 const wizard=['profile','storage','defaults'];
@@ -44,13 +44,15 @@ export function applyLayout(prefs) {
   const marker=byId('source-details');
   for(const key of prefs.order || Object.keys(sections)) {
     const panel=byId(key+'-panel');
-    if(!panel || panel.hasAttribute('data-bee-part')) continue;
+    if(!panel?.classList.contains('panel')) continue;
     if(key==='usage') {
       // The overview moves as one section. Older saved visibility choices
       // still apply independently to the three readings inside it.
       const parts=[...panel.querySelectorAll('[data-bee-part]')];
       for(const part of parts) part.hidden=Boolean(prefs.hidden?.includes(part.dataset.beePart));
       panel.hidden=parts.every(part=>part.hidden);
+    } else if(key==='storage') {
+      panel.hidden=Boolean(prefs.hidden?.includes('storage') && prefs.hidden.includes('trends'));
     } else panel.hidden=Boolean(prefs.hidden?.includes(key));
     marker.before(panel);
   }
@@ -149,6 +151,8 @@ export function initSettings(getToken,getStatus) {
           if(!enabled) prefs.hidden.push(key);
         });
         return el('div',{class:'order-row'},
+          name==='storage' ? el('fieldset',{class:'storage-settings'},el('legend',{},sections[name]),
+            toggle('storage','Capacity & access'),toggle('trends','Usage history')) :
           name==='usage' ? el('fieldset',{class:'bee-settings'},el('legend',{},sections[name]),
             toggle('health','Health'),toggle('pool',sections.pool),toggle('usage','Pool 1 accounts')) :
             toggle(name,sections[name]),

@@ -135,27 +135,6 @@
         <p class="help" id="sampling-status" role="status"></p>
       </div>
     </section>
-    <section class="panel" id="trends-panel" aria-labelledby="trends-title">
-      <div class="panel-heading">
-        <div>
-          <h2 id="trends-title">Storage history</h2>
-          <p id="trends-scope" class="help"></p>
-        </div>
-        <div id="trends-controls">
-          <div class="job-options" role="group" aria-label="Storage date range">
-            <button type="button" id="trends-24h" aria-pressed="false">24 hours</button>
-            <button type="button" id="trends-7d" aria-pressed="true">7 days</button>
-            <button type="button" id="trends-30d" aria-pressed="false">30 days</button>
-            <button type="button" id="trends-3m" aria-pressed="false">3 months</button>
-          </div>
-          <span id="trends-stamp" class="source-stamp"></span>
-        </div>
-      </div>
-      <div class="panel-content">
-        <p id="trends-warning" class="warning-text help" role="status"></p>
-        <div id="trends-content"><p class="empty">Reading saved storage measurements…</p></div>
-      </div>
-    </section>
     <section class="panel" id="usage-panel" aria-labelledby="beegfs-title">
       <div class="bee-heading">
         <h2 id="beegfs-title">BeeGFS storage</h2>
@@ -226,7 +205,27 @@
       </div>
       <div id="folders-content" class="panel-content"></div>
     </section>
-    <section class="panel" id="storage-panel" aria-labelledby="storage-title"><div class="panel-heading"><div><h2 id="storage-title">Storage across FRCE</h2></div><span id="storage-stamp" class="source-stamp">Not checked</span></div><div id="storage-content" class="panel-content"><p class="empty">Waiting for filesystem readings.</p></div></section>
+    <section class="panel" id="storage-panel" aria-labelledby="storage-title">
+      <div class="panel-heading">
+        <div>
+          <h2 id="storage-title">Storage across FRCE</h2>
+          <p id="trends-scope" class="help"></p>
+        </div>
+        <div id="trends-controls">
+          <div class="job-options" role="group" aria-label="Storage date range">
+            <button type="button" id="trends-24h" aria-pressed="false">24 hours</button>
+            <button type="button" id="trends-7d" aria-pressed="true">7 days</button>
+            <button type="button" id="trends-30d" aria-pressed="false">30 days</button>
+            <button type="button" id="trends-3m" aria-pressed="false">3 months</button>
+          </div>
+          <span id="storage-stamp" class="source-stamp"></span>
+        </div>
+      </div>
+      <div id="trends-panel" class="panel-content">
+        <p id="trends-warning" class="warning-text help" role="status"></p>
+        <div id="trends-content"><p class="empty">Reading storage locations…</p></div>
+      </div>
+    </section>
     <details class="sources" id="source-details"><summary id="source-details-summary">Collection details & freshness</summary><div id="sources-content"></div></details>
   </main>
   <footer><span>FRCE dashboard</span><span>Read-only · Source timestamps preserved · Folder inventories run separately</span></footer>

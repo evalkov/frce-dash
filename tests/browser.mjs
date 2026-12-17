@@ -527,6 +527,8 @@ try {
   await until("document.querySelector('#show-inventory')");
   assert.equal(await evaluate("document.querySelectorAll('.bee-settings input').length"),3);
   assert.equal(await evaluate("document.querySelector('#move-health-1, #move-pool-1')"),null);
+  assert.equal(await evaluate("document.querySelector('#move-trends-1')"),null);
+  assert.equal(await evaluate("document.querySelectorAll('.storage-settings input').length"),2);
   assert.equal(await evaluate("document.querySelector('#show-folders')"),null,'No empty explorer setting');
   await click('#move-inventory-1');
   assert.equal(await evaluate("document.querySelector('#show-inventory').closest('.order-row').previousElementSibling.querySelector('input').id"),'show-storage');
@@ -691,7 +693,10 @@ try {
   assert.equal(await evaluate("document.querySelector('#overview a.metric').getAttribute('href')"),'#jobs-panel');
   assert.equal(await evaluate("Boolean(document.querySelector('#jobs-panel').compareDocumentPosition(document.querySelector('#compute-panel')) & Node.DOCUMENT_POSITION_FOLLOWING)"),true,
     'Current jobs must precede availability');
-  assert.equal(await evaluate("document.querySelectorAll('#storage-content tbody:first-of-type tr').length >= 5"),true);
+  assert.equal(await evaluate("document.querySelectorAll('main > #trends-panel, main > #storage-panel').length"),1);
+  assert.equal(await evaluate("document.querySelectorAll('#storage-panel #storage-content .storage-source').length >= 5"),true);
+  assert.equal(await evaluate("document.querySelectorAll('#storage-panel #trends-fs-home').length"),1);
+  assert.equal(await evaluate("document.querySelectorAll('#storage-panel .trend-source[aria-pressed=true]').length"),1);
   assert.equal(await evaluate("document.querySelector('#beegfs-health-status').textContent"),'Healthy checks');
   await screenshot('dashboard-desktop');
   await screenshot('dashboard-full',true);
@@ -770,15 +775,19 @@ try {
   assert.equal(await evaluate("document.querySelector('.gpu-ceilings').textContent.includes('L40S 22')"),true);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('#compute-policy tbody tr')[1].cells].map(cell=>cell.textContent)"),
     ['L40S','22','26','22']);
+  await click('#trends-fs-home');
+  assert.match(await evaluate("document.querySelector('#storage-policy-home').textContent"),/256 GB/);
+  await click('#trends-fs-scratch');
+  assert.equal(await evaluate("document.querySelector('#storage-policy-home')"),null);
+  assert.equal(await evaluate("document.querySelector('#storage-panel .storage-path code').textContent"),scratchPath);
   assert.match(await evaluate("document.querySelector('#storage-policy-scratch').textContent"),/5 TB per user/);
   assert.match(await evaluate("document.querySelector('#scratch-owned').textContent"),/40\.00 GB/);
   assert.match(await evaluate("document.querySelector('#scratch-remaining').textContent"),/4\.96 TB/);
   assert.match(await evaluate("document.querySelector('#scratch-estimate').textContent"),/3 coverage gaps/);
   assert.match(await evaluate("document.querySelector('#scratch-measurement').textContent"),/7788/);
   assert.match(await evaluate("document.querySelector('#scratch-measurement').textContent"),/50\.00 GB/);
-  assert.match(await evaluate("document.querySelector('#storage-policy-home').textContent"),/256 GB/);
-  await click('#location-scratch-link');
-  await until("document.querySelector('#location-details[open] #location-scratch[open]')");
+  await click('#location-scratch-summary');
+  await until("document.querySelector('#storage-selection #location-scratch[open]')");
   assert.match(await evaluate("document.querySelector('#location-scratch').innerText"),/Backend.*Mount|Mount.*Backend/s);
   assert.match(await evaluate("document.querySelector('#hardware-inventory-summary').textContent"),/277 published/);
   fixture.sections.policy.data.qos['gpu-current'].gpu_limit=12;
@@ -786,12 +795,17 @@ try {
   await click('#refresh');
   await until("document.querySelector('.gpu-ceilings')?.textContent.includes('L40S 12')");
   assert.match(await evaluate("document.querySelector('#scratch-estimate-stamp').textContent"),/failed/i);
+  assert.equal(await evaluate("document.querySelector('#location-scratch').open"),true);
   assert.match(await evaluate("document.querySelector('#scratch-owned').textContent"),/40\.00 GB/);
   fixture.sections.policy.collection_state='partial';
   scratchRow.quota={state:'finite',hard_bytes:'123456789',headroom_bytes:'20000000'};
   await click('#refresh');
   await until("document.querySelector('#policy-freshness') && !document.querySelector('#gpu-combined')");
   assert.equal(await evaluate("document.querySelector('#scratch-estimate')"),null);
+  await click('#trends-pool-1');
+  await until("document.querySelector('#trends-pool-1[aria-pressed=true]')");
+  assert.equal(await evaluate("document.querySelector('#storage-selection .storage-path')"),null,
+    'Switching back to a pool clears the selected location details');
   fixture=freshFixture(baseline);
   await click('#refresh');
   await until("document.querySelectorAll('.sunburst-sector').length>3");
@@ -1993,7 +2007,8 @@ try {
   await until("document.querySelector('#compute-content').textContent.includes('No Slurm reading')");
   assert.equal(await evaluate("document.querySelector('#gpu-combined')===null"),true);
   assert.match(await evaluate("document.querySelector('#hardware-inventory-summary').textContent"),/incomplete/);
-  assert.match(await evaluate("document.querySelector('#storage-content').textContent"),/5 TB per user/);
+  await click('#trends-fs-scratch');
+  assert.match(await evaluate("document.querySelector('#storage-panel').textContent"),/5 TB per user/);
   assert.match(await evaluate("document.querySelector('#metric-cpus-available .metric-value').textContent"),/—/);
   assert.equal(await evaluate("['jobs-personal','jobs-cryosparc'].every(id=>/unavailable/i.test(document.getElementById(id).textContent))"),true,
     'No compute reading must remain unknown for both accounts');

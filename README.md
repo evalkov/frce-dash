@@ -108,6 +108,8 @@ there too. The dashboard uses the folder to identify your lab’s jobs.
 
 Choose **BeeGFS** to see free space, health checks, and who owns space on
 Pool 1. Choose **Folders** to explore the latest saved scan.
+In **Storage**, select a location to see its usage history, copy its path,
+or check your access.
 
 Open **Folders → Pool 1** and choose **Build Pool 1 map**. Confirm once to
 start a read-only Slurm job. You can close the dashboard while it runs.

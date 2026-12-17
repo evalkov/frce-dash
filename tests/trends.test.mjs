@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {storageDates, storageSeries, storageAxis, trendStamp} from '../web/trends.js';
+import {storageDates, storageSeries, storageAxis, trendStamp, dayDetail} from '../web/trends.js';
 
 const day=(date,used,first=used,count=1)=>({
   date,used_bytes:String(used),first_bytes:String(first),count,
@@ -49,6 +49,24 @@ test('a genuine zero, a single sample and no readings are distinct',()=>{
   assert.equal(storageSeries([day(dates[0],0,200,2)],dates).change,-200n);
 });
 
+test('a single measured day expands to its own hours without filling gaps or changing totals',()=>{
+  const dates=storageDates('7d','2026-12-16T16:00:00Z');
+  const dayRow=day(dates.at(-1),19,10,4);
+  const series=storageSeries([dayRow],dates);
+  const hours=[{...dayRow,date:dayRow.first_at,count:2,observed_at:dayRow.first_at,used_bytes:'12'},
+    {...dayRow,date:dayRow.observed_at,count:2,first_at:dayRow.observed_at,first_bytes:'17'}];
+  const detail=dayDetail(series,hours);
+  assert.equal(detail.change,series.change);
+  assert.equal(detail.points.length,3);
+  assert.equal(detail.points[1],null);
+  assert.equal(detail.last.delta,7n);
+  assert.equal(dayDetail(series,hours.slice(1)),null);
+  assert.equal(dayDetail(series,[hours[0],{...hours[1],count:1}]),null);
+  assert.equal(dayDetail(series,[hours[0],{...hours[1],used_bytes:'20'}]),null);
+  assert.equal(dayDetail(storageSeries([day(dates[0],4),dayRow],dates),hours),null);
+  assert.equal(dayDetail(storageSeries([],dates),hours),null);
+});
+
 test('scale covers all daily extremes and never divides by zero',()=>{
   for(const [low,high] of [[0,0],[1,1],[0,10],[2**50,2**50+1],[99,2000000000000000],[400,490]]) {
     const {y,ticks}=storageAxis([day('2026-12-12',high,low,2)]);
@@ -69,7 +87,7 @@ test('per-source staleness, failed and offline reads are visible',()=>{
 });
 
 
-test('storage preferences and optional ownership controls stay scoped to each profile',async t=>{
+function storageDom(t) {
   class Element {
     constructor(tag,text=''){this.tag=tag;this.text=text;this.children=[];this.id='';this.className='';this.style={};this.classList={toggle(){}};}
     setAttribute(key,value){this[key]=String(value);}
@@ -91,6 +109,11 @@ test('storage preferences and optional ownership controls stay scoped to each pr
   globalThis.Node=Element;
   globalThis.document={activeElement:null,getElementById:key=>root.all.find(n=>n.id===key),
     createElement:tag=>new Element(tag),createTextNode:text=>new Element('#text',text)};
+  return {root,id};
+}
+
+test('storage preferences and optional ownership controls stay scoped to each profile',async t=>{
+  const {id}=storageDom(t);
   const {renderTrends}=await import('../web/trends.js');
   const a={profile_id:'trends-a',service_account:'',preferences:{storage_range:'30d'},sections:{filesystems:{data:{}},quotas:{data:{}}}};
   const model={storageRows:[]};
@@ -104,4 +127,33 @@ test('storage preferences and optional ownership controls stay scoped to each pr
   renderTrends(a,model,null);
   assert.equal(id('7d')['aria-pressed'],'true');
   assert.equal(id('service'),undefined);
+});
+
+test('one location list respects the saved capacity and history visibility choices',async t=>{
+  const {root,id}=storageDom(t);
+  const {renderTrends}=await import('../web/trends.js');
+  const local={id:'local',label:'Local scratch',path:'/tmp',state:'ok',filesystem_type:'xfs',
+    host:'transfer',total_bytes:'1000',used_bytes:'200',available_bytes:'800',readable:true,searchable:true,writable:true};
+  const network={...local,id:'network',label:'Team export',path:'/network',filesystem_type:'nfs'};
+  const sections={filesystems:{data:{locations:[local,network]}},quotas:{data:{}}};
+  const render=hidden=>renderTrends({profile_id:'storage-test',sections,preferences:{hidden}},{storageRows:[]},null);
+  render(['trends']);
+  assert.equal(id('pool-1'),undefined);
+  assert.equal(id('fs-local')['aria-pressed'],'true');
+  assert.match(id('fs-local')['aria-label'],/Writable, 20% used, 800 B available/);
+  assert.equal(id('change'),undefined);
+  assert.equal(document.getElementById('copy-local').textContent,'Copy path');
+  render(['storage']);
+  assert.equal(id('pool-1')['aria-pressed'],'true');
+  assert.equal(id('fs-local'),undefined);
+  assert.equal(document.getElementById('copy-local'),undefined);
+  assert.doesNotMatch(id('fs-network').textContent,/800 B/);
+  render([]);
+  assert.equal(root.all.filter(n=>n.id==='trends-fs-network').length,1);
+  assert.equal(root.all.filter(n=>n.className.includes('capacity-meter')).length,2);
+  assert.match(id('fs-local')['aria-label'],/No history/);
+  assert.match(id('fs-network')['aria-label'],/Needs two readings/);
+  renderTrends({profile_id:'first-check',storage_locations:[{id:'scratch',path:'/scratch',label:'Scratch'}],
+    sections:{filesystems:{data:null},quotas:{data:{}}}}, {storageRows:[]},null);
+  assert.match(id('fs-scratch')['aria-label'],/Usage unknown, Available space unknown, Needs two readings/);
 });
