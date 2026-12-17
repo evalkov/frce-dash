@@ -105,11 +105,12 @@ cd frce-dash
 To explore folder sizes, add your folder under `/mnt/beegfs/` in
 **Profile & lab**. If your lab uses a shared CryoSPARC account, enter it
 there too. The dashboard uses the folder to identify your lab’s jobs.
-For a quick Pool 1 estimate, open **By folder** and click **Scan recent**.
-It checks active folders from the past week and keeps the rest of your saved map.
 
-If you already have a [BeeGFS scan report](docs/guide.md#all-pools-folder-map),
-import it to explore space and file counts across all pools.
+Open **Folders → Pool 1** and choose **Build Pool 1 map**. Confirm once to
+start a read-only Slurm job. You can close the dashboard while it runs.
+Reopen it to explore the sunburst or choose **Update Pool 1** for a fresh scan.
+If you have an [all-pools report](docs/guide.md#all-pools-folder-map),
+import it to switch between both views of the same folder.
 
 ## Settings
 

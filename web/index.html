@@ -168,15 +168,32 @@
     <section class="panel" id="pool-panel" aria-labelledby="pool-title"><div class="panel-heading"><div><h2 id="pool-title">Pool 1 <span class="subtle">/ SSD</span></h2></div><span id="pool-stamp" class="source-stamp">Not checked</span></div><div id="pool-content" class="panel-content"><p class="empty">Waiting for BeeGFS readings.</p></div></section>
     <section class="panel" id="inventory-panel" aria-labelledby="inventory-title" hidden>
       <div class="panel-heading">
-        <div><h2 id="inventory-title">BeeGFS folders <span class="scan-scope">All pools</span></h2>
+        <div class="scan-intro">
+          <div class="scan-heading">
+            <h2 id="inventory-title">BeeGFS folders</h2>
+            <div id="inventory-pools" class="scan-switch" role="group" aria-label="BeeGFS storage pool">
+              <button type="button" id="inventory-pool-all" aria-pressed="true">All pools <span></span></button>
+              <button type="button" id="pool1-inventory" aria-pressed="false">Pool 1 <span></span></button>
+            </div>
+          </div>
           <div id="inventory-stamp" class="help"></div>
         </div>
-        <div class="scan-switch" role="group" aria-label="Size the sunburst by">
-          <button type="button" id="inventory-size" aria-pressed="true">Space</button>
-          <button type="button" id="inventory-files" aria-pressed="false">File count</button>
+        <div class="scan-actions">
+          <div id="inventory-metrics" class="scan-switch" role="group" aria-label="Size the sunburst by">
+            <button type="button" id="inventory-size" aria-pressed="true">Space</button>
+            <button type="button" id="inventory-files" aria-pressed="false">File count</button>
+          </div>
+          <button type="button" id="pool1-update" aria-controls="pool1-confirm" aria-expanded="false" hidden>Update Pool 1</button>
         </div>
       </div>
       <div class="panel-content">
+        <div id="pool1-confirm" hidden>
+          <p>Submit one read-only Slurm job for <code id="pool1-root"></code>? It uses up to 16 CPUs to check file placement. You can close the dashboard while it runs.</p>
+          <button type="button" id="pool1-submit">Start Pool 1 scan</button>
+          <button type="button" id="pool1-dismiss">Cancel</button>
+        </div>
+        <div id="pool1-progress" role="status"></div>
+        <div id="pool1-error" role="alert"></div>
         <div id="inventory-notice" role="status"></div>
         <div id="inventory-content"></div>
       </div>

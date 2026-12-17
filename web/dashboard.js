@@ -11,6 +11,7 @@ import {labModel, chartHistory, accountPicker, renderLab, updateLabAge} from './
 import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, startUsageViews, updateUsageAge, updateScratchAge} from './storage.js';
 import {startFolders, setFolderScope} from './folders.js';
 import {syncInventory} from './inventory.js';
+import {initPoolScan} from './pool_scan.js';
 import {labName, labRoot, hasService, preferredGpu} from './scope.js';
 import {initSettings, applyLayout} from './settings.js';
 
@@ -35,7 +36,7 @@ function render(resetAccount=false) {
   byId('lab-name').textContent=labName(status);
   byId('usage-root').textContent=labRoot(status);
   byId('usage-service').textContent=hasService(status) ? ', including CryoSPARC' : '';
-  if(labRoot(status)) setFolderScope(status);
+  if(labRoot(status) && !status.pool1_scan) setFolderScope(status);
   syncInventory(status);
   byId('lab-efficiency-title').textContent=status.personal_only ? 'My efficiency' : 'Lab efficiency';
   const opened = [...document.querySelectorAll('details[open]')].map(d => d.id);
@@ -268,20 +269,26 @@ initPlanner(async enabled=>{
 });
 const openSettings=initSettings(()=>token,()=>status);
 startUsageViews();
+initPoolScan(async()=>{
+  if(reading) await reading;
+  await readStatus();
+});
 const initialHash=location.hash;
 // Cached panels and the folder controls should work even if the SSH refresh
 // session is still connecting. Fresh installations start only the setup wizard.
 const cached=document.documentElement.hasAttribute('data-setup') ? null :
-  readStatus().then(()=>Promise.all([labRoot(status) && startFolders(),syncInventory(status)])).catch(disconnected);
+  readStatus().then(()=>Promise.all([labRoot(status) && !status.pool1_scan && startFolders(),syncInventory(status)])).catch(disconnected);
 const firstRender=Promise.all([cached,refresh(true,true)]);
-if(['#account-sunburst','#folders-panel','#inventory-panel','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
+if(['#account-sunburst','#folders-panel','#inventory-panel','#pool1-inventory','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
   // The initial readings expand the panels above the browser's fragment target.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {
     window.addEventListener(event,()=>interaction.abort(),{signal:interaction.signal,passive:true});
   }
   firstRender.then(()=>{
-    if(!interaction.signal.aborted && location.hash===initialHash) byId(initialHash==='#account-sunburst' ? 'folders-panel' : initialHash.slice(1)).scrollIntoView();
+    const id=initialHash==='#account-sunburst' ? 'folders-panel' :
+      initialHash==='#pool1-inventory' ? 'inventory-panel' : initialHash.slice(1);
+    if(!interaction.signal.aborted && location.hash===initialHash) byId(id).scrollIntoView();
     interaction.abort();
   });
 }

@@ -17,7 +17,7 @@ from frce_dashboard.server import create_server
 from frce_dashboard.settings import LocalDashboard, Profiles
 from frce_dashboard.slurm import normalize_nodes, normalize_jobs
 from test_beegfs import sample_inputs
-from test_inventory import write_fixture
+from test_inventory import write_fixture, write_pool1_fixture
 
 
 def node(number, model=''):
@@ -54,6 +54,9 @@ class OfflineDashboard(LocalDashboard):
                 write_fixture(Path(folder), config['beegfs_path'])
                 build_inventory(Path(folder), inventory_path(config, dashboard.cache_path),
                                 config['beegfs_path'], '1234')
+                write_pool1_fixture(Path(folder), config['beegfs_path'])
+                build_inventory(Path(folder), inventory_path(config, dashboard.cache_path, '1'),
+                                config['beegfs_path'], '4321', '1')
         return dashboard
 
     def refresh(self, force=False, groups=None):
@@ -96,6 +99,9 @@ def main():
                  scratch='/scratch/cluster_scratch/example_owner', locations=[], beegfs_path=None)
     with tempfile.TemporaryDirectory() as tmp, \
             patch('frce_dashboard.settings.discover_profile', return_value=login), \
+            patch('frce_dashboard.pool_inventory._submit', return_value='7654'), \
+            patch('frce_dashboard.pool_inventory._progress', return_value=dict(
+                job='7654', state='running', checked=12345, matched=567, folders=50, gaps=1)), \
             patch('subprocess.Popen', side_effect=AssertionError('Offline browser test attempted a process')):
         dashboard = OfflineDashboard(Profiles(ROOT/'config.json', Path(tmp)/'latest.json'))
         assert dashboard.profiles.setup

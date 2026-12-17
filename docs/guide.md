@@ -56,8 +56,8 @@ changes SSH credentials, home directory, or personal quotas.
 | Monitoring | Change source intervals and low-space thresholds. Manage the optional Mac scratch schedule or open planner alerts and background sampling. |
 
 **Save changes** reloads the dashboard. The daily scratch control applies
-separately and can start a due measurement. Finish an active folder scan
-before switching to a different lab or account. Changes to display or
+separately and can start a due measurement. A Pool 1 job stays with the
+profile that submitted it. Changes to display or
 refresh frequency preserve existing storage and availability history.
 
 Settings are stored outside the checkout in a private file under
@@ -444,7 +444,7 @@ does not retrieve older data from the cluster. See the
 [storage history checks](verification.md#storage-and-folders) for reproducible
 checks with synthetic readings.
 
-## Quick Pool 1 estimate
+## Pool 1 accounts and folders
 
 For a personal profile, **My account** shows your Pool 1 usage. Add a
 BeeGFS folder in **Profile & lab** to enable the folder map and inventory.
@@ -464,29 +464,53 @@ and UID on both dates contribute to the net change. A dash means there is no
 comparable reading. The comparison favors a week-old reading, then a shorter
 span of at least one hour. The date shown is the actual baseline.
 
-**Saved folder sizes** reads the last published Pool 1 snapshot. Choose a
-level relative to the configured BeeGFS folder. Level 1 lists its direct
-subfolders. Levels 2 and 3 show the next two tiers. Each size includes
-the recorded files at every depth
-below that folder. Levels overlap, so view them separately. Direct files
-above the selected level are included in the mapped total. A partial
-snapshot may omit many folders and files.
+**Pool 1 · Folders** shows the largest top-level folders in the saved map.
+Choose a name to jump into that folder. The folder map counts files your
+login could check under the configured path, regardless of ownership.
+Account readings can include files elsewhere on the pool. The two totals
+overlap, so avoid adding them or assigning the difference to a folder.
 
-The default level is 3. The table ranks the largest positive changes between
-comparable snapshots taken seven to eight days apart. Gaps affecting a
-folder, an unfinished inventory or a missing baseline produce a dash in
-**7-day net**. Until comparable measurements exist, folders are sorted
-by space in recently modified files. **Recent** counts an edited file's full
-allocation for the dates shown. Choose **Largest folders** to see the size
-ranking or select a folder to open its saved map.
+## Pool 1 sunburst
 
-**Sampled directory changes** checks live timestamps across all pools. It
-checks up to 512 immediate entries in your configured folder,
-then samples up to 64 entries per selected recent branch. The sample has
-a two-second time budget and never opens a level-three directory. Creating,
-deleting or renaming entries may update these timestamps. Changes deeper
-in the tree or in unsampled branches can be missed. The sample is independent
-of the saved Pool 1 sizes.
+1. Add your folder under `/mnt/beegfs/` in **Profile & lab**.
+2. Open **Folders → Pool 1**. Choose **Build Pool 1 map** the first time
+   or **Update Pool 1** for a newer reading.
+3. Confirm **Start Pool 1 scan**. The dashboard shows the Slurm job number
+   and files checked. You can close the dashboard and reopen it later.
+   While the page is visible, it checks that job about once a minute and
+   loads the finished report. Your last map stays available during the scan.
+
+Each request submits one CPU job on `norm` with up to 16 workers and a
+24-hour allocation. It checks BeeGFS metadata without reading file contents
+or changing your files. Reports go to your FRCE scratch directory. Opening
+the page, switching pools and pressing **Refresh** never submit a job.
+
+The sunburst shows allocated space for regular files whose storage targets
+all belong to Pool 1. It skips symlinks and files with no allocated space.
+Unreadable entries and uncertain placements appear in **Scan details** as
+gaps. Totals may be low for those branches. Only folders leading to verified
+files appear in this map. A missing reading does not establish zero usage.
+
+**All pools** and **Pool 1** use separate snapshots. Switch between them
+to compare the selected folder by space or file count. Each button shows
+the value for that folder. A dash means the other snapshot lacks a reading.
+Switching then opens the nearest recorded parent. Check the dates before
+comparing, especially if files were moved or changed during a scan.
+
+### From Terminal
+
+Run the first command from the dashboard folder to submit the job. If you
+prefer to import it yourself, use the second command after it finishes.
+
+```sh
+python3 -m frce_dashboard scan-pool1
+python3 -m frce_dashboard import-scan --pool 1 --job-id JOB_ID
+```
+
+Replace `JOB_ID` with the number printed by the first command. The importer
+reads `pool1_results_JOB_ID/` under
+`/scratch/cluster_scratch/$USER/beegfs_scan/`. It checks the job, folder,
+target information and totals before replacing the local Pool 1 map.
 
 ## All-pools folder map
 
@@ -505,7 +529,7 @@ over your configured compute connection. It expects the 1 GiB report format.
 It verifies the root and totals before replacing the private index in the
 dashboard cache on your Mac. A failed import keeps the previous snapshot.
 
-Open **Folders** in the top navigation. Choose **Space** or **File count**.
+Open **Folders → All pools**. Choose **Space** or **File count**.
 Click a slice or row to zoom in, the center to go up, or a folder in the
 path to jump back. The chart shows up to three rings at a time. You can
 continue through every level that the scan reached.
@@ -518,158 +542,11 @@ continue through every level that the scan reached.
 
 Search by folder name or select **Over 1 GiB** to narrow the list. The
 sunburst keeps the whole selection in view. **Scan details** shows any
-coverage gaps. Hard links are counted once per link. The report combines
-all storage pools and cannot identify an individual file’s pool.
+coverage gaps. Hard links are counted once per link. This report combines
+all storage pools. Use the separate Pool 1 scan for file placement.
 
 The date in the header is the scan time on FRCE. Refreshing the dashboard
 does not start a scan. Import a newer job to replace the map.
-
-## Pool 1 sunburst
-
-The **Pool 1 explorer** opens **By account** for a personal profile with
-no folder. Each slice shows one
-account's share. Refresh updates the readings without starting a folder scan.
-**By folder** shows saved sizes under the folder you configured. The difference
-between the two totals cannot be assigned to a particular folder. Quotas
-include files elsewhere, and the map may have gaps or include other owners.
-The panel keeps both totals visible when you zoom in. Under **By account**,
-the ownership summary divides mapped bytes among reported accounts, other
-owners and files whose owner has yet to be checked. It compares the actual
-numeric file owner with the reported account IDs. The account used to read
-the path does not establish file ownership.
-
-## Detailed folder inventory
-
-The **By folder** sunburst and table cover all owners. Your configured
-folder is level zero. Selecting a folder keeps the same level-three limit
-in both views. For example, `group/project/run` opens a summary of the
-job's saved allocation, file count and recent activity. Use **Up** or the
-breadcrumbs to return. Paths can be copied directly.
-
-By default, the dashboard reads saved folder data. **Refresh** and
-**Auto-refresh** control the fast status checks. Use the separate
-**Background updates** checkbox under **By folder** to keep building the
-folder map. This choice persists across tabs and local service restarts.
-
-### Seeing the largest folders first
-
-With **Background updates** off, choose **By folder → Scan recent**. It looks
-at running jobs, folder changes and the largest Pool 1 allocations in files
-modified over the past seven days. These clues guide the search. Only
-files whose placement is confirmed on Pool 1 count toward the estimate.
-
-**Recent folders** shows up to five clickable paths with the most space
-verified during this scan. The sizes include older files found there.
-The sunburst also includes prior readings from folders the scan skipped.
-Select **Recent activity** in the table to rank folders by the space
-used by files modified in the past week. Net growth requires
-comparable readings a week apart.
-
-Choose **Scan 3 levels** for wider coverage. In **Current usage**, both
-manual scans refresh the live preview about every three seconds.
-On a first scan the inner ring shows top-level folders. The next two rings
-add detail as the scan runs. Select a folder to see its available detail
-right away. If you have a saved map, you can use all its rings from the
-start.
-
-The scan takes turns across branches. Each checked file counts toward its
-parent folders, so even a folder with no direct files can show up early.
-Percentages refer to the space mapped so far. Rankings can change when a
-large file turns up. **Pending** means a size is still unknown. A **scan
-gap** means a check failed. The preview shows how much space comes from
-older readings and when they were taken.
-
-Only saved checkpoints feed history, reports and the account comparison.
-If you switch to a history view, choose **Show live preview** to return.
-Stopping either scan discards the live preview and keeps the last checkpoint.
-
-### Background and manual scans
-
-- Each background batch uses up to **10 minutes** for collection. Local
-  publication and connection cleanup can take additional time. A visible
-  dashboard can request the next batch after a one-minute break. The wait is
-  15 minutes after a failure and one day after finishing a cycle. A hidden
-  page does not start another batch. **Stop background updates** turns off
-  continuation and leaves completed directory work on disk.
-- The worker resumes the existing queue. It mixes recent directory activity,
-  busy CryoSPARC projects, the largest backlogs and large allocations whose
-  owner is unknown. Eight of each 32 selections go to the oldest waiting
-  folders, when available. Queue size measures outstanding work in folders,
-  not bytes. Later background cycles reuse verified placements for unchanged
-  files. A change in Pool 1 membership requires fresh placement checks.
-- A background check can visit deeper directories. It rolls their recorded
-  bytes into level three. The page continues to read the last published map
-  while new observations are processed. A batch aims to save an initial map
-  after one minute, then at four-minute intervals and at the end. A single
-  slow folder can delay a checkpoint. The dashboard shows coverage gaps
-  and keeps net changes unknown where the observations cannot be compared.
-
-Turn off background updates to use the manual controls.
-
-- **Scan recent** runs once with a 30-second search budget. Connection
-  cleanup and final checks can take a little longer. It checks up to
-  192 folders per access account, including selected subfolders down to
-  level 5. The outer ring includes these deeper readings. Folders with
-  over 2,048 entries keep any saved size and appear under **Coverage gaps**.
-  A project can be active even if its own timestamp has stayed the same.
-  Use a broader scan if a folder you expect is missing.
-- **Scan 3 levels** checks direct files through level 3 using your account
-  and the shared account if configured. The first pass has a 45-second
-  budget. If it runs out of time, the dashboard saves a checkpoint and can
-  continue once for up to 215 seconds if the remaining work fits in a
-  request. Pool checks and local processing can take extra time. The scan
-  leaves the deep scan queue alone and never enters level 4.
-- The map separates verified bytes from older local measurements. Files
-  below level 3 and files in unchecked folders can contribute their last
-  indexed sizes. These estimates can miss additions or retain deleted files.
-  A partial map alone cannot establish net weekly growth.
-- **Start deep scan** requests one batch with a two-hour limit. A new cycle
-  performs full verification if the initial index is missing or the last full
-  pass is at least seven days old. Other updates can reuse unchanged placements.
-- **Pause deep scan** stops collection and saves the queue. The folder views
-  keep the most recent usable published snapshot. The saved queue can be
-  further along than that snapshot.
-- **Resume deep scan** continues the queue on request. A timeout also leaves
-  unfinished work paused until you request another batch.
-- **Full verification** explicitly checks placement again.
-
-Only one scan runs at a time across tabs and service versions. Partial maps
-appear at checkpoints. Unchecked or unreadable areas are listed in Coverage
-gaps. Completed directory work persists across local service restarts.
-
-Outside the live preview, progress refreshes every 15 seconds while the
-page is visible. During a background
-update the file counter includes checks in the current folder, even while
-the folder count is unchanged. The deep scan shows
-processed folders out of the discovered total, the current path, file
-metadata checks, reused placements, and placement checks. The total grows as
-nested folders are discovered. Older scans still report top-level folder
-groups. Folders differ in size and may contain gaps, so the percentage does not
-estimate remaining time.
-
-An already-started inventory can finish after its tab is hidden or closed. New
-inventories require a visible page. The Mac must remain awake and connected to
-FRCE. No permanent remote agent or scheduled login job is installed.
-
-The map estimates allocated regular-file bytes verified against Pool 1 targets.
-It counts hard links once under a canonical observed path, excludes directory
-symlink targets, and reports ambiguous/mirrored/mixed-pool placements as gaps.
-It is not a reconciliation of shared target capacity or ownership quotas.
-Collection spans an interval during which files may change.
-
-Incremental readings are labeled **Incremental / cached estimate**. Metadata checks
-do not establish every possible pool migration; full verification reconciles
-placement. The panel shows cached record counts, the last full pass, and actual
-observation dates by scope for both current and baseline readings. Failed areas
-may retain older sizes with explicit gaps. Incremental updates still perform metadata
-work, so their duration depends on the directory and file counts and changes.
-
-Seven-day changes require a compatible observation from seven to eight days
-earlier; both actual dates are displayed. **Building history** means the
-baseline is missing, not zero growth. Deletions, renames and tier migrations can
-affect folder deltas. Comparisons involving cached readings are labeled
-estimated; usable verified baselines are preferred. **Recent activity** instead shows the current allocation
-of recently modified files; it does not establish new bytes or net growth.
 
 ## Requirements and launch
 
@@ -726,20 +603,20 @@ sources](research.md#storage-and-quotas) for how those readings are interpreted.
 | Seven-day queue waits and up to 90 days of allocation efficiency | 1 hour |
 | BeeGFS targets and health | 120 seconds |
 | Filesystem locations | 120 seconds |
-| BeeGFS ownership quotas and directory changes | 300 seconds |
-| Saved folder sizes from local history | 15 seconds |
-| Current usage during a manual three-level scan | 3 seconds |
+| BeeGFS ownership quotas | 300 seconds |
+| Saved folder maps | Local, replaced after import |
+| A requested Pool 1 Slurm job | About once a minute until it finishes |
 | Partition/access/QoS metadata | 600 seconds |
 
-Opening the page or pressing Refresh requests the status sources, with a 15-second minimum between repeat queries. Tabs share collection work. Unchecking Auto-refresh pauses remote requests while retaining a local status heartbeat. Hidden tabs stop polling and refresh requests; returning to an active tab checks due sources if Auto-refresh is enabled.
+Opening the page or pressing Refresh requests the status sources, with a 15-second minimum between repeat queries. Tabs share collection work. Unchecking Auto-refresh pauses routine remote checks. Local status and any requested Pool 1 job still update. Hidden tabs stop polling and refresh requests; returning to an active tab checks due sources if Auto-refresh is enabled.
 
 Failed checks retain prior valid values and their original dates, including after a service restart. Partial results and unknown values stay visible. Otherwise successful data becomes stale after two cadence intervals. Each collection group has a 28-second budget with bounded process cleanup; only two SSH batches run concurrently.
 
 With planner sampling off, closing all dashboard tabs stops new page requests.
-An already-started folder scan may finish within its budget. The local
-service normally exits after 15 minutes without page activity once the
-inventory is no longer running. Optional planner sampling suspends that
-idle timeout. The separate personal scratch schedule continues until removed.
+A submitted Pool 1 job continues on FRCE. The local service normally exits
+after 15 minutes without page activity. Optional planner sampling suspends
+that idle timeout. The separate personal scratch schedule continues until
+removed.
 
 The service saves readings in `~/Library/Caches/FRCE Dashboard/` on
 macOS. New profiles use a `profiles/<scope>/` subfolder. The cache can
@@ -761,14 +638,11 @@ The same database keeps comparable capacity readings and the latest
 pool target inventory for the planner. The separate availability database
 keeps 28 days of aggregate GPU counts by model and time interval.
 
-Folder observations live in a separate `folders-<scope>/history.sqlite` beneath
-that cache directory. Directory history is pruned to 30 days when scans are
-saved. The adjacent private `index.sqlite` retains the latest directory and file
-metadata, owner IDs where observed, placement verification dates, and
-unfinished work across scans. A compact cache in `history.sqlite` retains
-the last successful shallow listings. `background.json` stores the opt-in.
-Temporary history records support deduplication during publication and are
-removed after it finishes. Progress and cancellation files are also private.
+The all-pools and Pool 1 maps use separate private SQLite indexes for each
+profile and BeeGFS root. A small local file remembers a pending Pool 1 job
+until its report is imported. Older folder scan history stays in the
+`folders-<scope>/` directory. Its measurements are kept separate from the
+Slurm snapshots.
 
 The private snapshot includes current lab job names, assigned devices and folder paths.
 The cluster-wide check groups records on FRCE and returns only usernames,

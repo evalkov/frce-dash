@@ -427,10 +427,45 @@ try {
   assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'16.0 GiB');
   assert.equal(await evaluate("document.querySelector('.scan-row-name strong').textContent"),'a');
   assert.equal(await evaluate("document.querySelector('.scan-gaps').textContent"),'2 gaps');
+  assert.equal(await evaluate("document.querySelector('#pool1-inventory span').textContent"),'6.0 GiB');
+  assert.equal(await evaluate("document.querySelector('#folder-total').textContent"),'6.0 GiB');
+  assert(!requests.some(r=>/\/api\/(folders|project-activity|inventory\/pool1)/.test(r.url)),
+    'The new explorer must not start or poll the legacy scanner');
+  await click('#pool1-inventory');
+  await until("document.querySelector('.scan-center-note')?.textContent==='on Pool 1'");
+  assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'6.0 GiB');
+  assert.match(await evaluate("document.querySelector('#inventory-details').textContent"),/328 regular files/);
+  assert.match(await evaluate("document.querySelector('.scan-rings').getAttribute('aria-label')"),/^Pool 1/);
+  assert.equal(await evaluate("document.querySelector('#folders-content').hidden"),true);
+  assert.equal(await evaluate("document.querySelector('#account-content').hidden"),false);
+  await click('#pool1-update');
+  await until("!document.querySelector('#pool1-confirm').hidden");
+  await click('#pool1-dismiss');
+  assert(!requests.some(r=>r.url.endsWith('/api/inventory/pool1')));
+  await evaluate("document.querySelector('#inventory-panel').scrollIntoView()");
+  await screenshot('pool1-map');
   for(const width of [320,768,1024,1440]) {
     await viewport(width,900);
     assert.equal(await evaluate("document.querySelector('#inventory-panel').scrollWidth<=document.querySelector('#inventory-panel').clientWidth"),true);
   }
+  await click('#inventory-files');
+  await until("document.querySelector('.scan-row-name strong')?.textContent==='0-new'");
+  await click('.scan-row[data-id="3"]');
+  await until("document.querySelector('.scan-crumbs strong')?.textContent==='a'");
+  await click('#inventory-pool-all');
+  await until("document.querySelector('#inventory-pool-all').getAttribute('aria-pressed')==='true'");
+  assert.equal(await evaluate("document.querySelector('.scan-crumbs strong').textContent"),'a');
+  assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'29');
+  await click('.scan-crumbs button');
+  await until("document.querySelector('.scan-row-name strong')?.textContent==='a-other'");
+  await click('.scan-row');
+  await until("document.querySelector('.scan-leaf h3')?.textContent==='a-other'");
+  await click('#pool1-inventory');
+  await until("document.querySelector('#inventory-notice')?.textContent.includes('nearest recorded parent')");
+  await click('#inventory-size');
+  await until("document.querySelector('.scan-center-note')?.textContent==='on Pool 1'");
+  await click('#inventory-pool-all');
+  await until("document.querySelector('.scan-center-note')?.textContent==='across all pools'");
   const focusInventory=async selector=>{
     const {root}=await send('DOM.getDocument',{depth:0});
     const {nodeId}=await send('DOM.querySelector',{nodeId:root.nodeId,selector});
@@ -461,9 +496,39 @@ try {
   assert.equal(await evaluate("document.querySelector('.scan-row-value').textContent"),'2');
   await screenshot('all-pools-search');
   assert(!scanRequested());
+  // The offline server mocks only Slurm. Use the real, token-protected
+  // submission path, then reload while the saved chart is still available.
+  await click('#pool1-inventory');
+  await until("document.querySelector('#inventory-details')?.textContent.includes('4321')");
+  assert.equal(await evaluate("document.querySelector('#inventory-search').value"),'LEAF');
+  assert.equal(await evaluate("document.querySelector('.scan-row-value').textContent"),'2');
+  await click('#pool1-update');
+  await click('#pool1-submit');
+  await until("document.querySelector('#pool1-progress')?.textContent.includes('7654')");
+  await send('Page.reload',{ignoreCache:true});
+  await until("document.querySelector('#pool1-progress')?.textContent.includes('12,345')");
+  await until("document.querySelector('.scan-center-note')?.textContent==='on Pool 1'");
+  assert.equal(await evaluate("document.querySelector('#pool1-update').hidden"),true);
+  assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'6.0 GiB');
+  const poolActions=requests.filter(r=>r.url.endsWith('/api/inventory/pool1')).map(r=>JSON.parse(r.postData).action);
+  assert.deepEqual(poolActions,['start','check']);
+  assert(!requests.some(r=>/\/api\/(folders|project-activity)/.test(r.url)));
   baseline.inventory_version=null;
+  baseline.pool1_inventory_version=null;
   fixture=freshFixture(baseline);
   await send('Fetch.enable',{patterns:[{urlPattern:url+'/api/*',requestStage:'Request'}]});
+  await send('Page.navigate',{url:url+'/?no-map#pool1-inventory'});
+  await until("document.querySelector('#pool1-build') && !document.querySelector('#pool1-build').hidden");
+  assert.equal(await evaluate("document.querySelector('#inventory-pool-all').hidden"),true);
+  assert.equal(await evaluate("document.querySelector('#inventory-metrics').hidden"),true);
+  await click('#pool1-build');
+  await until("!document.querySelector('#pool1-confirm')?.hidden");
+  assert.equal(await evaluate("document.querySelector('#pool1-root').textContent"),rootPath);
+  await click('#pool1-dismiss');
+  assert.equal(await evaluate("document.activeElement.id"),'pool1-build');
+  assert.equal(requests.filter(r=>r.url.endsWith('/api/inventory/pool1')).length,2);
+  baseline.pool1_scan=null;
+  fixture=freshFixture(baseline);
   const navigationStarted=performance.now();
   await send('Page.navigate',{url});
   await until("document.querySelector('#metric-cpus-available .metric-value')?.textContent && !document.querySelector('#metric-cpus-available .metric-value').textContent.includes('—')");

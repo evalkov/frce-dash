@@ -1,6 +1,9 @@
 """Synthetic scan reports only. These tests neither run a scan nor use SSH."""
 
 import gzip
+from contextlib import redirect_stdout
+import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,6 +11,7 @@ from unittest.mock import patch
 
 from frce_dashboard.collector import load_config
 from frce_dashboard.inventory import inventory_path, inventory_version, read_inventory
+from frce_dashboard.pool_inventory_worker import write_report
 from frce_dashboard.scan_import import build_inventory, import_job, GIB
 from frce_dashboard.settings import PANELS, preferences
 
@@ -40,6 +44,17 @@ def write_fixture(source, root, names=EXAMPLE_FOLDERS, partial=False):
         f.write('GiB\tfiles\tnewest_file\tpath\n')
         for name, own, _, files, _ in direct:
             f.write(f'{own:.2f}\t{files}\t2025-09-04\t{root}{name}\n')
+
+
+def write_pool1_fixture(source, root):
+    # Missing and added siblings force the same absolute path to have different
+    # row IDs in the two independent snapshots.
+    direct = {root+'/a': [2*GIB, 1, 1794096122], root+'/a/b/c/leaf': [3*GIB, 2, 1794096122],
+              root+'/0-new': [GIB, 40, 1794096122]}
+    info = dict(checked_files=328, checked_dirs=9, unverified=1, unreadable=1, linked_gib=0,
+                pending=0, partial=False)
+    with redirect_stdout(io.StringIO()):
+        write_report(source, root, '4321', {5, 6}, direct, [('unverified placement',root+'/a/mixed')], info)
 
 
 class InventoryTests(unittest.TestCase):
@@ -98,6 +113,54 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(self.view(id=3)['tree']['gaps'], 0)
         self.assertEqual(self.view(id=6)['tree']['gaps'], 0)
 
+    def test_pool1_is_independent_and_switching_matches_names_not_row_ids(self):
+        self.build()
+        self.assertIsNone(self.view(pool='1'))
+        version = inventory_version(self.config,self.cache)
+        one = inventory_path(self.config,self.cache,'1')
+        write_pool1_fixture(self.source,self.root)
+        build_inventory(self.source,one,self.root,'4321','1')
+        self.assertEqual(version,inventory_version(self.config,self.cache))
+        self.assertEqual(self.view()['tree']['size'],str(16*GIB))
+        self.assertEqual(self.view(pool='1')['tree']['size'],str(6*GIB))
+        self.assertEqual(self.view(pool='1')['snapshot']['target_count'],2)
+        self.assertEqual(self.view(pool='1')['tree']['files'],43)
+        self.assertEqual(self.view(pool='1',mode='direct',large=1)['total'],2)
+        self.assertEqual(self.view(pool='1',metric='files')['rows'][0]['name'],'0-new')
+        self.assertEqual(self.view(pool='1',q='leaf')['rows'][0]['size'],str(3*GIB))
+        self.assertEqual(self.view(pool='1')['tree']['gaps'],1)
+        match = self.view(id=2)['alternate']
+        self.assertTrue(match['exact'])
+        self.assertEqual(match['id'],3)
+        self.assertEqual(self.view(pool='1',id=3)['alternate']['id'],2)
+        self.assertFalse(self.view(id=3)['alternate']['exact'])
+        self.assertEqual(self.view(id=3)['alternate']['id'],1)
+        with self.assertRaises(ValueError):
+            self.view(pool='1',version='stale')
+        # A copied all-pools DB cannot masquerade as verified Pool 1 data.
+        one.write_bytes(self.target.read_bytes())
+        with self.assertRaises(ValueError):
+            self.view(pool='1')
+        self.assertIsNone(self.view()['alternate'])
+
+    def test_malformed_pool1_input_cannot_replace_either_map(self):
+        self.build()
+        write_pool1_fixture(self.source,self.root)
+        one = inventory_path(self.config,self.cache,'1')
+        build_inventory(self.source,one,self.root,'4321','1')
+        summary = self.source/'pool1.json'
+        info = json.loads(summary.read_text())
+        previous = one.read_bytes()
+        for change in (dict(pool='all'),dict(root='/other'),dict(job='1234'),dict(checked_files=1),
+                       dict(bytes=6*GIB+1),dict(targets=[]),dict(targets=[4,4]),dict(unverified=0),
+                       dict(unreadable=0),dict(partial=True),dict(finished='bad'),dict(linked_gib=10)):
+            summary.write_text(json.dumps({**info,**change}))
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                build_inventory(self.source,one,self.root,'4321','1')
+            self.assertEqual(one.read_bytes(),previous)
+        self.assertEqual(self.view()['tree']['size'],str(16*GIB))
+        self.assertEqual(self.view(pool='1')['tree']['size'],str(6*GIB))
+
     def test_grouped_slices_and_bounded_paging(self):
         self.names[0] = ('',1,43,1,355)
         self.names.extend((f'/folder{i:02}',1,1,1,1) for i in range(27))
@@ -132,7 +195,7 @@ class InventoryTests(unittest.TestCase):
 
     def test_untrusted_input_cannot_choose_a_file_or_query(self):
         self.build()
-        for bad in [dict(mode='delete'), dict(metric='files DESC'), dict(q='ab'*65), dict(id=0),
+        for bad in [dict(pool='2'),dict(pool='../1'),dict(mode='delete'), dict(metric='files DESC'), dict(q='ab'*65), dict(id=0),
                     dict(id=2**63), dict(id=100), dict(offset=-1), dict(path='/etc'), dict(version='stale')]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.view(**bad)

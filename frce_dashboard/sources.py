@@ -16,6 +16,7 @@ from .beegfs import (configured_users, parse_pools, parse_targets, parse_nodes, 
                      summarize_beegfs, summarize_quotas)
 from .filesystems import probe_argv, parse_filesystem, summarize_filesystems
 from .member_quota import member_probe_argv, parse_member_quota
+from .pool_inventory import supported as pool1_supported
 from .project_hints import project_hints_argv, parse_project_hints
 
 
@@ -56,7 +57,8 @@ class Sources:
             elif group == 'quotas':
                 candidates['members_1'] = data.get('members_1')
                 candidates['members_2'] = data.get('members_2')
-                candidates['project_hints'] = data.get('project_hints')
+                if not pool1_supported(self.config):
+                    candidates['project_hints'] = data.get('project_hints')
                 for pool, scopes in data.get('pools', {}).items():
                     users = [scopes[k] for k in ('you', 'service') if scopes.get(k) is not None]
                     if [row.get('name') for row in users] == configured_users(self.config):
@@ -112,7 +114,7 @@ class Sources:
                     commands.append((f'group_{pool}', prefix + ['--gid', self.config['lab_group'], '--csv']))
             if self.config['lab_group']:
                 commands.extend((f'members_{pool}', member_probe_argv(self.config, base, pool)) for pool in (1, 2))
-            if self.config['beegfs_path']:
+            if self.config['beegfs_path'] and not pool1_supported(self.config):
                 commands.append(('project_hints', project_hints_argv(self.config['beegfs_path'])))
             return commands
         raise ValueError('Unknown collector')

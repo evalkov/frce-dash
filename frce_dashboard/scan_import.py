@@ -1,9 +1,10 @@
-"""Index an existing scan_usage.py report locally. No traversal or job submission."""
+"""Index a completed BeeGFS report locally. No traversal or job submission."""
 
 from contextlib import closing
 from datetime import datetime, date
 import gzip
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -17,22 +18,65 @@ GIB = 1024**3
 REPORTS = ('summary.md', 'errors.tsv', 'folders_direct.tsv', 'all_dirs.tsv.gz')
 
 
-def import_job(profiles, job):
+def import_job(profiles, job, pool='all'):
     if profiles.setup or not profiles.config.get('beegfs_path'):
         raise ValueError('Choose a BeeGFS folder in Profile & lab before importing a scan.')
     if not re.fullmatch(r'[1-9][0-9]{0,17}', job or ''):
         raise ValueError('Specify the numeric Slurm job ID with --job-id.')
     config = profiles.config
     cache, _ = profiles.paths(config)
-    target = inventory_path(config, cache)
+    result = fetch_report(config, cache, job, pool)
+    if pool == '1':
+        receipt = inventory_path(config, cache, pool).with_suffix('.job.json')
+        try:
+            pending = json.loads(receipt.read_text())
+            if isinstance(pending, dict) and pending.get('job') == job:
+                receipt.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+    return result
+
+
+def fetch_report(config, cache, job, pool):
+    if not re.fullmatch(r'[1-9][0-9]{0,17}', job or ''):
+        raise ValueError('Specify the numeric Slurm job ID with --job-id.')
+    target = inventory_path(config, cache, pool)
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Use the same validated account and fixed scratch location as the app.
-    remote = f"{config['hosts']['compute']}:/scratch/cluster_scratch/{config['account']}/beegfs_scan/results_{job}"
+    prefix = 'pool1_results' if pool == '1' else 'results'
+    reports = ('pool1.json', *REPORTS[1:]) if pool == '1' else REPORTS
+    remote = f"{config['hosts']['compute']}:/scratch/cluster_scratch/{config['account']}/beegfs_scan/{prefix}_{job}"
     with tempfile.TemporaryDirectory(dir=target.parent) as staging:
         subprocess.run(['scp', '-q', '-B', '-o', 'StrictHostKeyChecking=yes', '-o', 'ControlPath=none',
                         '-o', 'ConnectTimeout=12', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3',
-                        *(f'{remote}/{name}' for name in REPORTS), staging], check=True, timeout=300)
-        return build_inventory(Path(staging), target, config['beegfs_path'].rstrip('/'), job)
+                        *(f'{remote}/{name}' for name in reports), staging], check=True, timeout=300)
+        return build_inventory(Path(staging), target, config['beegfs_path'].rstrip('/'), job, pool)
+
+
+def _pool1_summary(directory, root, job):
+    info = json.loads((directory / 'pool1.json').read_text())
+    counts = ('checked_files', 'checked_dirs', 'unverified', 'unreadable', 'pending', 'folders',
+              'files', 'bytes', 'big_direct', 'big_total')
+    fields = {'pool', 'job', 'root', 'finished', 'targets', 'gib', 'linked_gib', 'partial', *counts}
+    if (not isinstance(info, dict) or set(info) != fields or info['pool'] != '1'
+            or info['job'] != job or info['root'] != root):
+        raise ValueError('The Pool 1 report does not match this job and BeeGFS folder.')
+    targets = info.pop('targets')
+    if (not isinstance(targets, list) or not targets
+            or any(type(n) is not int or not 1 <= n <= 65535 for n in targets)
+            or len(set(targets)) != len(targets)):
+        raise ValueError('Missing or invalid Pool 1 target membership.')
+    if (any(type(info[k]) is not int or info[k] < 0 for k in counts)
+            or any(type(info[k]) not in (int, float) or not math.isfinite(info[k]) or info[k] < 0
+                   for k in ('gib', 'linked_gib'))
+            or not isinstance(info['finished'], str) or not datetime.fromisoformat(info['finished']).tzinfo
+            or info['partial'] is not bool(info['pending']) or not 1 <= info['folders'] <= info['checked_dirs']
+            or info['unverified'] > info['unreadable']
+            or info['files'] + info['unverified'] > info['checked_files']
+            or info['linked_gib'] > info['gib'] or info['gib'] != round(info['bytes']/GIB, 1)):
+        raise ValueError('Invalid Pool 1 scan totals.')
+    info['target_count'] = len(targets)
+    return info
 
 
 def _summary(directory, root, job):
@@ -98,7 +142,8 @@ def _index(db, directory, info):
             path = _path(raw, root)
             parent, _, name = path.rpartition('/')
             if number == 1:
-                if path != root or files != info['files'] or round(size / GIB, 1) != info['gib']:
+                if (path != root or files != info['files'] or round(size / GIB, 1) != info['gib']
+                        or size != info.get('bytes', size)):
                     raise ValueError('Directory inventory does not match the summary.')
                 parent_id = 0
             else:
@@ -143,7 +188,7 @@ def _annotate(db, directory, info):
             yield key
 
     groups = {}
-    pending = errors = 0
+    pending = errors = unverified = 0
     with (directory / 'errors.tsv').open(errors='replace', newline='\n') as report:
         for line in report:
             reason, raw = line.rstrip('\n').split('\t', 1)
@@ -157,7 +202,9 @@ def _annotate(db, directory, info):
                 pending += 1
             else:
                 errors += 1
-    if (errors, pending) != (info['unreadable'], info['pending']):
+                unverified += reason == 'unverified placement'
+    if ((errors, pending) != (info['unreadable'], info['pending'])
+            or unverified != info.get('unverified', unverified)):
         raise ValueError('Coverage counts do not match the scan summary.')
     info['gaps'] = sorted(groups.values(), key=lambda g: -g['count'])
     # The compressed inventory's date includes descendants. The direct report
@@ -179,8 +226,11 @@ def _annotate(db, directory, info):
         raise ValueError('Incomplete direct folder report.')
 
 
-def build_inventory(directory, target, root, job):
-    info = _summary(directory, root, job)
+def build_inventory(directory, target, root, job, pool='all'):
+    if pool not in ('all', '1'):
+        raise ValueError('Unknown BeeGFS pool.')
+    info = (_pool1_summary if pool == '1' else _summary)(directory, root, job)
+    info['pool'] = pool
     with tempfile.TemporaryDirectory(dir=target.parent) as private:
         temporary = Path(private) / 'inventory.sqlite'
         temporary.touch(mode=0o600)

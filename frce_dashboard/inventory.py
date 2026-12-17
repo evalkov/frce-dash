@@ -1,4 +1,4 @@
-"""Bounded views of a private, all-pools scan. Queries never touch FRCE."""
+"""Bounded, local views of independent all-pools and Pool 1 snapshots."""
 
 from contextlib import closing
 from functools import lru_cache
@@ -14,15 +14,19 @@ BRANCHES = 10
 GIB = 1024**3
 
 
-def inventory_path(config, cache):
+def inventory_path(config, cache, pool='all'):
+    if pool not in ('all', '1'):
+        raise ValueError('Unknown BeeGFS pool.')
     scope = {key: config[key] for key in ('account', 'beegfs_path', 'hosts', 'lab_group')}
-    return cache.with_name(f'{cache.stem}-inventory-{configuration_id(scope)}.sqlite')
+    # Preserve the original all-pools filename for existing installations.
+    kind = 'inventory' if pool == 'all' else 'inventory-pool1'
+    return cache.with_name(f'{cache.stem}-{kind}-{configuration_id(scope)}.sqlite')
 
 
-def inventory_version(config, cache):
+def inventory_version(config, cache, pool='all'):
     if config.get('beegfs_path'):
         try:
-            return str(inventory_path(config, cache).stat().st_mtime_ns)
+            return str(inventory_path(config, cache, pool).stat().st_mtime_ns)
         except FileNotFoundError:
             pass
     return None
@@ -103,8 +107,36 @@ def _view(db, info, selected, metric, mode, large, offset, search):
                 total=total, offset=offset, limit=PAGE, metric=metric, mode=mode, direct=direct, large=large, search=search)
 
 
+def _matching_folder(config, cache, pool, trail):
+    """Resolve by ancestor names. Row IDs are private to a single snapshot."""
+    version = inventory_version(config, cache, pool)
+    if not version:
+        return None
+    target = inventory_path(config, cache, pool)
+    try:
+        with closing(sqlite3.connect(target.as_uri()+'?mode=ro&immutable=1', uri=True)) as db:
+            info = json.loads(db.execute('SELECT data FROM snapshot').fetchone()[0])
+            if info.get('pool', 'all') != pool or info['root'] != config['beegfs_path'].rstrip('/'):
+                return None
+            node = db.execute('SELECT id,size,files FROM nodes WHERE id=1').fetchone()
+            depth = 0
+            for part in trail[1:]:
+                child = db.execute('SELECT id,size,files FROM nodes WHERE parent=? AND name=?',
+                                   (node[0], part['name'])).fetchone()
+                if not child:
+                    break
+                node = child
+                depth += 1
+            if version == inventory_version(config, cache, pool):
+                return dict(pool=pool, version=version, id=node[0], exact=depth==len(trail)-1,
+                            size=str(node[1]), files=node[2], finished=info['finished'])
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+        # An unavailable sibling snapshot must never hide the selected one.
+        return None
+
+
 def read_inventory(config, cache, query):
-    if (set(query) - {'id','metric','mode','offset','large','q','version'}
+    if (set(query) - {'id','metric','mode','offset','large','q','version','pool'}
             or any(len(values)!=1 for values in query.values())):
         raise ValueError('Invalid snapshot query.')
     args = {k: v[0] for k, v in query.items()}
@@ -114,18 +146,23 @@ def read_inventory(config, cache, query):
     if (metric not in ('size','files') or mode not in ('children','all','direct') or large not in ('0','1')
             or not 1 <= key < 2**63 or not 0 <= offset < 2**31 or len(search)>128 or '\0' in search):
         raise ValueError('Invalid snapshot query.')
-    version = inventory_version(config, cache)
+    pool = args.get('pool', 'all')
+    version = inventory_version(config, cache, pool)
     if not version:
         return None
     if args.get('version', version) != version:
         raise ValueError('The snapshot changed. Reload the dashboard.')
-    target = inventory_path(config, cache)
+    target = inventory_path(config, cache, pool)
     with closing(sqlite3.connect(target.as_uri()+'?mode=ro&immutable=1', uri=True)) as db:
         db.row_factory = sqlite3.Row
         info = json.loads(db.execute('SELECT data FROM snapshot').fetchone()[0])
-        if info['root'] != config['beegfs_path'].rstrip('/') or version != inventory_version(config, cache):
+        info.setdefault('pool', 'all')
+        if (info['pool'] != pool or info['root'] != config['beegfs_path'].rstrip('/')
+                or version != inventory_version(config, cache, pool)):
             raise ValueError('The snapshot changed. Reload the dashboard.')
         row = db.execute('SELECT * FROM nodes WHERE id=?', (key,)).fetchone()
         if not row:
             raise ValueError('This folder is outside the snapshot.')
-        return _view(db, info, row, metric, mode, large=='1', offset, search)
+        view = _view(db, info, row, metric, mode, large=='1', offset, search)
+    view['alternate'] = _matching_folder(config, cache, '1' if pool == 'all' else 'all', view['trail'])
+    return view

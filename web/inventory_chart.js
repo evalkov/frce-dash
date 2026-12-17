@@ -2,6 +2,7 @@ import {arcPath,ringRadii,svgNode} from './sunburst.js';
 import {bytes,count,el,percent} from './ui.js';
 
 const TAU=2*Math.PI;
+export const quantity=(n,unit)=>count(n)+' '+unit+(n===1?'':'s');
 export function amount(node,metric) {
   if(metric==='files') return count(node.files);
   const tib=1024n**4n, value=BigInt(node.size);
@@ -37,7 +38,15 @@ export function inventoryLayout(tree,metric,palette=new Map()) {
     if(BigInt(own[metric])) children.push(own);
     return children.filter(node=>BigInt(node[metric])>0n);
   };
-  const taken=new Set((tree.children || []).map(n=>palette.get(n.id)).filter(Boolean));
+  // Keep the same named sibling recognizable across snapshots. A numeric
+  // row ID from one index can belong to a different folder in the other.
+  const taken=new Set(), saved=new Map();
+  for(const child of tree.children || []) {
+    const shade=palette.get(child.name);
+    if(!shade || taken.has(shade)) continue;
+    taken.add(shade);
+    saved.set(child.name,shade);
+  }
   function visit(parent,start,end,depth,branch,color,prefix) {
     if(depth>3 || !BigInt(parent[metric]) || (depth>1 && !parent.descendants)) return;
     const children=nodesFor(parent);
@@ -49,8 +58,8 @@ export function inventoryLayout(tree,metric,palette=new Map()) {
       if(depth===1 && node.id) {
         let i=index%10;
         while(taken.size<10 && taken.has('var(--folder-'+i+')')) i=(i+1)%10;
-        shade=palette.get(node.id) || 'var(--folder-'+i+')';
-        palette.set(node.id,shade);
+        shade=saved.get(node.name) || 'var(--folder-'+i+')';
+        palette.set(node.name,shade);
         taken.add(shade);
       }
       if(node.kind==='other') shade='var(--scan-other)';
@@ -99,10 +108,12 @@ function activate(node,action) {
 
 export function inventoryChart(data,navigate,palette) {
   const {tree,metric,trail}=data;
+  const pool1=data.snapshot?.pool==='1';
+  const scope=pool1?'Pool 1':'All pools';
   const numeric=metric==='files';
   const figure=el('figure',{class:'scan-chart'});
   const svg=svgNode('svg',{viewBox:'20 20 520 520',role:'group',class:'scan-rings',
-    'aria-label':`All pools · ${numeric ? 'Files' : 'Space'} in ${tree.name}. Select a folder to zoom in.`});
+    'aria-label':`${scope} · ${numeric ? 'Files' : 'Space'} in ${tree.name}. Select a folder to zoom in.`});
   const name=svgNode('text',{x:280,y:256,class:'scan-center-name'});
   const value=svgNode('text',{x:280,y:288,class:'scan-center-value'});
   const hint=svgNode('text',{x:280,y:310,class:'scan-center-note'});
@@ -122,7 +133,8 @@ export function inventoryChart(data,navigate,palette) {
     value.textContent=amount(node,metric);
     value.setAttribute('font-size',value.textContent.length>9 ? '20' : '24');
     hint.textContent=item ? share(node[metric],base[metric])+(leaf?' of parent':' of selection') :
-      up ? '↑ Back to parent' : numeric ? 'files · all pools' : 'across all pools';
+      up ? '↑ Back to parent' : pool1 ? (numeric?'files · Pool 1':'on Pool 1') :
+        numeric ? 'files · all pools' : 'across all pools';
     paths.forEach(([path,arc])=>{
       path.classList.toggle('is-muted',Boolean(item && arc.branch!==item.branch));
       path.classList.toggle('is-active',item===arc);
@@ -132,8 +144,8 @@ export function inventoryChart(data,navigate,palette) {
     }
     if(item) {
       caption.replaceChildren(el('strong',{},label || item.label),
-        el('span',{},[amount(node,'size'),count(node.files)+' files',node.newest,
-          node.gaps ? count(node.gaps)+' gaps' : null].filter(Boolean).join(' · ')));
+        el('span',{},[amount(node,'size'),quantity(node.files,'file'),node.newest,
+          node.gaps ? quantity(node.gaps,'gap') : null].filter(Boolean).join(' · ')));
     } else if(leaf) {
       const fraction=share(tree[metric],up[metric]);
       caption.replaceChildren(el('strong',{},fraction==='—' ? 'No recorded usage' :
@@ -147,13 +159,13 @@ export function inventoryChart(data,navigate,palette) {
         tree.descendants ? 'Each ring shows the next folder level.' : 'No readable subfolders.';
       caption.replaceChildren(el('strong',{},headline),
         el('span',{},tree.descendants ? 'Select a slice or folder to explore deeper.' :
-          `${amount(tree,'size')} · ${count(tree.files)} files in this folder`));
+          `${amount(tree,'size')} · ${quantity(tree.files,'file')} in this folder`));
     }
   }
   if(!arcs.length) svg.append(svgNode('circle',{cx:280,cy:280,r:168,class:'scan-zero'}));
   arcs.forEach((arc,index)=>{
     const {node,depth,color,branch,parent}=arc;
-    const label=`${arc.label} · ${amount(node,'size')} · ${count(node.files)} files · ${share(node[metric],base[metric])}`;
+    const label=`${arc.label} · ${amount(node,'size')} · ${quantity(node.files,'file')} · ${share(node[metric],base[metric])}`;
     const path=svgNode('path',{d:arcPath(arc),class:'scan-slice',fill:color,'data-depth':depth,
       'data-kind':node.kind || 'folder','data-key':node.id || '', 'aria-label':label,role:'img'});
     path.style.setProperty('--slice',color);

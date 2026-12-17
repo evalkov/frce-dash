@@ -56,6 +56,17 @@ test('switching between file count and space keeps sibling colors stable',()=>{
   assert.notEqual(before[0].color,before[1].color);
 });
 
+test('a folder keeps its color across pool snapshots with different IDs',()=>{
+  const tree=example(), palette=new Map();
+  const first=inventoryLayout(tree,'size',palette).filter(a=>a.depth===1);
+  tree.children.reverse();
+  [tree.children[0].id,tree.children[1].id]=[2,5];
+  const next=inventoryLayout(tree,'size',palette).filter(a=>a.depth===1);
+  assert.equal(first[0].color,next[1].color);
+  assert.equal(first[1].color,next[0].color);
+  assert.notEqual(next[0].color,next[1].color);
+});
+
 test('a terminal folder compares its own allocation with the rest of its parent',()=>{
   const parent=example(), selected=parent.children[1];
   const arcs=leafLayout(selected,parent,'files');

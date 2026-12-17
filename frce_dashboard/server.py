@@ -7,6 +7,7 @@ import mimetypes
 from pathlib import Path
 import secrets
 import sqlite3
+import subprocess
 import threading
 from urllib.parse import urlsplit, parse_qs
 
@@ -28,7 +29,7 @@ ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'settings.js', 'setting
           'runway.js', 'runway.css', 'failures.js', 'failures.css',
           'alerts.js', 'alert_rules.js', 'alerts.css', 'monthly.js', 'reports.js', 'reports.css',
           'storage.js', 'trends.js', 'trends.css', 'lab.js', 'lab.css', 'folders.js', 'sunburst.js', 'favicon.svg',
-          'inventory.js', 'inventory_chart.js', 'inventory.css'}
+          'inventory.js', 'inventory_chart.js', 'pool_scan.js', 'inventory.css'}
 
 
 def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer:
@@ -86,7 +87,7 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                 return self.send_json(200, dashboard.snapshot())
             if path == '/api/inventory':
                 try:
-                    query = parse_qs(urlsplit(self.path).query, max_num_fields=7, keep_blank_values=True)
+                    query = parse_qs(urlsplit(self.path).query, max_num_fields=8, keep_blank_values=True)
                     with changes:
                         active = dashboard.current if profiles else dashboard
                     result = read_inventory(active.config, active.cache_path, query)
@@ -144,7 +145,7 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
             if not self.allowed_host() or origin not in valid_origins or not secrets.compare_digest(supplied, token):
                 return self.send_json(403, {'error': 'Refresh requires the local dashboard session'})
             settings = profiles and self.path in ('/api/settings','/api/settings/detect','/api/settings/schedule')
-            if not settings and self.path not in ('/api/refresh', '/api/sampling', '/api/folders/scan',
+            if not settings and self.path not in ('/api/refresh', '/api/sampling', '/api/inventory/pool1', '/api/folders/scan',
                                                  '/api/folders/cancel', '/api/folders/levels', '/api/folders/recent',
                                                  '/api/folders/background'):
                 return self.send_json(404, {'error': 'Not found'})
@@ -153,6 +154,8 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                 if size < 0 or size > (32768 if settings else 4096) or self.headers.get('Transfer-Encoding'):
                     return self.send_json(413, {'error': 'Request too large'})
                 data = json.loads(self.rfile.read(size) or b'{}')
+                if self.path == '/api/inventory/pool1':
+                    return self.pool1_action(data, supplied)
                 if settings and self.path == '/api/settings/detect':
                     if data != {}:
                         raise ValueError('Discovery uses configured SSH aliases only')
@@ -181,6 +184,31 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
             except (OSError, sqlite3.Error) as exc:
                 self.send_json(503, dict(error='Could not apply the local settings. Check disk space and permissions.'))
 
+        def pool1_action(self, data, supplied):
+            if (not isinstance(data, dict) or set(data) != {'action', 'revision'}
+                    or data['action'] not in ('start', 'check')):
+                raise ValueError('Specify a Pool 1 scan action and profile revision.')
+            with changes:
+                if (not profiles or profiles.setup or not secrets.compare_digest(supplied, token)
+                        or data['revision'] != profiles.revision):
+                    return self.send_json(409, dict(error='Profile changed. Reload this page.'))
+                active = dashboard.current
+                if not active.pool1_scan:
+                    raise ValueError('Choose a BeeGFS folder in Profile & lab first.')
+                if data['action'] == 'start' and active.folders and active.folders.running:
+                    return self.send_json(409, dict(error='Wait for the current folder scan to finish.'))
+                dashboard.touch()
+            # SSH and local indexing can take time. Keep the other panels and
+            # profile changes responsive, and bind the result to the original profile.
+            try:
+                result = active.pool1_scan.update(data['action'])
+            except (OSError, EOFError, sqlite3.Error, subprocess.SubprocessError):
+                return self.send_json(503, dict(error='Could not reach FRCE or load the report. The saved map is unchanged.'))
+            with changes:
+                if active is not dashboard.current:
+                    return self.send_json(409, dict(error='Profile changed. Reload this page.'))
+                return self.send_json(200, result)
+
         def action(self, data):
             try:
                 if self.path == '/api/sampling':
@@ -190,6 +218,9 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                     dashboard.set_sampling(data['enabled'])
                     return self.send_json(200, data)
                 if self.path.startswith('/api/folders/'):
+                    if (getattr(dashboard, 'pool1_scan', None) and self.path != '/api/folders/cancel'
+                            and dashboard.pool1_scan.status()['state'] in ('queued', 'running', 'ready')):
+                        return self.send_json(409, dict(error='A Pool 1 Slurm scan is already in progress.'))
                     if not getattr(dashboard, 'folders', None):
                         return self.send_json(503, {'error':'Folder inventory is unavailable'})
                     dashboard.touch()

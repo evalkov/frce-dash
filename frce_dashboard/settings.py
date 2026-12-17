@@ -11,6 +11,7 @@ import time
 from .collector import atomic_json, load_config, with_former_members
 from .inventory import inventory_version
 from .member_quota import validate_former_members
+from .pool_inventory import Pool1Scan, supported as pool1_supported
 from .profiles import build_profile, discover_profile, profile_values
 from .service import APP_ID, configuration_id, Dashboard, project_build
 
@@ -269,6 +270,7 @@ class LocalDashboard:
         dashboard = Dashboard(config, cache, collect=sources, storage_id=storage_id)
         try:
             sources.seed(dashboard.snapshot()['sections'])
+            dashboard.pool1_scan = Pool1Scan(config, cache) if pool1_supported(config) else None
             dashboard.folders = monitor
             if config['beegfs_path'] and monitor is None:
                 dashboard.folders = FolderMonitor(config, cache.parent)
@@ -285,6 +287,8 @@ class LocalDashboard:
             data = self.current.snapshot()
             return dict(data, preferences=self.profiles.prefs, settings_revision=self.profiles.revision,
                         inventory_version=inventory_version(self.current.config, self.current.cache_path),
+                        pool1_inventory_version=inventory_version(self.current.config, self.current.cache_path, '1'),
+                        pool1_scan=self.current.pool1_scan.status() if self.current.pool1_scan else None,
                         profile_id=(configuration_id(self.profiles.original)
                                     if self.current.cache_path==self.profiles.cache else self.current.storage_id),
                         personal_only=not self.current.config['lab_group'],

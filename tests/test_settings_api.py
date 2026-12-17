@@ -88,6 +88,27 @@ class SettingsAPITests(unittest.TestCase):
         self.detect.assert_not_called()
         self.assertEqual(self.request(SETTINGS)['revision'], data['revision'])
 
+    def test_pool1_job_endpoint_allows_only_current_profile_and_explicit_actions(self):
+        data=self.start()
+        url='/api/inventory/pool1'
+        start=dict(action='start',revision=data['revision'])
+        with patch('frce_dashboard.pool_inventory._submit',return_value='1234') as submit:
+            self.assertEqual(self.request('/api/status')['pool1_scan']['state'],'idle')
+            self.assertEqual(self.request(url,dict(start,action='check'))['state'],'idle')
+            for invalid in ({},dict(start,action='cancel'),dict(start,job='123'),
+                            dict(start,root='/mnt/beegfs/elsewhere'),dict(start,workers=200)):
+                self.request(url,invalid,expect=400)
+            self.request(url,start,headers={},expect=403)
+            self.request(url,start,headers=dict(self.headers,Origin='https://other.invalid'),expect=403)
+            self.request(url,dict(start,revision='stale'),expect=409)
+            submit.assert_not_called()
+            self.assertEqual(self.request(url,start),dict(job='1234',state='queued'))
+            self.assertEqual(self.request(url,start),dict(job='1234',state='queued'))
+            submit.assert_called_once()
+            self.assertEqual(self.request('/api/status')['pool1_scan']['job'],'1234')
+            self.request('/api/folders/background',{'continue':True},expect=409)
+            self.request('/api/folders/scan',{},expect=409)
+
     def test_bounded_settings_payload_and_exact_keys(self):
         data = self.start()
         for invalid in ({}, [], dict(data, hosts={'compute': 'other'}), dict(data, preferences={'theme': 'invalid'}),
