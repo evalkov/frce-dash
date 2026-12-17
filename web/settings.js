@@ -377,8 +377,13 @@ export function initSettings(getToken,getStatus) {
           !hidden.includes('compute') ? '#compute-panel' : '#overview');
       }
       if(storageBookmarkHidden(location.hash,hidden)) history.replaceState(history.state,'','#overview');
-      if(['#history-panel','#history-failures','#efficiency-panel'].includes(location.hash) &&
-         hidden.includes('history') && hidden.includes('efficiency')) history.replaceState(history.state,'','#overview');
+      if(location.hash==='#jobs-panel' && hidden.includes('jobs')) history.replaceState(history.state,'','#overview');
+      const hideHistory=hidden.includes('history') && hidden.includes('efficiency');
+      if((location.hash==='#allocation-panel' && hidden.includes('history')) ||
+         (location.hash==='#efficiency-panel' && hidden.includes('efficiency')) ||
+         (hideHistory && ['#history-panel','#history-failures'].includes(location.hash))) {
+        history.replaceState(history.state,'',hideHistory ? '#overview' : '#history-panel');
+      }
       location.reload();
     } catch(error) {lock(false);message.textContent=error.message;}
   };

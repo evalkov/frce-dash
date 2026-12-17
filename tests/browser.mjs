@@ -438,8 +438,20 @@ try {
   }
   await closeTool();
   await click('#plan-fit');
+  // A direct link may reveal a panel for one visit. Saving a new layout must win.
+  await click('.masthead a[href="#jobs-panel"]');
+  await until("location.hash==='#jobs-panel'");
+  const beforeHide=await evaluate('performance.timeOrigin');
+  await click('#open-settings');
+  await until("document.getElementById('show-jobs')?.checked");
+  await click('#show-jobs');
+  await click('#settings-save');
+  await until("performance.timeOrigin!=="+beforeHide+" && document.querySelector('#jobs-title')?.textContent==='My jobs'");
+  assert.equal(await evaluate("document.getElementById('jobs-panel').hidden"),true);
+  assert.equal(await evaluate("document.querySelector('.masthead a[href=\"#jobs-panel\"]').hidden"),true);
   await click('#open-settings');
   await until("document.querySelector('#settings-profile')");
+  await click('#show-jobs');
   await click('#settings-profile');
   await click('#detect-profile');
   await until("!document.getElementById('pref-lab_group').disabled");

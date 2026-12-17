@@ -202,6 +202,17 @@ class Profiles:
         config = self._config(data, verified)
         row = dict(profile=profile_values(config), preferences=preferences(data['preferences']),
                    former_members=config.get('former_members', []))
+        # Retain old layout slots, but don't count panels the profile cannot show.
+        visible = set(PANELS) - set(row['preferences']['hidden'])
+        modern = pool1_supported(config)
+        if not config['beegfs_path'] or modern:
+            visible.discard('folders')
+        if visible == {'inventory'} and not modern:
+            cache, _ = self.paths(config)
+            if not any(inventory_version(config, cache, pool) for pool in ('all', '1')):
+                visible.discard('inventory')
+        if not visible:
+            raise ValueError('Keep at least one available dashboard section visible')
         users = dict(self.saved.get('users', {}))
         if not self.setup:
             users[self.config['account']] = self._record()

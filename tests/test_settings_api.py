@@ -175,6 +175,15 @@ class SettingsAPITests(unittest.TestCase):
         self.assertEqual((status['account'], status['lab_name'], status['service_account']), ('bob', 'Beta lab', ''))
         self.assertNotIn('/home/alice', json.dumps(status))
 
+    def test_layout_must_leave_a_section_available_on_this_profile(self):
+        data = self.start()
+        prefs = data['preferences']
+        prefs['hidden'] = [key for key in prefs['order'] if key != 'folders']
+        self.request(SETTINGS, data, expect=400)
+        self.assertEqual(self.request(SETTINGS)['revision'], data['revision'])
+        prefs['hidden'].remove('inventory')
+        self.request(SETTINGS, data)
+
     def test_folder_levels_rejected_while_pool1_submission_is_in_flight(self):
         from concurrent.futures import ThreadPoolExecutor
         from frce_dashboard.index_scan import ScanCancelled
