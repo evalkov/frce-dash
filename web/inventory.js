@@ -278,8 +278,9 @@ function explorer(versions,root,initial,restore) {
       }
     }
   }
-  selectPool=pool=>{
-    if(poolButton(pool).hidden) return;
+  selectPool=(pool,bookmark=false)=>{
+    // The last rendered map can differ from the request we need to supersede.
+    if(poolButton(pool).hidden || (bookmark && pool===requested.pool)) return;
     const match=alternate?.pool===pool && alternate.version===versions[pool] ? alternate : null;
     const same=pool===state.pool;
     const target=same ? state.id : match?.id ?? 1;
@@ -304,7 +305,7 @@ function explorer(versions,root,initial,restore) {
 export function followInventoryBookmark(id) {
   if(id!=='pool1-inventory' && id!=='inventory-panel') return;
   const pool=id==='pool1-inventory' || !latest?.inventory_version ? '1' : 'all';
-  if(pool!==activePool) selectPool?.(pool);
+  selectPool?.(pool,true);
 }
 
 export function syncInventory(status) {

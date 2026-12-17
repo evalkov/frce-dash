@@ -499,6 +499,34 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('.scan-rings').length"),1);
   assert.equal(await evaluate("document.querySelector('#project-column').hidden"),true);
   assert.equal(await evaluate("document.querySelector('#folders-panel, #account-content, .account-sector, a[href=\"#account-sunburst\"]')"),null);
+  // Keep the real Pool 1 response pending until the newer All pools bookmark is handled.
+  const poolResponse=await evaluate(`new Promise(resolve=>{
+    const original=window.fetch;
+    window.fetch=async(...args)=>{
+      const response=await original(...args);
+      const url=new URL(response.url);
+      if(url.pathname==='/api/inventory' && url.searchParams.get('pool')==='1') {
+        window.fetch=original;
+        await new Promise(done=>{
+          addEventListener('hashchange',done,{once:true});
+          location.hash='#inventory-panel';
+        });
+        resolve(response.status);
+      }
+      return response;
+    };
+    location.hash='#pool1-inventory';
+  })`);
+  assert.equal(poolResponse,200);
+  await until("document.querySelector('#inventory-content[aria-busy=false]')");
+  assert.deepEqual(await evaluate(`(()=>{
+    const pressed=id=>{
+      const button=document.getElementById(id);
+      return button.getClientRects().length ? button.getAttribute('aria-pressed') : 'hidden';
+    };
+    return {hash:location.hash,map:document.querySelector('.scan-rings').getAttribute('aria-label').split(' · ')[0],
+      all:pressed('inventory-pool-all'),pool1:pressed('pool1-inventory')};
+  })()`),{hash:'#inventory-panel',map:'All pools',all:'true',pool1:'false'});
   await click('#storage-link');
   await until("location.hash==='#storage-panel' && document.querySelector('#storage-accounts .bee-band') && !document.getElementById('usage-panel').hidden");
   assert.equal(await evaluate("document.querySelectorAll('#usage-panel .bee-gauge').length"),3);
