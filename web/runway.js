@@ -1,4 +1,4 @@
-import {bytes, el, empty, observedTime, percent} from './ui.js';
+import {isRecent, bytes, el, empty, observedTime, percent} from './ui.js';
 import {storageDates} from './trends.js';
 import {signedBytes} from './sunburst.js';
 
@@ -53,7 +53,7 @@ function forecast(source,history,dates,threshold,now,online,errors) {
   model.days=points.length;
   model.gaps=Boolean(first && dates.indexOf(last.date)-dates.indexOf(first.date)+1>points.length);
   model.measured=dates.map(date=>points.some(d=>d.date===date));
-  const recent=stamp=>Math.abs(now-Date.parse(stamp))<=section.cadence_seconds*2000;
+  const recent=stamp=>isRecent(stamp,section.cadence_seconds,now);
   if(!online || !recent(at) || !['ok','partial'].includes(section.collection_state) ||
      !checks.every(key=>{
        const check=section.data.checks?.[key];
@@ -124,10 +124,13 @@ function renderRow(row,threshold) {
       el('small',{},row.at ? ['Read ',observedTime(row.at)] : 'No reading')));
 }
 
-export function renderRunway(status,online) {
+export function renderRunway(status,online,caption=()=>{}) {
   const {threshold,rows}=runwayModel(status,online);
-  return el('section',{id:'runway','aria-labelledby':'runway-title'},
-    el('h3',{id:'runway-title'},'Storage runway'),
+  const urgent=rows.filter(row=>row.state==='reached' || row.etaDays!=null)
+    .sort((a,b)=>(a.etaDays ?? 0)-(b.etaDays ?? 0))[0];
+  caption(urgent ? urgent.name+' · '+outlook(urgent,threshold)+(urgent.state==='reached' ? '' : ' to '+threshold+'%') :
+    'Time to '+threshold+'% used · shared pools and network locations');
+  return el('section',{id:'runway','aria-labelledby':'forecast-toggle'},
     el('p',{class:'help'},'Estimated time to ',threshold,'% used if the past week’s net growth continues. ',
       'These totals cover all users.'),
     rows.length ? el('div',{class:'runway-heading','aria-hidden':'true'},el('span',{},'Shared capacity'),

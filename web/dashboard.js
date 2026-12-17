@@ -3,20 +3,25 @@ import {computeSummary, renderCompute} from './compute.js';
 import {partitionLimits} from './fit.js';
 import {renderCluster} from './cluster.js';
 import {initPlanner, renderPlanner, updatePlannerAge} from './planner.js';
-import {jobOverview, renderJobs, readingStatus} from './jobs.js';
+import {jobOverview, renderJobs, readingStatus, rememberJobPath} from './jobs.js';
 import {renderHistory, updateHistoryAge} from './history.js';
 import {renderLabEfficiency,updateEfficiencyAge} from './lab_efficiency.js';
-import {renderTrends, updateTrendsAge} from './trends.js';
+import {renderTrends, updateTrendsAge, storageOwnerAction, syncOwnerHighlight} from './trends.js';
 import {labModel, chartHistory, accountPicker, renderLab, updateLabAge} from './lab.js';
-import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, startUsageViews, updateUsageAge, updateScratchAge} from './storage.js';
+import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderHealth, renderUsage, updateUsageAge, updateScratchAge} from './storage.js';
 import {startFolders, setFolderScope} from './folders.js';
+import {syncInventory} from './inventory.js';
+import {initPoolScan} from './pool_scan.js';
 import {labName, labRoot, hasService, preferredGpu} from './scope.js';
 import {initSettings, applyLayout} from './settings.js';
+import {syncStorageViews} from './storage_views.js';
+import {initNavigation,followBookmark,updateNavigation} from './navigation.js';
+import {initUtilities,renderUtilities,updateUtilitiesAge} from './utilities.js';
 
 let token = null, status = null, pending = false, signature = '';
 let serviceOnline = false, reading = null;
 let view = null, displayedHistory = null, computeAge = '';
-let onboarding = false;
+let onboarding = false, healthSignature = '';
 const byId = id => document.getElementById(id);
 const healthSummary = health => health.tone==='good' ? 'BeeGFS healthy' : 'BeeGFS · '+health.label;
 const computeAgeKey = () => [readingStatus(status.sections.compute,'nodes',serviceOnline).fresh,
@@ -29,14 +34,16 @@ function render(resetAccount=false) {
     view={partitions:new Set(status.default_partitions), model:preferredGpu(status), jobs:'all', focus:'',
       period:prefs.range || '3m', personal:status.personal_only || prefs.scope==='personal'};
     byId('auto-refresh').checked=prefs.auto_refresh!==false;
-    applyLayout(prefs);
+    if(!labRoot(status) || status.pool1_scan) byId('folders-panel').remove();
+    applyLayout(status);
+    initNavigation(status);
   }
   byId('lab-name').textContent=labName(status);
-  byId('usage-root').textContent=labRoot(status);
-  byId('usage-service').textContent=hasService(status) ? ', including CryoSPARC' : '';
-  if(labRoot(status)) setFolderScope(status);
-  byId('lab-efficiency-title').textContent=status.personal_only ? 'My efficiency' : 'Lab efficiency';
+  if(labRoot(status) && !status.pool1_scan) setFolderScope(status);
+  syncStorageViews(status);
+  syncInventory(status);
   const opened = [...document.querySelectorAll('details[open]')].map(d => d.id);
+  const restoreJobPath=rememberJobPath();
   const focused = document.activeElement?.id;
   const scroll = window.scrollY;
   const tableScroll = [...document.querySelectorAll('.table-scroll')].map(node => [node.id,node.scrollLeft,node.scrollTop]);
@@ -48,7 +55,15 @@ function render(resetAccount=false) {
   }
   const member=model.rows.find(r=>r.name===view.focus);
   if(!member) view.focus='';
-  const select=name=>{view.personal=false;view.focus=name;view.jobs='all';render(true);};
+  const select=name=>{view.personal=false;view.focus=name;view.jobs='all';view.collapsedJobs?.clear();render(true);};
+  const picker=accountPicker('header-account',model,member,select);
+  const context=byId('account-context');
+  if(picker) {
+    picker.title=picker.selectedOptions[0].textContent+' · Jobs and utilization history';
+    const current=byId('header-account');
+    if(!current?.isEqualNode(picker)) context.replaceChildren(picker);
+    else current.value=picker.value;
+  } else context.replaceChildren(el('span',{title:status.account},status.account));
   const needsRoster=model.rows.some(row=>!row.owner && !row.service);
   const jobs = needsRoster && !status.sections.compute.data?.lab ? null : jobOverview(status.sections.compute.data,status);
   const {pool, own} = poolSummary(status);
@@ -66,25 +81,29 @@ function render(resetAccount=false) {
       `${pool?.reported_count ?? '—'} of ${pool?.expected_count ?? '—'} SSD targets` +
       (poolCapacityLabel(pool)==='shared free' ? ' reporting' : ' · usable space unverified'), '#pool-panel', 'pool'),
     metric('Pool 1 · your usage', bytes(own?.used_bytes),
-      [el('span',{id:'account-label'},status.account),' · ',quotaLabel(own)], '#pool-panel','folder'));
+      [el('span',{id:'account-label'},status.account),' · ',quotaLabel(own)], '#my-storage','folder'));
   byId('lab-panel').replaceChildren(renderLab(status,model,view,render,select));
   byId('jobs-content').replaceChildren(renderJobs(status,view,render,model,member,accountPicker('jobs-account',model,member,select)));
   renderCluster(status,updateFreshness);
   computeAge=computeAgeKey();
-  byId('compute-content').replaceChildren(renderCompute(status, view, render, serviceOnline));
+  renderPlanner(status,serviceOnline,renderCompute(status,view,render,serviceOnline));
   displayedHistory=chartHistory(status,model,member);
   const account=member?.name || (model.rows.length ? 'Whole lab' : status.account);
-  byId('history-title').textContent=member?.owner || !model.rows.length ? 'My compute history' :
-    member ? member.label+' · compute history' : 'Lab compute history';
   byId('history-picker').replaceChildren(...(!status.personal_only && model.rows.length ? [accountPicker('history-account',model,member,select)] : []));
-  renderHistory(displayedHistory,account,status);
-  renderLabEfficiency(status,serviceOnline);
-  renderPlanner(status,serviceOnline);
+  const efficiencyAccount=status.personal_only ? '' : model.rows.length ? member?.name || '' : status.account;
+  renderHistory(displayedHistory,account,status,(dates,inspection)=>
+    renderLabEfficiency(status,serviceOnline,{dates,inspection,account:efficiencyAccount,select,members:model.rows}));
   renderTrends(status,model,member,resetAccount===true);
-  renderUsage(status);
+  renderUsage(status,storageOwnerAction);
+  syncOwnerHighlight();
+  renderUtilities(status,serviceOnline);
   byId('pool-content').replaceChildren(renderPool(status));
-  byId('storage-content').replaceChildren(renderStorage(status));
-  byId('health-content').replaceChildren(renderHealth(status));
+  // Keep the inspected target and table scroll position on unrelated updates.
+  const healthKey=JSON.stringify([status.sections.beegfs,status.capacity_thresholds]);
+  if(healthSignature!==healthKey) {
+    byId('health-content').replaceChildren(renderHealth(status));
+    healthSignature=healthKey;
+  }
   const notices = [];
   if (summary && summary.cpuMaintenance + summary.gpuMaintenance + summary.unknownMaintenance) {
     const hardware=`${summary.cpuMaintenance} CPU-only · ${summary.gpuMaintenance} GPU nodes`+
@@ -105,8 +124,10 @@ function render(resetAccount=false) {
   opened.forEach(id => { const node=byId(id); if(node) node.open=true; });
   tableScroll.forEach(([id,left,top]) => { const node=byId(id); if(node) {node.scrollLeft=left;node.scrollTop=top;} });
   if (focused && byId(focused)) byId(focused).focus({preventScroll:true});
+  restoreJobPath?.();
   if (window.scrollY !== scroll) window.scrollTo({top:scroll,behavior:'instant'});
   updateFreshness();
+  updateNavigation();
 }
 
 function renderSources() {
@@ -144,9 +165,9 @@ function updateFreshness() {
     if(cached && !label.querySelector('small')) label.append(el('small',{class:'warning-text'},' · cached'));
     if(!cached) label.querySelector('small')?.remove();
   }
-  byId('pool-stamp').textContent = stamp(status.sections.beegfs);
-  byId('storage-stamp').textContent = stamp(status.sections.filesystems);
-  byId('health-stamp').textContent = stamp(status.sections.beegfs);
+  byId('pool-stamp').textContent = serviceOnline ? stamp(status.sections.beegfs) : 'Offline · saved readings';
+  byId('health-content').classList.toggle('bee-stale',!serviceOnline || !fresh(status.sections.beegfs));
+  byId('storage-stamp').textContent = serviceOnline ? 'Capacity · '+stamp(status.sections.filesystems) : 'Offline · saved readings';
   document.querySelectorAll('time[data-relative-time]').forEach(node => { node.textContent=age(node.dateTime); });
   updateUsageAge(status.sections.quotas, serviceOnline);
   updateScratchAge(status, serviceOnline);
@@ -154,10 +175,11 @@ function updateFreshness() {
   updateHistoryAge(displayedHistory,serviceOnline);
   updateEfficiencyAge(status,serviceOnline);
   updatePlannerAge(status,serviceOnline);
+  updateUtilitiesAge(status,serviceOnline);
   updateTrendsAge(status,serviceOnline);
   const quotaAge = byId('quota-age-qualifier');
   if (quotaAge) quotaAge.textContent=serviceOnline && fresh(status.sections.quotas) ? '' : ' · incomplete or cached check';
-  for (const [panel, group] of [['pool','beegfs'],['storage','filesystems'],['health','beegfs']]) {
+  for (const [panel, group] of [['pool','beegfs'],['storage','filesystems']]) {
     byId(`${panel}-stamp`).classList.toggle('warning-text', !serviceOnline || !fresh(status.sections[group]));
   }
   const healthStatus = byId('beegfs-health-status');
@@ -265,21 +287,26 @@ initPlanner(async enabled=>{
   await readStatus();
 });
 const openSettings=initSettings(()=>token,()=>status);
-startUsageViews();
+initPoolScan(async()=>{
+  if(reading) await reading;
+  await readStatus();
+});
+initUtilities();
 const initialHash=location.hash;
 // Cached panels and the folder controls should work even if the SSH refresh
 // session is still connecting. Fresh installations start only the setup wizard.
 const cached=document.documentElement.hasAttribute('data-setup') ? null :
-  readStatus().then(()=>{if(labRoot(status)) return startFolders();}).catch(disconnected);
+  readStatus().then(()=>Promise.all([labRoot(status) && !status.pool1_scan && startFolders(),syncInventory(status)])).catch(disconnected);
 const firstRender=Promise.all([cached,refresh(true,true)]);
-if(['#account-sunburst','#folders-panel','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
-  // The initial readings expand the panels above the browser's fragment target.
+if(initialHash) {
+  // Let a direct link settle after the first readings expand the panels above
+  // it. Never pull someone back if they have already started exploring.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {
     window.addEventListener(event,()=>interaction.abort(),{signal:interaction.signal,passive:true});
   }
   firstRender.then(()=>{
-    if(!interaction.signal.aborted && location.hash===initialHash) byId(initialHash==='#account-sunburst' ? 'folders-panel' : initialHash.slice(1)).scrollIntoView();
+    if(!interaction.signal.aborted) followBookmark();
     interaction.abort();
   });
 }

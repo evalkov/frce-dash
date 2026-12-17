@@ -39,6 +39,38 @@ def project_build() -> str:
     return digest.hexdigest()[:20]
 
 
+def _restorable(group, section):
+    """Validate containers consumed at startup before seeding any live source."""
+    if not isinstance(section, dict) or 'collection_state' not in section:
+        return False
+    data = section.get('data')
+    if data is None:
+        return True
+    if not isinstance(data, dict):
+        return False
+    checks = data.get('checks', {})
+    if not isinstance(checks, dict) or not all(isinstance(c, dict) for c in checks.values()):
+        return False
+    if group == 'quotas':
+        pools = data.get('pools', {})
+        return isinstance(pools, dict) and all(
+            isinstance(pool, dict) and all(pool.get(k) is None or isinstance(pool[k], dict)
+                                          for k in ('you', 'service', 'lab')) for pool in pools.values())
+    if group == 'compute' and data.get('nodes') is not None:
+        # Pre-history snapshots can carry just node names. Sources.seed skips
+        # these legacy readings because they have no per-probe checks.
+        if 'checks' not in data and isinstance(data['nodes'], list) and all(isinstance(n, str) for n in data['nodes']):
+            return True
+        return isinstance(data['nodes'], list) and all(
+            isinstance(n, dict) and isinstance(n.get('name'), str)
+            and isinstance(n.get('diagnostics', []), list) for n in data['nodes'])
+    if group == 'filesystems':
+        locations = data.get('locations', [])
+        return isinstance(locations, list) and all(
+            isinstance(row, dict) and isinstance(row.get('id'), str) for row in locations)
+    return True
+
+
 def _restore_lab_roster(section, group):
     """Remove legacy storage-only identities before serving or seeding Slurm data."""
     data = section.get('data')
@@ -108,17 +140,22 @@ class Dashboard:
                 refreshing=False, data=None, diagnostics=[])
         try:
             saved = json.loads(cache_path.read_text())
-            if saved.get('config_id') == self.config_id and saved.get('schema_version') == 1:
-                for group in GROUPS:
-                    section = saved.get('sections', {}).get(group)
-                    if isinstance(section, dict) and 'collection_state' in section:
-                        if group in ('compute', 'lab_history', 'planning'):
-                            _restore_lab_roster(section, group)
-                        if group == 'planning':
-                            self._restore_efficiency(section)
-                        self._snapshot['sections'][group].update(section, refreshing=False)
-        except (OSError, ValueError, TypeError):
-            pass
+        except (OSError, ValueError, RecursionError):
+            saved = None
+        if (isinstance(saved, dict) and isinstance(saved.get('sections'), dict)
+                and saved.get('config_id') == self.config_id and saved.get('schema_version') == 1):
+            for group in GROUPS:
+                section = saved['sections'].get(group)
+                if not _restorable(group, section):
+                    continue
+                try:
+                    if group in ('compute', 'lab_history', 'planning'):
+                        _restore_lab_roster(section, group)
+                    if group == 'planning':
+                        self._restore_efficiency(section)
+                except (TypeError, AttributeError, KeyError, ValueError):
+                    continue
+                self._snapshot['sections'][group].update(section, refreshing=False)
         self.storage = StorageHistory(cache_path, self.storage_id, config)
         self._storage_lock = threading.Lock()
         self._storage_days = {}

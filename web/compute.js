@@ -23,6 +23,15 @@ function available(value) {
   return el('strong',{class:value ? 'available-count' : 'subtle'},count(value));
 }
 
+function fitChoice(kind,value) {
+  const model=kind==='model', label=model ? value.toUpperCase() : value;
+  const style=model ? 'model-name' : 'mono';
+  if(model && ['gpu','unknown','any'].includes(value)) return el('strong',{class:style},label);
+  const action=model ? `Check job fit with ${label} GPUs` : `Check CPU-only fit on ${label}`;
+  return el('button',{type:'button',class:'capacity-choice '+style,id:'capacity-'+kind+'-'+value,'data-fit-kind':kind,value,
+    'aria-label':action,title:action,'aria-controls':'planner-fit'},label);
+}
+
 function breakdown(resource,label) {
   return el('div',{class:'allocation-cell'},
     el('span',{},`${count(resource.allocated)} / ${count(resource.total)}`),
@@ -84,8 +93,8 @@ export function renderCompute(snapshot,view,onChange,online=true) {
   const limits=partitionLimits(snapshot,'gpu',online);
   const {note,detail}=policyViews(snapshot,limits);
   const hardware=hardwareDetails(section,online);
-  if (!summary) return el('div',{},empty(section.refreshing ? 'Checking Slurm…' :
-    'No Slurm reading available. See collection details for the connection status.'),note,hardware,detail);
+  if (!summary) return {filters:[],content:el('div',{},empty(section.refreshing ? 'Checking Slurm…' :
+    'No Slurm reading available. See collection details for the connection status.'),note),details:[hardware,detail]};
   const allNodes = section.data.nodes;
   const states = summary.nodes.reduce((counts,node) => ({...counts,[node.category]:(counts[node.category] || 0)+1}), {});
   const stateCounts = el('div', {class:'state-counts', 'aria-label':'Selected unique node states'},
@@ -106,7 +115,7 @@ export function renderCompute(snapshot,view,onChange,online=true) {
     const partitionPolicy = policy.data?.partitions?.find(p => p.name === name);
     const access = limits.fresh ? partitionPolicy?.access || 'unverified' : 'unverified';
     const maint = nodes.filter(n => n.category === 'maintenance').length;
-    return [el('strong', {class: 'mono'}, name), count(nodes.length), available(cpu.candidate),
+    return [fitChoice('partition',name), count(nodes.length), available(cpu.candidate),
       breakdown(cpu, `${name} CPUs`),count(cpu.unavailable),
       el('div', {class: 'cell-tags'}, maint ? badge(`${maint} maint.`, 'warning') : '—',
         access !== 'visible ACL permits' ? badge(access, 'warning') : null,
@@ -120,32 +129,29 @@ export function renderCompute(snapshot,view,onChange,online=true) {
     const affected = summary.nodes.filter(n => n.gpus.some(g => g.model === model));
     const maintained = affected.filter(n => n.category === 'maintenance').length;
     const data = modelAvailability(affected,model);
-    return [el('div', {}, el('strong', {class: 'model-name'}, model.toUpperCase()),
+    return [el('div', {},fitChoice('model',model),
       frceHardware.has(model) ? el('small',{class:'block gpu-vram',title:'VRAM per GPU from the FRCE hardware guide'},
-        frceHardware.get(model).vram+' GB VRAM') : null,
-      maintained ? el('small',{class:'block'},`${maintained} maint.`) : null),
+        frceHardware.get(model).vram+' GB VRAM') : null),
       available(data.candidate),el('span',{},count(data.peak),
         data.peakNode ? el('small',{class:'peak-node mono'},data.peakNode) : null),`${data.availableNodes} / ${affected.length}`,
-      breakdown(data,model),count(data.unavailable)];
+      breakdown(data,model),el('div',{},el('span',{},count(data.unavailable)),
+        maintained ? el('small',{class:'block',title:'Nodes in maintenance'},`${maintained} maint.`) : null)];
   });
-  const selector=el('label',{class:'select-label'},'Model ',
+  const selector=el('label',{class:'select-label'},'Show ',
     el('select',{id:'gpu-model','aria-label':'GPU model table filter',onchange:event=>{view.model=event.target.value;onChange();}},
       el('option',{value:'all',selected:view.model==='all'},'All models'),models.map(m=>el('option',{value:m,selected:view.model===m},m.toUpperCase()))));
-  const cpus=el('div',{class:'resource-column'},
+  const cpus=el('div',{class:'resource-column cpu-column'},
     el('div',{class:'subheading'},el('h3',{},'CPUs by partition'),el('span',{class:'help'},'Logical CPUs')),
     partitionRows.length ? table(['Partition','Nodes','Free','Allocated / total','Blocked','Status'],partitionRows,'CPU allocation by partition') :
       muted('Select a partition to check capacity.'),
-    muted('Totals count each node once. Partition rows can overlap.'),
     note);
-  const gpus=el('div',{class:'resource-column'},
+  const gpus=el('div',{class:'resource-column gpu-column'},
     el('div',{class:'subheading'},el('h3',{},'GPUs by model'),selector),
     gpuRows.length ? table(['Model','Free','Max on one node','Nodes with free GPUs','Allocated / total','Blocked'],gpuRows,'GPU allocations by model') :
       muted('No GPU models in this selection.'));
-  return el('div',{},
-    el('div',{class:'availability-filters'},filter,stateCounts),
-    el('div',{class:'availability-grid'},gpus,cpus),
-    muted('Bars show allocated capacity. Free counts exclude blocked and unknown resources. Access rules and reservations can still delay a start.'),
-    hardware,nodeInventory(summary.nodes,view.model),detail);
+  return {filters:[filter,stateCounts],content:el('div',{class:'availability-grid'},gpus,cpus),
+    details:[muted('Partitions can overlap. Totals count each node once. Free counts exclude blocked and unknown resources.'),
+      nodeInventory(summary.nodes,view.model),hardware,detail]};
 }
 
 function stateRank(state) { return ['maintenance','down','drained','unavailable','reserved','unknown','mixed','allocated','idle'].indexOf(state); }

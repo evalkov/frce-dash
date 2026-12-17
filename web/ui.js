@@ -48,9 +48,19 @@ export function sumResource(items) {
     knownAllocated: sum('allocated'), candidate: sum('candidate'), unavailable: sum('unavailable'), unknown: sum('unknown')};
 }
 
+// Tolerate the same minute of clock skew as the single-node planner.
+const CLOCK_SKEW_MS = 60000;
+export function isRecent(timestamp, cadence, now = Date.now()) {
+  const elapsed = now - Date.parse(timestamp);
+  const windowMs = Number(cadence) * 2000;
+  return Number.isFinite(windowMs) && windowMs > 0 && elapsed >= -CLOCK_SKEW_MS && elapsed <= windowMs;
+}
+
 export function age(timestamp) {
   if (!timestamp) return 'not checked';
-  const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(timestamp)) / 1000));
+  const elapsed = Date.now() - Date.parse(timestamp);
+  if (elapsed < -CLOCK_SKEW_MS) return 'ahead of local clock';
+  const seconds = Math.max(0, Math.floor(elapsed / 1000));
   if (!Number.isFinite(seconds)) return 'unknown age';
   if (seconds < 60) return `${seconds}s ago`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
@@ -59,8 +69,7 @@ export function age(timestamp) {
 }
 
 export function fresh(section) {
-  return section?.collection_state === 'ok' && section.last_success_at &&
-    Date.now() - Date.parse(section.last_success_at) <= section.cadence_seconds * 2000;
+  return section?.collection_state === 'ok' && isRecent(section.last_success_at, section.cadence_seconds);
 }
 
 export function stamp(section) {
@@ -108,4 +117,19 @@ export function metric(label, value, detail, anchor, kind) {
   return el('a', {id:'metric-'+safeId(label), class:'metric', href:anchor},
     el('span', {class:'metric-label'}, icon, label), el('strong', {class:'metric-value'}, value),
     el('span', {class:'metric-detail'}, detail));
+}
+
+// Re-render time-sensitive results only when a section or one of its
+// independent checks crosses the freshness boundary.
+export function ageKey(status,online,groups) {
+  const flags=[online];
+  for(const name of groups) {
+    const section=status.sections[name];
+    if(!section) continue;
+    flags.push(fresh(section),isRecent(section.data?.observed_at,section.cadence_seconds));
+    for(const check of Object.values(section?.data?.checks || {})) {
+      flags.push(isRecent(check?.last_success_at,section.cadence_seconds));
+    }
+  }
+  return flags.join();
 }

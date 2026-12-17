@@ -106,9 +106,40 @@ To explore folder sizes, add your folder under `/mnt/beegfs/` in
 **Profile & lab**. If your lab uses a shared CryoSPARC account, enter it
 there too. The dashboard uses the folder to identify your lab’s jobs.
 
+## Finding your way around
+
+If you’ve set up a lab, choose a name in the top bar to follow that account
+through **Jobs** and **Utilization**. **Accounts** compares your lab with
+the rest of FRCE.
+
+In **Jobs**, expand a pending request. **Check fit** previews which nodes
+could take a single-node job. **Compare waits** shows similar requests.
+You can also try your own request in **Planner → Availability & fit**.
+
+**Storage** brings four views together.
+
+- **Overview** shows shared capacity, health, quotas and growth forecasts.
+- **By account** shows who owns space and how usage has changed.
+- **By folder** opens the sunburst. Use **Folders** in the top bar to jump here.
+- **Locations** shows home, scratch and network shares, including paths and permissions.
+
+Use the **bell** for alerts and **Export** for a monthly CSV or printable report.
+
+Open **Folders → Pool 1** and choose **Build Pool 1 map**. Confirm once to
+start a read-only Slurm job. You can close the dashboard while it runs.
+Reopen it to explore the sunburst or choose **Update Pool 1** for a fresh scan.
+
+If you already have an all-pools report for the same folder, import it
+from the dashboard directory on your Mac. Replace `JOB_ID` with the
+report’s Slurm job number.
+
+```sh
+python3 -m frce_dashboard import-scan --job-id JOB_ID
+```
+
 ## Settings
 
-Click the gear next to **Refresh**, make your changes, then click **Save changes**.
+Click the gear in the top bar, make your changes, then click **Save changes**.
 
 | Page | What you can change |
 | --- | --- |

@@ -16,6 +16,40 @@ def iso(value):
     return datetime.fromtimestamp(value, timezone.utc).isoformat() if value is not None else None
 
 
+def folder_tree(root, level, children, complete, estimated):
+    """Spend the 120 named slots one ring at a time, sharing each ring among parents."""
+    if root is None:
+        return None
+
+    def node(row, depth):
+        path = row['path']
+        return dict(path=path, level=depth, name=PurePosixPath(path).name, bytes=str(row['bytes']),
+                    direct_bytes=str(row['direct_bytes']), recent_bytes=str(row['recent']),
+                    files=row['files'], complete=complete(path), children=[], estimated=estimated)
+
+    tree = node(root, level)
+    ring = [tree]
+    remaining = 119
+    for depth in range(level+1, MAX_FOLDER_LEVEL+1):
+        groups = [(parent, children(parent['path'])) for parent in ring]
+        ring = []
+        for k in range(8):
+            for parent, rows in groups:
+                if k < len(rows) and remaining:
+                    child = node(rows[k], depth)
+                    parent['children'].append(child)
+                    ring.append(child)
+                    remaining -= 1
+        for parent, rows in groups:
+            rest = rows[len(parent['children']):]
+            if rest:
+                parent['children'].append(dict(path=None, name=f'Other ({len(rest)} folders)',
+                    bytes=str(sum(r['bytes'] for r in rest)), files=sum(r['files'] for r in rest),
+                    recent_bytes=str(sum(r['recent'] for r in rest)), direct_bytes='0',
+                    children=[], other=True, parent=parent['path']))
+    return tree
+
+
 class FolderHistory:
     def __init__(self, path, root, scope):
         self.path, self.root, self.scope = path, root.rstrip('/'), scope
@@ -209,35 +243,6 @@ class FolderHistory:
                 return db.execute('SELECT * FROM dirs WHERE scan=? AND parent=? ORDER BY bytes DESC,path',
                                   (scan['id'], parent)).fetchall()
 
-            budget = 120
-
-            def node(row, depth, rows=None):
-                nonlocal budget
-                if row is None:
-                    return None
-                p = row['path']
-                budget -= 1
-                result = dict(path=p, level=depth, name=PurePosixPath(p).name, bytes=str(row['bytes']),
-                              direct_bytes=str(row['direct_bytes']), recent_bytes=str(row['recent']),
-                              files=row['files'], complete=complete(p, missing), children=[],
-                              estimated=bool(evidence.get('estimated')))
-                if depth < MAX_FOLDER_LEVEL:
-                    if rows is None:
-                        rows = children(latest, p)
-                    for child in rows[:8]:
-                        if budget <= 0:
-                            break
-                        result['children'].append(node(child, depth+1))
-                    # Group all omitted children even if this parent used the last slot.
-                    omitted = rows[len(result['children']):]
-                    if omitted:
-                        result['children'].append(dict(path=None, name=f'Other ({len(omitted)} folders)',
-                                                       bytes=str(sum(r['bytes'] for r in omitted)), children=[],
-                                                       files=sum(r['files'] for r in omitted),
-                                                       recent_bytes=str(sum(r['recent'] for r in omitted)),
-                                                       direct_bytes='0', other=True, parent=p))
-                return result
-
             def change(p, now, old):
                 covered = complete(p, missing)
                 previous_covered = base is not None and complete(p, old_missing)
@@ -263,7 +268,9 @@ class FolderHistory:
                 sort_field = {'growth':'delta', 'usage':'bytes', 'recent':'recent_bytes'}[order]
                 changes.sort(key=lambda r: (-int(r[sort_field] or 0), -int(r['bytes'] or 0), r['path']))
             first = db.execute("SELECT MIN(started) FROM scans WHERE scope=? AND state IN ('complete','partial')", (self.scope,)).fetchone()[0]
-            return dict(root=self.root, path=path, tree=node(current_row, level, rows),
+            tree = folder_tree(current_row, level, lambda p: rows if p == path else children(latest, p),
+                               lambda p: complete(p, missing), bool(evidence.get('estimated')))
+            return dict(root=self.root, path=path, tree=tree,
                         selected_summary=summary, changes=changes[offset:offset+100],
                         child_count=len(changes), offset=offset,
                         history_state='ready' if base else 'building', first_observed_at=iso(first),

@@ -12,8 +12,10 @@ import uuid
 from .collector import atomic_json
 from .folder_history import FolderHistory, iso
 from .folder_index import FolderIndex
+from .folder_preview import FolderPreview
 from .index_scan import ScanCancelled, collect_indexed
-from .level_scan import collect_levels, publish_background, publish_levels
+from .level_scan import can_continue, collect_levels, publish_background, publish_levels
+from .recent_scan import RECENT_BUDGET
 
 
 BACKGROUND_SECONDS = 600
@@ -22,12 +24,28 @@ AFTER_FAILURE = 15 * 60
 AFTER_CYCLE = 24 * 3600
 
 
+def folder_directory(config, directory):
+    scope = hashlib.sha256(json.dumps([config['beegfs_path'], config['hosts']['storage'],
+                                      config['service_account'], 'allocated-raid0-v1']).encode()).hexdigest()[:20]
+    return Path(directory) / ('folders-'+scope), scope
+
+
+def scan_locked(directory):
+    """Check for any legacy scan, including level scans in another process."""
+    try:
+        with (directory/'scan.lock').open('rb') as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        return False
+    except BlockingIOError:
+        return True
+    return False
+
+
 class FolderMonitor:
     def __init__(self, config, directory, collect=None):
         self.config, self.collect = config, collect
-        scope = hashlib.sha256(json.dumps([config['beegfs_path'], config['hosts']['storage'],
-                                          config['service_account'], 'allocated-raid0-v1']).encode()).hexdigest()[:20]
-        self.directory = Path(directory) / ('folders-'+scope)
+        self.directory, scope = folder_directory(config, directory)
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.history = FolderHistory(self.directory/'history.sqlite', config['beegfs_path'], scope)
         self.index = FolderIndex(self.directory/'index.sqlite',config['beegfs_path'])
@@ -38,6 +56,7 @@ class FolderMonitor:
         self.mutex = threading.Lock()
         self.level_stop = threading.Event()
         self.level_check = dict(running=False)
+        self.preview = None
 
     def _saved_progress(self):
         try:
@@ -49,14 +68,7 @@ class FolderMonitor:
         status = self._saved_progress()
         if status['state'] == 'idle':
             return status
-        descriptor = os.open(self.directory/'scan.lock', os.O_CREAT | os.O_RDWR, 0o600)
-        locked = False
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            locked = True
-        finally:
-            os.close(descriptor)
+        locked = scan_locked(self.directory)
         status['running'] = status['state'] == 'running' and locked
         if status['state'] == 'running' and not locked:
             status['state'] = 'interrupted'
@@ -72,6 +84,11 @@ class FolderMonitor:
 
     def view(self, path=None, offset=0, order='usage'):
         result = self.history.view(path, offset, order)
+        preview = self.preview
+        if preview and order == 'usage':
+            live = preview.view(result['path'], offset)
+            if live and preview is self.preview and not self.level_stop.is_set():
+                result.update(live)
         result['scan'] = {k:v for k,v in self.status().items() if k not in ('token','pid')}
         result['level_check'] = self.level_check.copy()
         result['background'] = self._schedule(result['scan'])
@@ -215,7 +232,7 @@ class FolderMonitor:
             finally:
                 os.close(descriptor)
 
-    def start_levels(self):
+    def start_levels(self, *, recent_hints=None):
         """An explicit depth-limited refresh has no access to the deep work queue."""
         with self.mutex:
             if self.running or self._enabled():
@@ -225,9 +242,11 @@ class FolderMonitor:
                 return False
             self.level_stop.clear()
             self.level_check = dict(running=True, checked=0)
+            if recent_hints is not None:
+                self.level_check['mode'] = 'recent'
             try:
-                self.thread = threading.Thread(target=self._run_levels, args=(descriptor,),
-                                               name='three-level-scan', daemon=True)
+                self.thread = threading.Thread(target=self._run_levels, args=(descriptor, recent_hints),
+                                               name='manual-folder-scan', daemon=True)
                 self.thread.start()
             except Exception:
                 self.level_check = dict(running=False)
@@ -235,7 +254,7 @@ class FolderMonitor:
                 raise
             return True
 
-    def _run_levels(self, descriptor):
+    def _run_levels(self, descriptor, recent_hints):
         stopped = self.level_stop.is_set
         counts = [0, 0]
         prior_count = 0
@@ -244,25 +263,31 @@ class FolderMonitor:
             counts[int(service)] = folders
             self.level_check['checked'] = prior_count + sum(counts)
 
+        preview = FolderPreview(self.history, self.index, stopped)
+        self.preview = preview
         try:
-            result = collect_levels(self.config, stopped, progress)
+            options = {} if recent_hints is None else dict(budget=RECENT_BUDGET, recent_hints=recent_hints)
+            result = collect_levels(self.config, stopped, progress, preview=preview, **options)
             publish_levels(self.history, self.index, result, stopped)
             # Show the first map promptly, then finish remaining shallow folders
             # within this same manual request. Never schedule a later restart.
-            if (result['timed_out'] and not stopped() and
-                    len(json.dumps(result['covered'])) < 850000):
+            if recent_hints is None and result['timed_out'] and not stopped() and can_continue(result):
                 prior_count = len(result['covered'])
                 counts[:] = [0, 0]
-                result = collect_levels(self.config, stopped, progress, budget=215, previous=result)
+                result = collect_levels(self.config, stopped, progress, budget=215, previous=result, preview=preview)
                 publish_levels(self.history, self.index, result, stopped)
         except ScanCancelled:
             self.level_check['stopped'] = True
         except Exception as exc:
             self.level_check['error'] = str(exc)[:500]
         finally:
-            with self.mutex:
-                os.close(descriptor)
-                self.level_check['running'] = False
+            self.preview = None
+            try:
+                preview.close()
+            finally:
+                with self.mutex:
+                    os.close(descriptor)
+                    self.level_check['running'] = False
 
     def start(self, force=False, full=False):
         if not isinstance(force, bool) or not isinstance(full,bool):

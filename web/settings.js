@@ -1,10 +1,18 @@
 import {el} from './ui.js';
+import {setupAccountViews} from './accounts.js';
+import {setupPlannerViews,revealPlannerView} from './planner.js';
+import {setupStorageViews,storageBookmarkHidden} from './storage_views.js';
 
 const byId=id=>document.getElementById(id);
+// Preserve saved order and individual visibility flags while moving the
+// related views as a single dashboard section.
+const layoutIds={lab:'accounts-panel',jobs:'jobs-panel',compute:'planner-panel',
+  history:'history-panel',usage:'storage-panel'};
+const layoutPanel=key=>layoutIds[key] && byId(layoutIds[key]);
 const sections={lab:'Usage by account',jobs:'Jobs',cluster:'Cluster usage by user',
-  compute:'CPU & GPU availability',history:'Compute history',efficiency:'Efficiency',planner:'Resource planner',
-  trends:'Storage history',usage:'Pool 1 accounts & folders',pool:'Pool 1 capacity',
-  folders:'Pool 1 explorer',storage:'Network storage',health:'BeeGFS health'};
+  compute:'Resource planner',history:'Utilization history',efficiency:'Job efficiency',planner:'Job fit & tools',
+  trends:'Storage history',usage:'Storage',pool:'Capacity & quotas',
+  inventory:'BeeGFS folders',folders:'Pool 1 folder explorer',storage:'Locations',health:'BeeGFS health'};
 const pages={layout:'Dashboard',look:'Appearance',defaults:'Defaults',profile:'Profile & lab',
   storage:'Storage',monitor:'Monitoring'};
 const wizard=['profile','storage','defaults'];
@@ -22,30 +30,29 @@ function applyAppearance(prefs) {
 media.addEventListener('change',()=>applyAppearance(appearance));
 applyAppearance({});
 
-function reveal(id) {
-  const panel=byId(id)?.closest('main > .panel');
-  if(panel) panel.hidden=false;
-}
-
-// A direct link or an alert can reveal a hidden section for this visit.
-document.addEventListener('click',event=>{
-  const link=event.target.closest('a[href^="#"]');
-  if(link) reveal(link.hash.slice(1));
-  if(event.target.closest('.queued-compare,#alerts-banner button')) reveal('planner-panel');
-},true);
-window.addEventListener('hashchange',()=>reveal(location.hash.slice(1)));
-
-export function applyLayout(prefs) {
+export function applyLayout(status) {
+  const {preferences:prefs={},personal_only:personalOnly}=status;
   applyAppearance(prefs);
   const marker=byId('source-details');
   for(const key of prefs.order || Object.keys(sections)) {
-    const panel=byId(key+'-panel');
-    if(!panel) continue;
-    panel.hidden=Boolean(prefs.hidden?.includes(key));
+    const panel=layoutPanel(key);
+    if(!panel?.classList.contains('panel')) continue;
+    if(key==='lab') {
+      setupAccountViews(prefs.hidden || [],personalOnly);
+    } else if(key==='compute') {
+      setupPlannerViews(prefs.hidden || []);
+    } else if(key==='usage') {
+      setupStorageViews(status);
+    } else if(key==='history') {
+      // Move each section as a unit while honoring existing visibility choices.
+      const parts=[...panel.querySelectorAll('[data-history-part]')];
+      for(const part of parts) part.hidden=Boolean(prefs.hidden?.includes(part.dataset.historyPart));
+      panel.hidden=parts.every(part=>part.hidden);
+    } else panel.hidden=Boolean(prefs.hidden?.includes(key));
     marker.before(panel);
   }
-  for(const link of document.querySelectorAll('.masthead nav a')) link.hidden=byId(link.hash.slice(1)).hidden;
-  reveal(location.hash.slice(1));
+  for(const link of document.querySelectorAll('.masthead nav a:not(#inventory-link)'))
+    link.hidden=byId(link.hash.slice(1)).closest('main > .panel').hidden;
 }
 
 const help=(text)=>el('p',{class:'help'},text);
@@ -123,21 +130,36 @@ export function initSettings(getToken,getStatus) {
     const prefs=data.preferences;
     const list=el('div',{class:'panel-order'});
     function orderRows() {
-      list.replaceChildren(...prefs.order.map((name,i)=>{
+      // Keep the legacy folder slot in saved layouts without showing a
+      // control for an unavailable panel or making it an extra reorder step.
+      const visible=prefs.order.filter(name=>layoutPanel(name)?.classList.contains('panel'));
+      list.replaceChildren(...visible.map((name,index)=>{
         const move=(delta)=>{
-          const j=i+delta;
+          const i=prefs.order.indexOf(name), j=prefs.order.indexOf(visible[index+delta]);
           [prefs.order[i],prefs.order[j]]=[prefs.order[j],prefs.order[i]];
           orderRows();
           const next=byId('move-'+name+'-'+delta);
           (next.disabled ? byId('show-'+name) : next).focus();
         };
+        const toggle=(key,label)=>check('show-'+key,label,!prefs.hidden.includes(key),enabled=>{
+          prefs.hidden=prefs.hidden.filter(item=>item!==key);
+          if(!enabled) prefs.hidden.push(key);
+        });
         return el('div',{class:'order-row'},
-          check('show-'+name,sections[name],!prefs.hidden.includes(name),enabled=>{
-            prefs.hidden=prefs.hidden.filter(key=>key!==name);
-            if(!enabled) prefs.hidden.push(name);
-          }),
+          name==='lab' ? el('fieldset',{class:'accounts-settings'},el('legend',{},sections[name]),
+            toggle('lab',getStatus()?.personal_only ? 'My account' : 'Lab'),toggle('cluster','Cluster')) :
+          name==='compute' ? el('fieldset',{class:'planner-settings'},el('legend',{},sections[name]),
+            toggle('compute','CPU & GPU availability'),toggle('planner',sections.planner)) :
+          name==='history' ? el('fieldset',{class:'history-settings'},el('legend',{},sections[name]),
+            toggle('history','Allocated hours'),toggle('efficiency',sections.efficiency)) :
+          name==='usage' ? el('fieldset',{class:'storage-settings'},el('legend',{},sections[name]),
+            toggle('health','BeeGFS health'),toggle('pool','Capacity, quotas & forecast'),
+            toggle('usage','Pool 1 accounts'),toggle('inventory','BeeGFS folders'),
+            byId('folders-panel') && toggle('folders','Pool 1 explorer'),
+            toggle('storage','Locations & access'),toggle('trends','Usage history')) :
+            toggle(name,sections[name]),
           [-1,1].map(delta=>button('move-'+name+'-'+delta,delta===1?'↓':'↑',()=>move(delta),
-            {'aria-label':'Move '+sections[name]+(delta===1?' down':' up'),disabled:!prefs.order[i+delta]})));
+            {'aria-label':'Move '+sections[name]+(delta===1?' down':' up'),disabled:!visible[index+delta]})));
       }));
     }
     orderRows();
@@ -180,7 +202,7 @@ export function initSettings(getToken,getStatus) {
     return [title('Opening view'),help('Choose the initial filters. You can still change them while using the dashboard.'),
       group(data.profile.lab_group ? choose(prefs,'scope','Jobs and history',{lab:'Whole lab',personal:'My account'}) : null,
         choose(prefs,'gpu','Preferred GPU',Object.fromEntries([...models].map(m=>[m,m==='all'?'All models':m.toUpperCase()])))),
-      group(choose(prefs,'range','Compute & account history',ranges),
+      group(choose(prefs,'range','Utilization & account history',ranges),
         choose(prefs,'storage_range','Storage history',{'24h':'24 hours',...ranges})),
       partitions,help('Separate partition names with commas. These select the availability view.'),
       check('pref-auto','Start with auto-refresh on',prefs.auto_refresh,on=>{prefs.auto_refresh=on;}),
@@ -258,10 +280,11 @@ export function initSettings(getToken,getStatus) {
     const seconds={type:'number',min:15,max:86400,step:1};
     const schedule=data.schedule;
     const alerts=button('settings-alerts','Configure alerts',()=>{
-      dismiss();reveal('planner-panel');byId('plan-alerts').click();byId('planner-panel').scrollIntoView();
+      dismiss();byId('plan-alerts').click();
     });
     const sampling=button('settings-sampling','Background sampling',()=>{
-      dismiss();reveal('planner-panel');byId('sampling-controls').scrollIntoView({block:'center'});
+      dismiss();revealPlannerView('planner-panel');byId('plan-availability').click();
+      byId('sampling-controls').scrollIntoView({block:'center'});
       byId('sampling-enabled').focus({preventScroll:true});
     });
     return [title('Refresh intervals'),help('Seconds between checks while auto-refresh is on. Use 15 to 86,400 seconds.'),
@@ -284,7 +307,7 @@ export function initSettings(getToken,getStatus) {
             } catch(error) { message.textContent=error.message; }
             finally {lock(false);}
           })] : help('Available after setup in the standard Mac installation.'),
-      title('Planner controls'),help('These open the planner and discard unsaved settings.'),
+      title('Alerts & sampling'),help('Opening either control closes Settings and discards unsaved changes.'),
       el('div',{class:'settings-links'},alerts,sampling)];
   }
   const renderers={layout:dashboard,look,defaults,profile,storage,monitor};
@@ -341,6 +364,26 @@ export function initSettings(getToken,getStatus) {
     const {revision,profile,preferences,former_members}=data;
     try {
       await api('',{revision,profile,preferences,former_members});
+      // A saved visibility change takes precedence over the current tab's bookmark.
+      const hidden=preferences.hidden || [];
+      const scope=location.hash==='#lab-panel' ? 'lab' : location.hash==='#cluster-panel' ? 'cluster' : null;
+      const hideAccounts=hidden.includes('lab') && hidden.includes('cluster');
+      if((scope && hidden.includes(scope)) || (location.hash==='#accounts-panel' && hideAccounts)) {
+        history.replaceState(history.state,'',hideAccounts ? '#overview' : '#accounts-panel');
+      }
+      if((location.hash==='#compute-panel' && hidden.includes('compute')) ||
+         (location.hash==='#planner-panel' && hidden.includes('planner'))) {
+        history.replaceState(history.state,'',!hidden.includes('planner') ? '#planner-panel' :
+          !hidden.includes('compute') ? '#compute-panel' : '#overview');
+      }
+      if(storageBookmarkHidden(location.hash,hidden)) history.replaceState(history.state,'','#overview');
+      if(location.hash==='#jobs-panel' && hidden.includes('jobs')) history.replaceState(history.state,'','#overview');
+      const hideHistory=hidden.includes('history') && hidden.includes('efficiency');
+      if((location.hash==='#allocation-panel' && hidden.includes('history')) ||
+         (location.hash==='#efficiency-panel' && hidden.includes('efficiency')) ||
+         (hideHistory && ['#history-panel','#history-failures'].includes(location.hash))) {
+        history.replaceState(history.state,'',hideHistory ? '#overview' : '#history-panel');
+      }
       location.reload();
     } catch(error) {lock(false);message.textContent=error.message;}
   };

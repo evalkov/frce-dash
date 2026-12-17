@@ -4,7 +4,7 @@ const metrics={
   cpu:{label:'CPU efficiency',percent:true},
   memory:{label:'Peak RAM ratio',percent:true},
   failures:{label:'Failure rate',percent:true},
-  gpuHours:{label:'GPU-hours',percent:false}
+  gpuHours:{label:'Completed GPU-hours',percent:false}
 };
 const shortDate=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',timeZone:'UTC'});
 const fullDate=new Intl.DateTimeFormat(undefined,{month:'long',day:'numeric',year:'numeric',timeZone:'UTC'});
@@ -16,7 +16,7 @@ const measured=value=>typeof value==='number' && Number.isFinite(value) && value
 const day=value=>typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   Number.isFinite(Date.parse(value+'T00:00:00Z')) && new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value ?
   Date.parse(value+'T00:00:00Z') : null;
-let inspectedDate=null;
+const defaultInspection={date:null};
 
 function ceiling(peak) {
   if(!peak) return 1;
@@ -36,7 +36,7 @@ function svg(tag,attributes) {
   return node;
 }
 
-export function efficiencyTrend(points,metric='cpu',onMetric=()=>{},cpuOnly=false) {
+export function efficiencyTrend(points,metric='cpu',onMetric=()=>{},cpuOnly=false,link=defaultInspection) {
   if(!Object.hasOwn(metrics,metric)) metric='cpu';
   const rows=(Array.isArray(points) ? points : []).filter(p=>day(p?.date)!=null);
   const label=metrics[metric].label;
@@ -78,15 +78,21 @@ export function efficiencyTrend(points,metric='cpu',onMetric=()=>{},cpuOnly=fals
   const grid=[maximum,maximum/2,0].map(value=>el('div',{class:'eff-trend-grid',style:{top:y(value)+'%'}},
     el('span',{},axisText(value)+(metrics[metric].percent ? '%' : ' h'))));
   const guide=el('div',{class:'eff-trend-guide'});
+  const band=el('div',{class:'eff-trend-band',hidden:true});
   const plot=el('div',{class:'eff-trend-plot'+(rows.length>30 ? ' dense' : ''),'aria-hidden':'true'},
-    grid,lines,dots,guide,!reported ? el('span',{class:'eff-trend-unavailable'},'No readings in this period') : null);
+    grid,band,lines,dots,guide,!reported ? el('span',{class:'eff-trend-unavailable'},'No readings in this period') : null);
   const cursor=el('input',{id:'efficiency-trend-cursor',type:'range',min:0,max:rows.length-1,step:1,
     'aria-label':`Inspect daily ${label.toLowerCase()}`,'aria-describedby':'efficiency-trend-help'});
   const detail=el('figcaption',{id:'efficiency-trend-detail',class:'eff-trend-detail'});
-  function inspect(index) {
+  function inspect(index,notify=true) {
     const i=Math.max(0,Math.min(rows.length-1,Math.round(Number(index) || 0))), row=rows[i];
     const known=values[i]!=null;
-    inspectedDate=i===rows.length-1 ? null : row.date;
+    if(notify) {
+      link.date=i===rows.length-1 ? null : row.date;
+      link.period=null;
+      band.hidden=true;
+      link.showDay?.(row.date);
+    }
     cursor.value=i;
     guide.style.left=x(i)+'%';
     guide.classList.toggle('missing',!known);
@@ -107,13 +113,24 @@ export function efficiencyTrend(points,metric='cpu',onMetric=()=>{},cpuOnly=fals
   cursor.addEventListener('pointermove',event=>{
     if(event.pointerType==='mouse' || event.buttons) inspectPointer(event);
   });
-  const saved=rows.findIndex(row=>row.date===inspectedDate);
-  inspect(saved<0 ? rows.length-1 : saved);
+  // A weekly allocation spans several daily efficiency readings. Highlight
+  // the whole week but keep the readout explicitly tied to its last date.
+  link.showPeriod=(start,end)=>{
+    const first=rows.findIndex(row=>row.date===start),last=rows.findIndex(row=>row.date===end);
+    if(first<0 || last<first) return;
+    band.hidden=first===last;
+    band.style.left=x(first)+'%';
+    band.style.width=(x(last)-x(first))+'%';
+    inspect(last,false);
+  };
+  const saved=rows.findIndex(row=>row.date===link.date);
+  inspect(saved<0 ? rows.length-1 : saved,false);
+  if(link.period) link.showPeriod(...link.period);
   const endpoints=el('div',{class:'eff-trend-dates','aria-hidden':'true'},
     el('span',{},shortDate.format(day(rows[0].date))),
     rows.length>1 ? el('span',{},shortDate.format(day(rows.at(-1).date))) : null);
   root.append(el('div',{class:'eff-trend-chart'},el('div',{class:'eff-trend-graph'},plot,cursor),endpoints),detail,
-    el('div',{class:'eff-trend-note'},`${count(reported)} of ${count(rows.length)} days reported · Eastern time`),
+    el('div',{class:'eff-trend-note'},label+' recorded on '+count(reported)+(reported===1 ? ' day' : ' days')),
     el('span',{id:'efficiency-trend-help',class:'eff-trend-help'},
       'Point or tap to inspect a day. Use the arrow keys to move between days. Missing readings leave gaps in the line.'));
   return root;

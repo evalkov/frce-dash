@@ -1,5 +1,6 @@
 import {hasService} from './scope.js';
-import {age, bytes, count, el} from './ui.js';
+import {renderAccountShare} from './accounts.js';
+import {isRecent, age, bytes, count, el} from './ui.js';
 import {historySeries, hours} from './history.js';
 import {signedBytes} from './sunburst.js';
 import {poolSamples, storageDates, storageSeries} from './trends.js';
@@ -158,6 +159,12 @@ function poolCell(value,i,total) {
 
 function memberTable(model,view,select) {
   const {rows,totals}=model;
+  const groups=[
+    ['lab-live','Live jobs',['Active','Pending','GPUs','CPUs']],
+    ['lab-hours','Compute hours',['GPU-hours','CPU-hours']],
+    ['lab-storage','BeeGFS usage & change',['Pool 1 · SSD','Pool 2 · Capacity']]
+  ];
+  const columns=groups.flatMap(([group,,titles])=>titles.map((title,i)=>({group,id:group+'-col-'+i,title})));
   const peak=key=>Math.max(1,...rows.map(row=>row[key] || 0));
   const gpuPeak=peak('gpu'),cpuPeak=peak('cpu');
   function row(item,all=false) {
@@ -168,18 +175,21 @@ function memberTable(model,view,select) {
       onclick:()=>select(all ? '' : item.name)},all ? 'Whole lab' : item.label,
       all ? null : item.owner ? el('small',{},'You') :
         item.service ? el('small',{},'Service') : null);
-    return el('tr',{class:(all ? 'lab-total ' : '')+(active ? 'lab-selected' : '')},
-      el('th',{scope:'row'},model.personalOnly ? item.label : button),
-      fields.map(k=>el('td',{class:item.jobs?.[k] ? 'lab-busy' : 'lab-idle'},count(item.jobs?.[k]))),
+    const header=all ? 'lab-total-header' : 'lab-row-'+item.name;
+    const cells=[
+      ...fields.map(k=>el('td',{class:item.jobs?.[k] ? 'lab-busy' : 'lab-idle'},count(item.jobs?.[k]))),
       hourCell(item,'gpu',gpuPeak,all),hourCell(item,'cpu',cpuPeak,all),
-      item.pools.map((v,i)=>poolCell(v,i,all)));
+      ...item.pools.map((v,i)=>poolCell(v,i,all))];
+    cells.forEach((cell,i)=>{cell.headers=[header,columns[i].group,columns[i].id].join(' ');});
+    return el('tr',{class:(all ? 'lab-total ' : '')+(active ? 'lab-selected' : '')},
+      el('th',{id:header,scope:'row'},model.personalOnly ? item.label : button),cells);
   }
-  const headings=['Account','Active','Pending','GPUs','CPUs','GPU-hours','CPU-hours','Pool 1 · SSD','Pool 2 · Capacity'];
-  return el('div',{id:'lab-table',class:'table-scroll',tabindex:0,role:'region','aria-label':'Usage by account'},
+  return el('div',{id:'lab-table',class:'table-scroll',tabindex:0,role:'region',
+    'aria-label':model.personalOnly ? 'My jobs, compute hours and storage' : 'Lab jobs, compute hours and storage'},
     el('table',{},el('thead',{},
-      el('tr',{},el('th',{}),el('th',{colSpan:4,scope:'colgroup'},'Live jobs'),
-        el('th',{colSpan:2,scope:'colgroup'},'Compute hours'),el('th',{colSpan:2,scope:'colgroup'},'BeeGFS usage & change')),
-      el('tr',{},headings.map(title=>el('th',{scope:'col'},title)))),
+      el('tr',{},el('td',{'aria-hidden':'true',headers:'lab-account-column'}),groups.map(([id,title,names])=>
+        el('th',{id,colSpan:names.length,scope:'colgroup'},title))),
+      el('tr',{},el('th',{id:'lab-account-column',scope:'col'},'Account'),columns.map(({id,title})=>el('th',{id,scope:'col'},title)))),
       el('tbody',{},model.personalOnly ? null : row(totals,true),rows.map(item=>row(item)))));
 }
 
@@ -196,28 +206,33 @@ export function renderLab(status,model,view,rerender,select) {
     [['7d','7 days'],['30d','30 days'],['3m','3 months']].map(([key,title])=>
       el('button',{type:'button',id:'lab-'+key,'aria-pressed':String(view.period===key),
         onclick:()=>{view.period=key;rerender();}},title)));
-  const heading=el('div',{class:'panel-heading'},
-    el('div',{},el('h2',{id:'lab-title'},'Usage by account'),
-      model.personalOnly ? null : !n ? el('p',{class:'help'},'Waiting for the FRCE group roster.') :
-        focused ? el('nav',{class:'lab-selection','aria-label':'Selected account details'},el('strong',{},focused.label),
-          el('a',{href:'#jobs-panel'},'Jobs'),el('a',{href:'#history-panel'},'Compute history'),el('a',{href:'#trends-panel'},'Storage history')) :
-          el('p',{class:'help'},'Select an account to filter jobs and history.')),
-    n ? switcher : null, n ? controls : null);
-  if(!n) return el('div',{},heading,el('p',{class:'help panel-content'},hasService(status) ? 'Personal and CryoSPARC readings are shown below when available.' : 'Personal readings are shown below when available.'));
+  const toolbar=document.getElementById('lab-controls');
+  toolbar.dataset.columns=columns;
+  toolbar.replaceChildren(...(n ? [switcher,controls] : []));
+  if(!n) return el('div',{class:'panel-content help'},el('p',{},'Waiting for the FRCE group roster.'),
+    el('p',{},hasService(status) ? 'Personal and CryoSPARC readings are shown below when available.' : 'Personal readings are shown below when available.'));
+  const selection=model.personalOnly ? null : focused ?
+    el('nav',{class:'lab-selection','aria-label':'Selected account details'},el('strong',{},focused.label),
+      el('a',{href:'#jobs-panel'},'Jobs'),el('a',{href:'#history-panel'},'Utilization history'),el('a',{href:'#trends-panel'},'Storage history')) :
+    el('span',{},'Select an account to filter jobs and history.');
   const coverage=model.totals.pools.map((p,i)=>`Pool ${i+1} · ${p.reported} of ${storageCount} reported`+
     (p.change!=null ? ' · change since '+startDate(p.from) : ''));
   const excluded=hasService(status) && status.sections.lab_history?.data?.excluded_records;
   const reported=model.rows.filter(r=>r.reading?.allocations>0).length;
-  const historyCoverage=model.personalOnly ? 'Compute history is unavailable for this period.' : model.measured<n ? `Partial history · ${model.measured} of ${n} accounts checked for this period. ` :
+  const historyCoverage=model.personalOnly ? 'Allocated hours are unavailable for this period.' : model.measured<n ? `Partial history · ${model.measured} of ${n} accounts checked for this period. ` :
     `Slurm returned allocations for ${reported} of ${n} accounts over three months. `;
-  return el('div',{'data-columns':columns},heading,
+  return el('div',{'data-columns':columns},
+    renderAccountShare(status,focused),
     memberTable(model,view,select),
     el('div',{class:'lab-foot help'},
+      selection,
       el('div',{class:'lab-coverage'},coverage.map(text=>el('span',{},text)),
         storageCount>n ? el('a',{href:'#trends-panel'},'Includes former members’ storage') : null),
       model.measured<n ? el('span',{class:'warning-text'},historyCoverage) : null,
       el('details',{id:'lab-notes'},el('summary',{id:'lab-notes-summary'},'Coverage & check times'),
         el('div',{id:'lab-stamp'}),
+        el('p',{class:'share-note'},'FRCE shares compare running jobs and their allocations across all partitions in the same cluster reading. ',
+          hasService(status) ? 'The cluster counts all service account jobs. The lab table only counts service jobs with a verified lab folder.' : ''),
         model.personalOnly ? el('p',{},'Your jobs across all partitions. Pool usage counts files you own across each pool.') :
         el('p',{},`${n-model.rows.filter(r=>r.service).length} current members${model.rows.some(r=>r.service) ? ' and 1 service account' : ''} across all partitions. `,
           'Bars compare accounts with the highest hours in each column. A dash means data is unavailable.'),
@@ -239,7 +254,7 @@ export function updateLabAge(status,online) {
     const times=checks ? checks.map(c=>c?.last_success_at) : [section?.data?.observed_at];
     const stamp=times.every(Boolean) && times.sort()[0];
     const cached=!online || !['ok','partial'].includes(section?.collection_state) ||
-      checks?.some(c=>c?.state!=='ok') || Date.now()-Date.parse(stamp)>section?.cadence_seconds*2000;
+      checks?.some(c=>c?.state!=='ok') || !times.every(time=>isRecent(time,section?.cadence_seconds));
     const value=!stamp ? section?.refreshing ? 'checking' : 'unavailable' : (cached ? 'cached · ' : '')+age(stamp);
     return el('span',{class:cached ? 'warning-text' : ''},title+' '+value);
   });

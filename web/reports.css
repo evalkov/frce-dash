@@ -3,7 +3,7 @@
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 13px;
 }
 .report-tools {padding-bottom: 12px; border-bottom: 1px solid var(--line);}
-.report-tools h3 {margin-right: auto;}
+.report-tools label {margin-right:auto;}
 .report-tools label {font-weight: 600;}
 #report-month {margin-left: 5px; max-width: 100%;}
 #report-download {color: var(--blue); background: var(--soft-blue); border-color: var(--blue); font-weight: 650;}
@@ -35,7 +35,7 @@
 #report-body .report-method {margin-top: 16px; border-top: 1px solid var(--line); padding-top: 10px;}
 @container (max-width: 810px) {
   #report-highlights {grid-template-columns: repeat(2,minmax(0,1fr));}
-  .report-tools h3 {flex: 1 1 100%;}
+  .report-tools label {flex: 1 1 100%;}
 }
 @container (max-width: 650px) {
   .report-columns {display: none;}
@@ -57,11 +57,9 @@
     --ink: #111; --line: #bbb; --muted: #444; --blue: #164676; --teal: #1b624e;
     --amber: #74460a; --bg: white; --surface: white; color-scheme: light;
   }
-  .print-report > :not(main), .print-report main > :not(#planner-panel),
-  .print-report #planner-panel > :not(#planner-content),
-  .print-report .report-tools, .print-report #report-individual {display: none !important;}
-  .print-report :is(main,#planner-panel,#planner-content) {padding: 0; margin: 0; border: 0; max-width: none;}
-  .print-report #reports {container-type: normal;}
+  body.print-report {overflow:visible !important;}
+  .print-report > :not(#report-body), .print-report #report-individual,
+  .print-report #tool-dialog::backdrop {display:none !important;}
   .print-report .report-grid li {break-inside: avoid; padding: 4px 0; font-size: 10px;}
   .print-report .report-columns, .print-report #report-body :is(.help,small,.badge) {font-size: 9px;}
   .print-report .report-card {padding: 4px; border: 1px solid var(--line);}

@@ -2,15 +2,15 @@
 .cluster-controls,.cluster-toolbar,.cluster-toolbar>div {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px;
 }
-#cluster-panel :is(input,select) {
+#cluster-panel :is(input,select),#cluster-partition {
   max-width: 100%; min-width: 0; color: var(--ink); background: var(--surface);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font-size: 13px;
 }
-#cluster-panel .source-stamp {max-width: 100%;}
+#cluster-panel .source-stamp,#cluster-stamp {max-width: 100%;}
 #cluster-stamp {min-width: 106px;}
 .cluster-overview {
   display: grid; grid-template-columns: 1fr 1fr 1fr 1.6fr 1fr;
-  padding: 6px 24px 12px; gap: 12px; margin-bottom: 8px;
+  margin: 0 24px 14px; padding: 12px 16px; gap: 12px; border-radius: 8px; background: var(--bg);
 }
 .cluster-overview>div {display: grid; gap: 1px; color: var(--muted); align-content: start;}
 .cluster-overview span {font-size: 12px; font-weight: 450;}
@@ -18,14 +18,14 @@
 .cluster-overview small,.cluster-overview small strong {font-size: 11px; font-weight: 450;}
 .cluster-memory {display: block; width: 100%; margin-top: 5px; height: 3px; background: var(--usage-track); border-radius: 2px;}
 .cluster-memory i {display: block; background: var(--usage-fill); height: 100%; border-radius: inherit;}
-.cluster-columns {display: grid; grid-template-columns: minmax(0, 39fr) minmax(0, 61fr); gap: 20px;}
+.cluster-columns {display: grid; grid-template-columns: minmax(0, 61fr) minmax(0, 39fr); gap: 20px;}
 .cluster-columns .help,.cluster-explanation {font-size: 12px; margin-top: 9px;}
 .cluster-toolbar {min-height: 35px; justify-content: space-between; margin-bottom: 6px;}
 .cluster-toolbar h3 {font-size: 14px; font-weight: 550;}
 .cluster-toolbar>div {gap: 8px; min-width: 0;}
 #cluster-search {width: 150px;}
 #cluster-filter {max-width: 150px;}
-.cluster-capacity {border-right: 1px solid var(--line); padding-right: 20px; min-width: 0;}
+.cluster-capacity {border-left: 1px solid var(--line); padding-left: 20px; min-width: 0;}
 .cluster-columns :is(td,th) {text-align: right; padding: 7px 6px; font-size: 12px; white-space: nowrap;}
 .cluster-columns th {font-size: 11px; font-weight: 500; color: var(--muted);}
 .cluster-columns :is(td,th):first-child {text-align: left;}
@@ -34,7 +34,7 @@
 .cluster-capacity td:nth-child(2) {width: 100%;}
 .cluster-capacity td:last-child strong {color: var(--ink); font-weight: 500;}
 .cluster-percent {color: var(--muted);}
-.cluster-scroll-hint {display: none;}
+.cluster-fields {display:none;}
 .cluster-capacity tbody tr:nth-child(2)>* {border-bottom: 1px solid var(--line);}
 .cluster-capacity tbody tr:nth-child(-n+2) :is(th,td) {font-size: 12px; padding-block: 8px;}
 .cluster-track {display: flex; overflow: hidden; border-radius: 3px; height: 10px; background: var(--usage-track);}
@@ -78,8 +78,18 @@
   .cluster-overview>div:nth-child(n+4) {grid-column: span 3;}
   .cluster-overview>div:nth-child(4) {border: 0; padding: 0;}
 }
+@media(max-width:780px) {
+  .cluster-controls {justify-content:space-between;}
+  .cluster-fields {display:flex; margin-bottom:6px; gap:0;}
+  .cluster-fields button {flex:1; font-size:12px; padding-inline:3px;}
+  #cluster-users[data-columns=allocations] tr > :nth-child(n+5),
+  #cluster-users[data-columns=jobs] tr > :nth-child(n+2):nth-child(-n+4),
+  #cluster-users[data-columns=jobs] tr > :nth-child(n+7),
+  #cluster-users[data-columns=requests] tr > :nth-child(n+2):nth-child(-n+6) {display:none;}
+  #cluster-users tr> :nth-child(7) {border-left:0;}
+}
 @media(max-width:600px) {
-  .cluster-overview {grid-template-columns: repeat(2,minmax(0,1fr)); padding: 12px 16px; gap: 12px;}
+  .cluster-overview {grid-template-columns: repeat(2,minmax(0,1fr)); margin:0 12px 10px; padding:10px; gap:10px;}
   .cluster-overview>div,.cluster-overview>div:nth-child(n+4) {grid-column: span 1;}
   .cluster-overview>div:nth-child(4) {grid-column: 1/-1; order: 1;}
   .cluster-overview>div+div {border: 0; padding: 0;}
@@ -92,12 +102,22 @@
   .cluster-capacity .cluster-percent {display: none;}
   .cluster-capacity table tbody tr>td:nth-child(2) {grid-row: 2; grid-column: 1/-1; padding: 0 0 5px; border: 0;}
   .cluster-capacity .cluster-track,.cluster-capacity tr:nth-child(-n+2) .cluster-track {height: 9px;}
-  .cluster-scroll-hint {display: inline;}
+  #cluster-users table {table-layout:fixed;}
+  #cluster-users[data-columns=allocations] th:is(:nth-child(2),:nth-child(3)) {width:18%;}
+  #cluster-users[data-columns=allocations] th:nth-child(4) {width:27%;}
+  #cluster-users :is(th,td,button) {white-space:normal; overflow-wrap:anywhere; min-width:0;}
+  #cluster-users .cluster-models {min-width:0; max-width:none;}
   #cluster-search {width: 112px;}
-  #cluster-panel #cluster-filter {max-width: 108px;}
+  #cluster-panel #cluster-filter {max-width: 130px;}
+  .cluster-ranking .cluster-toolbar>div {flex:1 1 224px;}
+  .cluster-ranking .cluster-toolbar>div>* {flex:1;}
   #cluster-users button {min-height: 26px;}
   #cluster-users tbody button {white-space: normal; flex-wrap: wrap; max-width: 112px; overflow-wrap: anywhere;}
   #cluster-users :is(td,th) {padding-inline: 4px;}
-  #cluster-users td:first-child {width: 112px;}
-  #cluster-users .cluster-amount {min-width: 42px;}
+  #cluster-users td:first-child {min-width:0;}
+  #cluster-users .cluster-amount {min-width:0;}
+}
+@media(max-width:360px) {
+  #cluster-users th button {font-size:10px; padding-inline:0;}
+  #cluster-users th {padding-inline:2px;}
 }

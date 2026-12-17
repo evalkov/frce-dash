@@ -1,5 +1,5 @@
 import {hasService,profileKey} from './scope.js';
-import {el} from './ui.js';
+import {isRecent, el} from './ui.js';
 
 const labels={cpu:'CPU only',gpu:'Any GPU',mixed:'Mixed models',unknown:'Unknown'};
 export const requestLabel=model=>Object.hasOwn(labels,model) ? labels[model] : model.toUpperCase();
@@ -10,7 +10,7 @@ export function planningData(status, online=true, now=Date.now(), records=null) 
   const when=history?.observed_at;
   const available=Array.isArray(history?.buckets) && Array.isArray(history?.members) && Number.isFinite(Date.parse(when));
   const cached=available && (!online || !['ok','partial'].includes(planning.collection_state) ||
-    Math.abs(now-Date.parse(when))>(planning.cadence_seconds || 3600)*2000);
+    !isRecent(when,planning.cadence_seconds || 3600,now));
   // A live roster may change while the hourly report is still cached.
   // Do not assign a previous owner's measurements to a reused account.
   const roster=compute?.data?.lab?.members || history?.members || lab_history?.data?.members ||

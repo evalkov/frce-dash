@@ -1,3 +1,4 @@
+import {isRecent} from './ui.js';
 import {hasService,labName} from './scope.js';
 import {failureLabels} from './failures.js';
 import {labModel} from './lab.js';
@@ -16,7 +17,7 @@ export function reportMonths(now=Date.now()) {
 
 function cached(section,at,now,online) {
   return !online || !['ok','partial'].includes(section.collection_state) ||
-    !Number.isFinite(Date.parse(at)) || Math.abs(now-Date.parse(at))>(section.cadence_seconds || 3600)*2000;
+    !isRecent(at,section.cadence_seconds || 3600,now);
 }
 
 function addCauses(totals,values) {

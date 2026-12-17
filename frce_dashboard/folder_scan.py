@@ -29,7 +29,8 @@ gaps=[]
 def partition(path):
     if os.path.realpath(path)!=path:
         raise ValueError('Expected a folder without symlinks')
-    scopes.append(dict(path=path,shallow=True,service=os.stat(path,follow_symlinks=False).st_uid==uid))
+    info=os.stat(path,follow_symlinks=False)
+    scopes.append(dict(path=path,shallow=True,service=info.st_uid==uid,modified=info.st_mtime))
     try:
         with os.scandir(path) as entries:
             for entry in entries:
@@ -38,7 +39,8 @@ def partition(path):
                     if path==root and uid is not None:
                         partition(entry.path)
                     else:
-                        scopes.append(dict(path=entry.path,shallow=False,service=entry.stat(follow_symlinks=False).st_uid==uid))
+                        info=entry.stat(follow_symlinks=False)
+                        scopes.append(dict(path=entry.path,shallow=False,service=info.st_uid==uid,modified=info.st_mtime))
     except OSError as exc:
         gaps.append(dict(path=path,message=str(exc)))
 partition(root)

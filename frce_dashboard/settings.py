@@ -1,6 +1,8 @@
 """Private, per-installation dashboard preferences and verified user profiles."""
 
+from contextlib import contextmanager
 from copy import deepcopy
+import fcntl
 import json
 from pathlib import Path
 import re
@@ -9,13 +11,15 @@ import threading
 import time
 
 from .collector import atomic_json, load_config, with_former_members
+from .inventory import inventory_version
 from .member_quota import validate_former_members
+from .pool_inventory import Pool1Scan, supported as pool1_supported
 from .profiles import build_profile, discover_profile, profile_values
 from .service import APP_ID, configuration_id, Dashboard, project_build
 
 ROOT = Path(__file__).resolve().parents[1]
 PANELS = ['lab', 'jobs', 'cluster', 'compute', 'history', 'efficiency', 'planner', 'trends', 'usage',
-          'pool', 'folders', 'storage', 'health']
+          'pool', 'inventory', 'folders', 'storage', 'health']
 DEFAULTS = dict(theme='system', density='comfortable', accent='blue', scope='lab',
                 gpu='all', range='3m', storage_range='7d', auto_refresh=True,
                 order=PANELS, hidden=[])
@@ -39,11 +43,14 @@ def preferences(values):
         if (not isinstance(panels, list) or any(p not in PANELS for p in panels)
                 or len(set(panels)) != len(panels)):
             raise ValueError('Unknown or repeated dashboard section')
-    # Keep the user's custom order when upgrading a pre-efficiency layout.
-    order = result['order']
-    if set(order) == set(PANELS) - {'efficiency'}:
-        pos = order.index('history') + 1
-        result['order'] = [*order[:pos], 'efficiency', *order[pos:]]
+    # Preserve custom layouts saved before optional panels were introduced.
+    order = list(result['order'])
+    if set(PANELS) - set(order) <= {'efficiency', 'inventory'}:
+        if 'efficiency' not in order:
+            order.insert(order.index('history')+1, 'efficiency')
+        if 'inventory' not in order:
+            order.insert(order.index('folders'), 'inventory')
+        result['order'] = order
     if set(result['order']) != set(PANELS) or len(result['hidden']) == len(PANELS):
         raise ValueError('Keep at least one section visible and list each section once')
     return result
@@ -80,7 +87,7 @@ def settings_path(config_path, cache):
 class Profiles:
     def __init__(self, path, cache):
         self.path, self.cache = path.resolve(), cache.resolve()
-        self.file = settings_path(path, cache)
+        self.file = settings_path(self.path, self.cache)
         self.template = load_config(self.path)
         self.saved = self._read()
         # An upgraded installation may have a private copy of its old site
@@ -195,6 +202,17 @@ class Profiles:
         config = self._config(data, verified)
         row = dict(profile=profile_values(config), preferences=preferences(data['preferences']),
                    former_members=config.get('former_members', []))
+        # Retain old layout slots, but don't count panels the profile cannot show.
+        visible = set(PANELS) - set(row['preferences']['hidden'])
+        modern = pool1_supported(config)
+        if not config['beegfs_path'] or modern:
+            visible.discard('folders')
+        if visible == {'inventory'} and not modern:
+            cache, _ = self.paths(config)
+            if not any(inventory_version(config, cache, pool) for pool in ('all', '1')):
+                visible.discard('inventory')
+        if not visible:
+            raise ValueError('Keep at least one available dashboard section visible')
         users = dict(self.saved.get('users', {}))
         if not self.setup:
             users[self.config['account']] = self._record()
@@ -203,9 +221,27 @@ class Profiles:
                      schedules=self.saved.get('schedules', {}))
         return config, row['preferences'], saved
 
-    def commit(self, config, prefs, saved):
+    @contextmanager
+    def _write_access(self):
+        # Another service can save between prepare() and commit(). Lock a
+        # stable sibling because atomic_json replaces the settings file.
+        self.file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with self.file.with_suffix('.lock').open('a') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError('Another dashboard is saving settings. Try again.') from None
+            if self.saved != self._read():
+                raise ValueError('Settings changed elsewhere. Reload before saving.')
+            yield
+
+    def _publish(self, config, prefs, saved):
         atomic_json(self.file, saved)
         self.saved, self.config, self.prefs, self.setup = saved, config, prefs, False
+
+    def commit(self, config, prefs, saved):
+        with self._write_access():
+            self._publish(config, prefs, saved)
 
     def schedule_enabled(self):
         if self.setup:
@@ -221,16 +257,17 @@ class Profiles:
         before = self.saved
         config, prefs, saved = self.prepare(dict(self._record(), revision=self.revision))
         saved['schedules'] = dict(saved['schedules'], **{config['account']:enabled})
-        self.commit(config, prefs, saved)
-        try:
-            scratch_daily.configure(enabled, config)
-        except Exception:
-            if before:
-                atomic_json(self.file, before)
-            else:
-                self.file.unlink(missing_ok=True)
-            self.saved = before
-            raise
+        with self._write_access():
+            self._publish(config, prefs, saved)
+            try:
+                scratch_daily.configure(enabled, config)
+            except Exception:
+                if before:
+                    atomic_json(self.file, before)
+                else:
+                    self.file.unlink(missing_ok=True)
+                self.saved = before
+                raise
 
 
 class _SetupDashboard:
@@ -265,6 +302,7 @@ class LocalDashboard:
         dashboard = Dashboard(config, cache, collect=sources, storage_id=storage_id)
         try:
             sources.seed(dashboard.snapshot()['sections'])
+            dashboard.pool1_scan = Pool1Scan(config, cache) if pool1_supported(config) else None
             dashboard.folders = monitor
             if config['beegfs_path'] and monitor is None:
                 dashboard.folders = FolderMonitor(config, cache.parent)
@@ -280,6 +318,9 @@ class LocalDashboard:
         with self.changes:
             data = self.current.snapshot()
             return dict(data, preferences=self.profiles.prefs, settings_revision=self.profiles.revision,
+                        inventory_version=inventory_version(self.current.config, self.current.cache_path),
+                        pool1_inventory_version=inventory_version(self.current.config, self.current.cache_path, '1'),
+                        pool1_scan=self.current.pool1_scan.status() if self.current.pool1_scan else None,
                         profile_id=(configuration_id(self.profiles.original)
                                     if self.current.cache_path==self.profiles.cache else self.current.storage_id),
                         personal_only=not self.current.config['lab_group'],

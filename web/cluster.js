@@ -1,4 +1,5 @@
 import {bytes, count, disclosure, el, empty, table, sumResource} from './ui.js';
+import {clusterAccounts} from './accounts.js';
 
 const fields=['running','pending','cpus','gpus','pending_cpus','pending_gpus'];
 const blank=()=>Object.fromEntries(fields.map(key=>[key,0]));
@@ -80,10 +81,11 @@ export function allocationParts(users,resource,key) {
   return {mismatch:false,parts,unattributed:allocated-assigned};
 }
 
-export function selectUsers(users,{sort='gpus',descending=true,search='',filter='all'}={}) {
+export function selectUsers(users,{sort='gpus',descending=true,search='',filter='all',members}={}) {
   const query=search.trim().toLowerCase();
   return users.filter(r=>r.user.toLowerCase().includes(query) &&
-    (filter==='all' || (filter==='gpu-users' ? r.gpus>0 : filter==='pending' ? r.pending>0 : r.models[filter]>0)))
+    (filter==='all' || (filter==='scope:lab' ? members?.has(r.user) :
+      filter==='gpu-users' ? r.gpus>0 : filter==='pending' ? r.pending>0 : r.models[filter]>0)))
     .sort((a,b)=>{
       if(a[sort]==null || b[sort]==null) return Number(a[sort]==null)-Number(b[sort]==null) || order(a,b);
       const diff=sort==='user' ? a.user.localeCompare(b.user) : a[sort]-b[sort];
@@ -91,7 +93,7 @@ export function selectUsers(users,{sort='gpus',descending=true,search='',filter=
     });
 }
 
-const state={scope:'all',sort:'gpus',descending:true,search:'',filter:'all',pinned:''};
+const state={scope:'all',sort:'gpus',descending:true,search:'',filter:'all',pinned:'',columns:'allocations'};
 const value=(key,n)=>el('strong',{id:'cluster-'+key},count(n));
 const fraction=(used,total)=>used==null || total==null ? '—' : count(used)+' / '+count(total);
 const memoryText=m=>m?.used==null ? '—' : bytes(m.used)+' / '+bytes(m.total);
@@ -147,8 +149,8 @@ function resourceChart(model,inspect) {
     el('div',{class:'cluster-toolbar'},el('h3',{},'Node capacity'),
       el('span',{class:'source-stamp','data-queue-check':'nodes'})),
     el('table',{'aria-label':'CPU and GPU capacity by model'},
-      el('thead',{},el('tr',{},el('th',{colSpan:2},'Resource'),el('th',{},'Used / total'),
-        el('th',{class:'cluster-percent'},'Used %'),el('th',{},'Blocked'),el('th',{},'Free'))),
+      el('thead',{},el('tr',{},el('th',{scope:'colgroup',colSpan:2},'Resource'),el('th',{scope:'col'},'Used / total'),
+        el('th',{scope:'col',class:'cluster-percent'},'Used %'),el('th',{scope:'col'},'Blocked'),el('th',{scope:'col'},'Free'))),
       el('tbody',{onpointerleave:()=>inspect('')},rendered)),
     detail,
     el('p',{class:'help'},'Bars show allocations. Free excludes blocked and unknown capacity. ',capacity.saturated ? count(capacity.saturated)+
@@ -182,11 +184,20 @@ function userList(status,queue,inspect) {
   if(!queue) return empty(status.sections.compute.refreshing ? 'Checking the cluster queue…' :
     'Cluster queue unavailable. See collection details for the latest check.');
   if(!queue.users.length) return empty('No running or pending jobs in this selection.');
-  const members=new Set(status.sections.compute.data.lab?.members?.map(m=>m.name));
-  const region=el('div',{id:'cluster-users',class:'table-scroll',tabindex:0,role:'region','aria-label':'Cluster allocations by username'});
+  const members=new Set(clusterAccounts(status));
+  const region=el('div',{id:'cluster-users',class:'table-scroll',tabindex:0,role:'region',
+    'aria-label':'Cluster allocations by username','data-columns':state.columns});
+  const switcher=el('div',{class:'job-options cluster-fields',role:'group','aria-label':'Cluster table columns'},
+    [['allocations','Allocations'],['jobs','Jobs'],['requests','Requests']].map(([key,label])=>
+      el('button',{id:'cluster-columns-'+key,type:'button','aria-controls':'cluster-users',
+        'aria-pressed':String(key===state.columns),onclick:()=>{
+          region.dataset.columns=state.columns=key;
+          for(const button of switcher.children) button.setAttribute('aria-pressed',String(button.id==='cluster-columns-'+key));
+        }},label)));
   const total=el('h3',{id:'cluster-user-count'});
   const types=[...new Set(queue.users.flatMap(r=>Object.keys(r.models)))].sort();
-  const choices=[['all','All users'],['gpu-users','GPU users'],['pending','With pending jobs'],...types.map(k=>[k,modelLabel(k)])];
+  const choices=[['all','All users'],...(members.size ? [['scope:lab',status.personal_only ? 'My account' : 'Lab accounts']] : []),
+    ['gpu-users','GPU users'],['pending','With pending jobs'],...types.map(k=>[k,modelLabel(k)])];
   if(!choices.some(([key])=>key===state.filter)) state.filter='all';
   const filter=el('select',{id:'cluster-filter','aria-label':'Filter users by jobs or GPU model',
     onchange:e=>{state.filter=e.target.value;draw();}},
@@ -224,7 +235,7 @@ function userList(status,queue,inspect) {
   }
   function draw() {
     const focus=document.activeElement?.id;
-    const users=selectUsers(queue.users,state);
+    const users=selectUsers(queue.users,{...state,members});
     total.textContent=(users.length===queue.users.length ? count(users.length) :
       count(users.length)+' of '+count(queue.users.length))+(queue.users.length===1 ? ' user' : ' users');
     region.replaceChildren(el('table',{'aria-label':'Queue by user'},el('thead',{},el('tr',{},
@@ -237,9 +248,8 @@ function userList(status,queue,inspect) {
     inspect('');
   }
   draw();
-  return el('div',{class:'cluster-ranking'},el('div',{class:'cluster-toolbar'},total,el('div',{},search,filter)),region,
-    el('p',{class:'help'},'Requests are pending jobs. User filters apply to this list only.',
-      el('span',{class:'cluster-scroll-hint'},' Scroll across for queue details.')));
+  return el('div',{class:'cluster-ranking'},el('div',{class:'cluster-toolbar'},total,el('div',{},search,filter)),switcher,region,
+    el('p',{class:'help'},'Requests are pending jobs. User filters apply to this list only.'));
 }
 
 export function renderCluster(status,refreshStamps) {
@@ -273,12 +283,11 @@ export function renderCluster(status,refreshStamps) {
     document.getElementById('cluster-partition').focus({preventScroll:true});
   }},scopes.map(([key,label])=>el('option',{value:key,selected:state.scope===key},label)));
   const opened=panel.querySelector('#cluster-breakdown')?.open;
-  const heading=el('div',{class:'panel-heading'},
-    el('h2',{id:'cluster-title'},'Cluster usage by user'),
-    el('div',{class:'cluster-controls'},selector,el('span',{id:'cluster-stamp',class:'source-stamp','data-queue-check':'cluster_users'})));
-  panel.replaceChildren(heading,overview(model),
+  document.getElementById('cluster-controls')?.replaceChildren(selector,
+    el('span',{id:'cluster-stamp',class:'source-stamp','data-queue-check':'cluster_users'}));
+  panel.replaceChildren(overview(model),
     el('div',{class:'panel-content'},
-      el('div',{class:'cluster-columns'},resourceChart(model,inspect),userList(status,model.queue,inspect)),
+      el('div',{class:'cluster-columns'},userList(status,model.queue,inspect),resourceChart(model,inspect)),
       el('p',{class:'help cluster-explanation'},
         'Running allocations across all users, including all service account jobs. Pending arrays can share a queue record. ',
         data?.cluster?.other_records ? count(data.cluster.other_records)+' other job states excluded cluster-wide. ' : '',

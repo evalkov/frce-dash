@@ -142,8 +142,8 @@ export function renderEfficiency(status,online) {
   filters.append(ratioControl);
   const buttons=[['history','GPU jobs · 7 days'],['live','Running GPU jobs'],['all','All allocations · 7 days']]
     .map(([key,label])=>el('button',{type:'button',id:'efficiency-'+key,onclick:()=>{mode=key;draw();}},label));
-  const heading=el('div',{class:'balance-heading'},el('h3',{id:'efficiency-title'},'Resource efficiency'),
-    el('div',{class:'job-options',role:'group','aria-label':'Efficiency view'},buttons));
+  const heading=el('div',{class:'balance-heading'},el('h3',{id:'efficiency-title'},'Request sizing'),
+    el('div',{class:'job-options',role:'group','aria-label':'Request sizing view'},buttons));
   function draw() {
     for(const button of buttons) button.setAttribute('aria-pressed',String(button.id==='efficiency-'+mode));
     ratioControl.hidden=mode==='all';
