@@ -998,6 +998,21 @@ try {
     await click('#job-cryosparc-200-main-copy');
     await until("document.getElementById('job-cryosparc-200-main-details').open");
     assert.equal(await evaluate('window.getSelection().toString()'),rootPath+'/projects/example-run/J17');
+    // Reproduce a background refresh without moving focus away from Copy.
+    const running=fixture.sections.compute.data.cryosparc.rows[0];
+    const originalFolder=running.folder;
+    const changeReading=async(folder,cpus)=>{
+      Object.assign(running,{folder,cpus});
+      await evaluate("document.getElementById('refresh').click()");
+      await until("document.querySelector('#job-cryosparc-200-main-toggle .job-hardware').innerText.includes('"+cpus+" CPUs')");
+    };
+    await changeReading(originalFolder,9);
+    assert.equal(await evaluate('window.getSelection().toString()'),originalFolder,
+      'A refresh keeps the same job path selected for manual copy');
+    await changeReading(originalFolder+'-new',10);
+    assert.equal(await evaluate('window.getSelection().toString()'),'',
+      'Never substitute a changed job path for the text the user selected');
+    await changeReading(originalFolder,8);
     await evaluate("delete navigator.clipboard");
     await click('#job-cryosparc-200-main-toggle');
     await evaluate("document.getElementById('job-personal-100-main-toggle').focus()");

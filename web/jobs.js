@@ -162,6 +162,23 @@ export function folderLabel(job) {
   return parts.slice(job.folder_source==='output' || job.folder_source==='error' || tail.length<=5 ? -2 : -1).join('/');
 }
 
+// A refresh rebuilds the rows while someone may still be copying a path.
+// Only restore a complete selection on the same job with the same folder.
+export function rememberJobPath() {
+  const selection=window.getSelection();
+  if(!selection || selection.isCollapsed) return;
+  const node=selection.anchorNode;
+  const path=node?.nodeType===Node.TEXT_NODE ? node.parentElement : node;
+  if(!path?.matches?.('.job-path[id]') || !path.contains(selection.focusNode) ||
+      selection.toString()!==path.textContent) return;
+  const {id,textContent}=path;
+  return ()=>{
+    const next=document.getElementById(id);
+    if(next?.textContent===textContent && next.closest('details[open]') && !next.closest('[hidden]'))
+      selection.selectAllChildren(next);
+  };
+}
+
 function copyFolder(job,id) {
   const feedback=el('span',{class:'job-copy-feedback',role:'status'});
   let timer;
@@ -171,9 +188,10 @@ function copyFolder(job,id) {
         await navigator.clipboard.writeText(job.folder);
         feedback.textContent='Copied';
       } catch {
-        const row=button.closest('.job-row');
-        row.querySelector('details').open=true;
-        window.getSelection()?.selectAllChildren(row.querySelector('.job-path'));
+        const path=document.getElementById(id+'-path');
+        if(path?.textContent!==job.folder || path.closest('[hidden]')) return;
+        path.closest('details').open=true;
+        window.getSelection()?.selectAllChildren(path);
         feedback.textContent='Path selected for manual copy';
       }
       clearTimeout(timer);
@@ -192,7 +210,7 @@ function jobFacts(job,id,when,timing,source,personal,number) {
       job.partition ? fact('Partition',job.partition) : null,
       job.pending ? fact('Requested',nodes+' · '+requestedMemory(job)) :
         start ? fact('Started',dateTime(start*1000)) : null,
-      job.folder ? fact(source,el('code',{class:'job-path'},job.folder)) : fact('Folder','Unavailable'),
+      job.folder ? fact(source,el('code',{class:'job-path',id:id+'-path'},job.folder)) : fact('Folder','Unavailable'),
       job.workdir && job.folder && job.workdir!==job.folder ?
         fact('Launch directory',el('code',{class:'job-path'},job.workdir)) : null),
     job.pending ? queuedDetail(job,id,when,timing,personal,number) : null);

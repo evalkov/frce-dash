@@ -3,7 +3,7 @@ import {computeSummary, renderCompute} from './compute.js';
 import {partitionLimits} from './fit.js';
 import {renderCluster} from './cluster.js';
 import {initPlanner, renderPlanner, updatePlannerAge} from './planner.js';
-import {jobOverview, renderJobs, readingStatus} from './jobs.js';
+import {jobOverview, renderJobs, readingStatus, rememberJobPath} from './jobs.js';
 import {renderHistory, updateHistoryAge} from './history.js';
 import {renderLabEfficiency,updateEfficiencyAge} from './lab_efficiency.js';
 import {renderTrends, updateTrendsAge, storageOwnerAction, syncOwnerHighlight} from './trends.js';
@@ -43,6 +43,7 @@ function render(resetAccount=false) {
   syncStorageViews(status);
   syncInventory(status);
   const opened = [...document.querySelectorAll('details[open]')].map(d => d.id);
+  const restoreJobPath=rememberJobPath();
   const focused = document.activeElement?.id;
   const scroll = window.scrollY;
   const tableScroll = [...document.querySelectorAll('.table-scroll')].map(node => [node.id,node.scrollLeft,node.scrollTop]);
@@ -123,6 +124,7 @@ function render(resetAccount=false) {
   opened.forEach(id => { const node=byId(id); if(node) node.open=true; });
   tableScroll.forEach(([id,left,top]) => { const node=byId(id); if(node) {node.scrollLeft=left;node.scrollTop=top;} });
   if (focused && byId(focused)) byId(focused).focus({preventScroll:true});
+  restoreJobPath?.();
   if (window.scrollY !== scroll) window.scrollTo({top:scroll,behavior:'instant'});
   updateFreshness();
   updateNavigation();
