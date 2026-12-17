@@ -183,7 +183,7 @@ export function renderUsage(snapshot) {
 
 function capacityBar(total, used, available, label, reserved) {
   const share=percent(used,total);
-  if(!Number.isFinite(share)) return el('span',{class:'storage-used'},'—');
+  if(!Number.isFinite(share)) return null;
   const ratio=share>0 && share<1 ? '<1%' : share>99 && share<100 ? '>99%' : Math.round(share)+'%';
   const description=[label,bytes(used)+' used ('+share.toFixed(1)+'%)',
     available==null ? 'Available space unknown' : bytes(available)+' available',
@@ -349,10 +349,13 @@ export function locationSummary(snapshot,row) {
   const accessNote=el('small',{class:'storage-access'+(access!=='Writable' || warnings.length ? ' warning-text' : ''),
     title:dateTime(check?.last_success_at)},[access,...warnings].join(' · '));
   const available=row.state==='ok' ? row.available_bytes : null;
-  const usage=capacityBar(row.total_bytes,row.state==='ok' ? row.used_bytes : null,available,
+  const bar=capacityBar(row.total_bytes,row.state==='ok' ? row.used_bytes : null,available,
     row.label+' · '+capacityScope(row,snapshot.account),row.reserved_bytes);
+  const usage=bar || el('span',{class:'storage-used'},'—');
   const capacity=el('strong',{class:'storage-available'},available==null ? 'Unknown' : bytes(available));
-  return {accessNote,usage,capacity};
+  const description=[accessNote.textContent,bar ? bar.textContent : 'Usage unknown',
+    available==null ? 'Available space unknown' : bytes(available)+' available'].join(', ');
+  return {accessNote,usage,capacity,description};
 }
 
 export function locationDetails(snapshot,row,history) {
@@ -378,8 +381,7 @@ export function locationDetails(snapshot,row,history) {
     row.quota?.state === 'finite' ? muted(`${bytes(row.quota.used_bytes)} owned · Soft byte limit ${bytes(row.quota.soft_bytes)} · Hard byte limit ${bytes(row.quota.hard_bytes)}${row.quota.grace_expires_at ? ` · Grace expires ${new Date(row.quota.grace_expires_at*1000).toLocaleString()}` : ''}`) : null,
     row.quota?.state === 'finite' ? muted(`File limits · Soft ${row.quota.soft_files ?? 'no finite limit'} · Hard ${row.quota.hard_files ?? 'no finite limit'} · ${count(row.quota.used_files)} files owned`) : null,
     row.error ? el('p', {class:'diagnostic'}, row.error) : null);
-  const scope=capacityScope(row,snapshot.account);
-  const stats=[scope];
+  const stats=history && row.id==='beegfs' ? [] : [capacityScope(row,snapshot.account)];
   if(row.state==='ok') {
     if(row.used_bytes!=null && bytes(history?.used_bytes)!==bytes(row.used_bytes))
       stats.push(bytes(row.used_bytes)+(history ? ' used at capacity check' : ' used'));

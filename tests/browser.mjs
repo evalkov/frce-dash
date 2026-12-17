@@ -775,6 +775,8 @@ try {
   assert.equal(await evaluate("document.querySelector('.gpu-ceilings').textContent.includes('L40S 22')"),true);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('#compute-policy tbody tr')[1].cells].map(cell=>cell.textContent)"),
     ['L40S','22','26','22']);
+  await click('#trends-fs-beegfs');
+  assert.match(await evaluate("document.querySelector('#storage-selection .trend-note').textContent"),/all BeeGFS users/);
   await click('#trends-fs-home');
   assert.match(await evaluate("document.querySelector('#storage-policy-home').textContent"),/256 GB/);
   await click('#trends-fs-scratch');

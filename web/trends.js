@@ -185,9 +185,7 @@ function picker({pools,locations},state,choose) {
     const delta=state.history && changeValue(change,active?'trends-change':undefined);
     if(delta) delta.title=change!=null ? 'Change in used space from first to last reading' :
       source.tracked===false ? 'No history for this location' : 'Needs two readings';
-    const label=[source.name,summary?.accessNote.textContent,
-      summary && (summary.usage.textContent==='—' ? 'Usage unknown' : summary.usage.textContent),
-      summary && (summary.capacity.textContent==='Unknown' ? 'Available space unknown' : summary.capacity.textContent+' available'),
+    const label=[source.name,summary?.description,
       delta && (change==null ? delta.title : 'Change in used space '+delta.textContent)];
     return el('button',{id:'trends-'+source.id,type:'button',
       class:summary?'trend-source storage-source':'trend-source',
@@ -225,11 +223,10 @@ function sourceNote(source,state) {
     const who=state.owner==='you' ? 'your account' : 'the CryoSPARC account';
     return 'Files owned by '+who+' across this pool.';
   }
-  if(!state.capacity) return source.row.path;
+  if(source.check==='beegfs' || source.row.filesystem_type==='beegfs')
+    return 'Space used by all BeeGFS users. Choose a pool under BeeGFS ownership for account usage.';
   if(source.check==='home' || (!source.row.filesystem_type && !source.series.last)) return '';
-  if(source.check==='beegfs') return 'All users across both BeeGFS pools.';
-  if(source.tracked) return 'Space used by everyone on this share.';
-  return 'Capacity only. No history is collected for this disk.';
+  return source.tracked ? 'Space used by everyone on this share.' : 'Capacity only. No history is collected for this disk.';
 }
 
 function svg(tag,attrs) {
@@ -358,7 +355,8 @@ function chart(source,state) {
     return content;
   }
   const note=state.history && sourceNote(source,state);
-  if(note) content.append(el('p',{class:'trend-note help'},note));
+  const path=!state.capacity && source.row?.path;
+  if(note || path) content.append(el('p',{class:'trend-note help'},[note,path].filter(Boolean).join(' · ')));
   if(history && source.series.last) {
     const {days,last,change,dates}=source.series;
     const hourly=state.range==='24h';
