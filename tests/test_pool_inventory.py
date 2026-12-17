@@ -89,6 +89,38 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn('linked-',contents)
         self.assertNotIn('/data',contents)
 
+    def reported_map(self, names, denied=()):
+        root = str(self.root)
+        direct = {root+'/'+name: (2**31+5, 1, 1700000000) for name in names}
+        gaps = [('Permission denied', root+'/'+path) for path in denied]
+        summary = dict(checked_files=len(direct), checked_dirs=1+sum(k.count('/')+1 for k in names),
+                       unreadable=len(gaps), pending=0, unverified=0, linked_gib=0, partial=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            worker.write_report(self.report, root, '12', {1}, direct, gaps, summary)
+        config = dict(account='user', hosts={}, lab_group='team', beegfs_path=root)
+        cache = self.directory/'latest.json'
+        build_inventory(self.report, inventory_path(config, cache, '1'), root, '12', '1')
+        return lambda **params: read_inventory(config, cache, dict(pool=['1'], **{k: [str(v)] for k, v in params.items()}))
+
+    def test_non_utf8_names_keep_distinct_sizes_dates_and_denied_paths(self):
+        raw = os.fsdecode(b'run-\xff')
+        names = [raw, os.fsdecode(b'run-\xfe'), 'run-�', 'run-%FF', '[bytes] run-%FF']
+        read = self.reported_map(names, [raw+'/denied'])
+        data = read(mode='direct')
+        self.assertEqual(data['snapshot']['encoded_prefix'], '[bytes] ')
+        self.assertEqual(len({r['name'] for r in data['rows']}), len(names))
+        self.assertEqual(data['tree']['size'], str(len(names)*(2**31+5)))
+        folder, = [r for r in data['rows'] if r['gaps']]
+        self.assertTrue(folder['newest'])
+        self.assertEqual(folder['name'], '[bytes] run-%FF')
+        gap, = read(mode='gaps', id=folder['id'])['rows']
+        self.assertTrue(gap['path'].endswith('/'+folder['name']+'/denied'))
+
+    def test_long_valid_path_can_be_found_and_opened(self):
+        read = self.reported_map(['x/'*1040+'leaf'])
+        leaf, = read(q='leaf')['rows']
+        self.assertEqual(len(read(id=leaf['id'])['trail']), 1042)
+
     def test_zero_usage_is_distinct_from_a_failed_query(self):
         (self.root/'cold').write_bytes(b'data')
         path = str(self.root/'cold')

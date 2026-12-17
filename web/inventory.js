@@ -41,7 +41,8 @@ function header(data,navigate,back) {
     crumbs.append(row.id===tree.id ? el('strong',{'aria-current':'location'},label) :
       button(label,()=>navigate(row.id)));
   }
-  const copy=button('Copy path',async()=>{
+  const encoded=snapshot.encoded_prefix && trail.slice(1).some(row=>row.name.startsWith(snapshot.encoded_prefix));
+  const copy=button(encoded ? 'Copy encoded path' : 'Copy path',async()=>{
     try {await navigator.clipboard.writeText(path);copy.textContent='Copied';}
     catch {copy.textContent='Copy unavailable';}
   },{class:'scan-copy'});
@@ -50,7 +51,8 @@ function header(data,navigate,back) {
     el('span',{},data.metric==='files' ? amount(tree,'size') : quantity(tree.files,'file')),
     el('span',{},quantity(tree.descendants+1,'folder')));
   return el('div',{class:'scan-location'},el('div',{class:'scan-path'},
-    back && button('← Results',back,{id:'inventory-back'}),crumbs,copy),summary);
+    back && button('← Results',back,{id:'inventory-back'}),crumbs,copy,
+    encoded && muted('Names marked [bytes] are percent-encoded.')),summary);
 }
 
 function coverage(data,navigate) {

@@ -11,6 +11,7 @@ import re
 import sqlite3
 import subprocess
 import tempfile
+from urllib.parse import quote_from_bytes
 from zoneinfo import ZoneInfo
 
 from .inventory import inventory_path
@@ -120,12 +121,31 @@ def _summary(directory, root, job):
                 files=int(files), folders=int(folders), big_direct=int(big), big_total=int(recursive))
 
 
-def _path(raw, root):
+_RAW_NAME = '[bytes] '
+_RAW_COMPONENT = '/' + _RAW_NAME
+_NON_UTF8 = re.compile(r'[\udc80-\udcff]')
+
+
+def _display_name(name):
+    # SQLite TEXT cannot bind surrogateescaped Unix names. Reserve a label and
+    # quote the original bytes, including real names that start with the label.
+    if name.startswith(_RAW_NAME) or _NON_UTF8.search(name):
+        return _RAW_NAME + quote_from_bytes(name.encode('utf-8', 'surrogateescape'))
+    return name
+
+
+def _path(raw, info):
+    root = info['root']
     # Reverse the scanner's escaping for literal backslashes, tabs and newlines.
-    path = re.sub(r'\\([\\tn])', lambda m: {'t':'\t', 'n':'\n', '\\':'\\'}[m[1]], raw)
+    path = raw
+    if '\\' in raw:
+        path = re.sub(r'\\([\\tn])', lambda m: {'t':'\t', 'n':'\n', '\\':'\\'}[m[1]], raw)
     if (path != root and not path.startswith(root + '/')) or any(
             p in path + '/' for p in ('//', '/../', '/./', '\0')):
         raise ValueError('Unexpected path in scan report.')
+    if _RAW_COMPONENT in path or (not path.isascii() and _NON_UTF8.search(path)):
+        info['encoded_prefix'] = _RAW_NAME
+        return root + '/'.join(map(_display_name, path[len(root):].split('/')))
     return path
 
 
@@ -156,7 +176,7 @@ def _index(db, directory, info):
             if not (0 <= own <= size and 0 <= n <= files):
                 raise ValueError('Invalid scan totals.')
             newest = None if newest == '-' else date.fromisoformat(newest).isoformat()
-            path = _path(raw, root)
+            path = _path(raw, info)
             parent, _, name = path.rpartition('/')
             if number == 1:
                 if (path != root or files != info['files'] or round(size / GIB, 1) != info['gib']
@@ -220,10 +240,11 @@ def _annotate(db, directory, info):
         node INTEGER NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, reason TEXT NOT NULL)''')
     groups = {}
     kinds = {}
-    with (directory / 'errors.tsv').open(errors='replace', newline='\n') as report:
+    with (directory / 'errors.tsv').open(encoding='utf-8', errors='surrogateescape', newline='\n') as report:
         for line in report:
             reason, raw = line.rstrip('\n').split('\t', 1)
-            path = _path(raw, root)
+            reason = reason.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace')
+            path = _path(raw, info)
             ids = list(ancestors(path))
             kind = _gap_kind(reason)
             kinds[kind] = kinds.get(kind, 0) + 1
@@ -244,12 +265,12 @@ def _annotate(db, directory, info):
     # The compressed inventory's date includes descendants. The direct report
     # supplies a separate date only for folders with over 1 GiB of own files.
     db.execute('CREATE TABLE dates(id INTEGER PRIMARY KEY, latest TEXT)')
-    with (directory / 'folders_direct.tsv').open(errors='replace', newline='\n') as report:
+    with (directory / 'folders_direct.tsv').open(encoding='utf-8', errors='surrogateescape', newline='\n') as report:
         if report.readline() != 'GiB\tfiles\tnewest_file\tpath\n':
             raise ValueError('Unrecognized direct folder report.')
         for line in report:
             gib, files, latest, raw = line.rstrip('\n').split('\t')
-            path = _path(raw, root)
+            path = _path(raw, info)
             ids = list(ancestors(path))
             size, n = db.execute('SELECT own,own_files FROM nodes WHERE id=?', (ids[-1],)).fetchone()
             if (len(ids) != path.count('/')-root.count('/')+1 or size <= GIB

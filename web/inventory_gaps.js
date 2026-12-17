@@ -9,11 +9,12 @@ const reasons={
 };
 const button=(label,onclick,props={})=>el('button',{type:'button',onclick,...props},label);
 
-function gapRow({path,reason,kind}) {
-  const copy=button('Copy',async()=>{
+function gapRow({path,reason,kind},prefix) {
+  const encoded=prefix && path.includes('/'+prefix);
+  const copy=button(encoded ? 'Copy encoded' : 'Copy',async()=>{
     try {await navigator.clipboard.writeText(path);copy.textContent='Copied';}
     catch {copy.textContent='Select to copy';}
-  },{class:'scan-gap-copy','aria-label':'Copy path '+path});
+  },{class:'scan-gap-copy','aria-label':(encoded?'Copy encoded path ':'Copy path ')+path});
   return el('li',{},el('div',{},el('code',{},path),kind==='other' && el('small',{},reason)),copy);
 }
 
@@ -74,7 +75,8 @@ export function gapWarning({tree,snapshot,gap_counts:counts},version) {
     controller?.abort();
     controller=new AbortController();
     const {signal}=controller;
-    note.textContent=reasons[select.value][2];
+    note.textContent=reasons[select.value][2]+
+      (snapshot.encoded_prefix ? ' Names marked [bytes] are percent-encoded in this list and in downloads.' : '');
     download.disabled=true;
     if(document.activeElement!==previous && document.activeElement!==next) previous.hidden=next.hidden=true;
     status.textContent='Loading paths…';
@@ -83,7 +85,7 @@ export function gapWarning({tree,snapshot,gap_counts:counts},version) {
       try {
         page=await read(offset,signal);
         const {rows,total,limit}=page;
-        list.replaceChildren(...rows.map(gapRow));
+        list.replaceChildren(...rows.map(row=>gapRow(row,snapshot.encoded_prefix)));
         list.scrollTop=0;
         previous.hidden=next.hidden=total<=limit;
         // Keep keyboard focus in the pager when reaching either end.

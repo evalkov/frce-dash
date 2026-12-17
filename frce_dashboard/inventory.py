@@ -101,10 +101,19 @@ def _gap_page(db, info, selected, kind, offset, search, version):
 
 def _view(db, info, selected, metric, mode, large, offset, search):
     @lru_cache(maxsize=1024)
-    def lineage(key):
+    def crumb(key):
         row = db.execute('SELECT name,parent,size,files FROM nodes WHERE id=?', (key,)).fetchone()
-        prefix = lineage(row['parent']) if row['parent'] else []
-        return [*prefix, dict(id=key, name=row['name'], size=str(row['size']), files=row['files'])]
+        if row is None or not 0 <= row['parent'] < key:
+            raise ValueError('Invalid folder ancestry.')
+        return row['parent'], dict(id=key, name=row['name'], size=str(row['size']), files=row['files'])
+
+    def lineage(key):
+        path = []
+        while key:
+            key, item = crumb(key)
+            path.append(item)
+        path.reverse()
+        return path
 
     key = selected['id']
     trail = lineage(key)
