@@ -158,6 +158,11 @@
       <div class="usage-column">
         <div class="usage-heading"><h2 id="usage-title">Pool 1 · Accounts</h2><span id="usage-stamp" class="source-stamp"></span></div>
         <div id="usage-accounts"><p class="help">Checking BeeGFS account usage…</p></div>
+        <details id="usage-scopes" class="help" hidden>
+          <summary>How the totals compare</summary>
+          <p><strong id="usage-comparison"></strong> Accounts include files anywhere on Pool 1. The map includes files the scan could check under your BeeGFS folder, whoever owns them. The totals overlap.</p>
+          <div id="usage-owners"></div>
+        </details>
       </div>
       <div class="usage-column">
         <div id="project-content"><h2>Pool 1 · Saved folder sizes</h2><p class="help">Reading the latest folder snapshot…</p></div>
@@ -198,26 +203,12 @@
         <div id="inventory-content"></div>
       </div>
     </section>
-    <section class="panel" id="folders-panel" aria-labelledby="folders-title">
-      <div class="panel-heading" id="account-sunburst">
-        <div><h2 id="folders-title">Pool 1 explorer</h2></div>
-        <a id="inventory-jump" href="#inventory-panel" hidden>Explore all pools ↑</a>
+    <section class="panel" id="folders-panel" aria-labelledby="folders-title" hidden>
+      <div class="panel-heading">
+        <h2 id="folders-title">Pool 1 folder explorer</h2>
+        <span id="folders-stamp" class="source-stamp">Awaiting first inventory</span>
       </div>
-      <div class="panel-content usage-views">
-        <div class="level-picker" role="group" aria-label="Show Pool 1 usage">
-          <button id="view-accounts" type="button" aria-controls="account-content" aria-pressed="false">
-            <span>By account</span><strong id="account-total">—</strong>
-            <span class="source-stamp"><span id="account-cached" class="warning-text"></span><span id="account-time">Checking accounts…</span></span>
-          </button>
-          <button id="view-folders" type="button" aria-controls="folders-content" aria-pressed="true">
-            <span>By folder</span><strong id="folder-total">—</strong>
-            <span id="folders-stamp" class="source-stamp">Awaiting first inventory</span>
-          </button>
-        </div>
-        <p class="help"><strong id="usage-comparison"></strong> Account totals can include files anywhere on Pool 1. The map shows files checked under <code id="usage-root"></code><span id="usage-service"></span>. Unchecked folders and files elsewhere can both affect the difference.</p>
-      </div>
-      <div id="account-content" class="panel-content" aria-labelledby="view-accounts" hidden></div>
-      <div id="folders-content" class="panel-content" aria-labelledby="view-folders"></div>
+      <div id="folders-content" class="panel-content"></div>
     </section>
     <section class="panel" id="storage-panel" aria-labelledby="storage-title"><div class="panel-heading"><div><h2 id="storage-title">Storage across FRCE</h2></div><span id="storage-stamp" class="source-stamp">Not checked</span></div><div id="storage-content" class="panel-content"><p class="empty">Waiting for filesystem readings.</p></div></section>
     <section class="panel" id="health-panel" aria-labelledby="health-title"><div class="panel-heading"><div><h2 id="health-title">BeeGFS health</h2></div><span id="health-stamp" class="source-stamp">Not checked</span></div><div id="health-content" class="panel-content"><p class="empty">Waiting for health checks.</p></div></section>

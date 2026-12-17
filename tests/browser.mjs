@@ -240,14 +240,8 @@ async function key(key,code=key) {
   await send('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:virtualKey});
 }
 
-async function showAccountView() {
-  await click('#view-accounts');
-  await until("document.querySelector('#account-content .sunburst-center-value') && document.querySelector('#folders-content').hidden");
-  const [center,subtotal]=await evaluate("['#account-content .sunburst-center-value','#usage-accounts .usage-totals strong'].map(s=>document.querySelector(s).textContent)");
-  assert.equal(center,subtotal,'The account chart must use the reported UID subtotal');
-  return center;
-}
-const folderViewVisible="!document.querySelector('#folders-content').hidden && document.querySelector('#account-content').hidden";
+const folderViewVisible="document.querySelector('#folders-content')?.getClientRects().length>0";
+const reportedRows="document.querySelectorAll('#usage-accounts tbody tr:not([hidden])').length";
 const scanRequested=()=>requests.some(r=>r.method==='POST' && /\/api\/folders\/(scan|levels|recent)$/.test(r.url));
 
 function contrast(first,second) {
@@ -384,12 +378,12 @@ try {
   await until("document.getElementById('pref-gpu')");
   assert.equal(await evaluate("document.getElementById('pref-scope')"),null);
   await click('#settings-save');
-  await until("document.querySelector('#jobs-title')?.textContent==='My jobs' && document.querySelector('#view-folders').hidden");
+  await until("document.querySelector('#jobs-title')?.textContent==='My jobs' && document.querySelector('#usage-title')?.textContent==='Pool 1 · My account'");
   assert.equal(await evaluate("document.querySelectorAll('#lab-table tbody tr').length"),1);
-  assert.equal(await evaluate("document.querySelector('#folders-content').hidden"),true);
-  assert.equal(await evaluate("document.querySelector('#view-folders').getClientRects().length"),0,'An unconfigured folder has no visible tab');
+  assert.equal(await evaluate("document.querySelector('#folders-panel, #account-content, #view-folders')"),null);
+  assert.equal(await evaluate("document.querySelector('#inventory-panel').hidden"),true);
   assert.equal(await evaluate("document.querySelector('#usage-accounts .badge.warning')"),null,'Personal mode has full coverage with just the owner');
-  assert.equal(await evaluate("document.querySelector('#account-content').hidden"),false);
+  assert.equal(await evaluate("document.querySelector('#usage-panel').hidden"),false);
   assert.equal(await evaluate("document.querySelector('#jobs-cryosparc, #manual-scan-link, #lab-all, #history-account')"),null);
   assert(!requests.some(r=>/\/api\/(folders|project-activity)/.test(r.url)),'Personal mode requested a folder');
   await screenshot('personal-dashboard',true);
@@ -428,7 +422,16 @@ try {
   assert.equal(await evaluate("document.querySelector('.scan-row-name strong').textContent"),'a');
   assert.equal(await evaluate("document.querySelector('.scan-gaps').textContent"),'2 gaps');
   assert.equal(await evaluate("document.querySelector('#pool1-inventory span').textContent"),'6.0 GiB');
-  assert.equal(await evaluate("document.querySelector('#folder-total').textContent"),'6.0 GiB');
+  await until("document.querySelector('#project-content .usage-totals strong')?.textContent==='6.0 GiB'");
+  assert.equal(await evaluate("document.querySelector('#folders-panel, #account-content, .account-sector, a[href=\"#account-sunburst\"]')"),null);
+  assert.equal(await evaluate("document.querySelector('#project-content .usage-source-note a').hash"),'#pool1-inventory');
+  await click('#open-settings');
+  await until("document.querySelector('#show-inventory')");
+  assert.equal(await evaluate("document.querySelector('#show-folders')"),null,'No empty explorer setting');
+  await click('#move-inventory-1');
+  assert.equal(await evaluate("document.querySelector('#show-inventory').closest('.order-row').previousElementSibling.querySelector('input').id"),'show-storage');
+  await key('Escape');
+  await until("!document.querySelector('#settings').open");
   assert(!requests.some(r=>/\/api\/(folders|project-activity|inventory\/pool1)/.test(r.url)),
     'The new explorer must not start or poll the legacy scanner');
   await click('#pool1-inventory');
@@ -436,8 +439,8 @@ try {
   assert.equal(await evaluate("document.querySelector('.scan-center-value').textContent"),'6.0 GiB');
   assert.match(await evaluate("document.querySelector('#inventory-details').textContent"),/328 regular files/);
   assert.match(await evaluate("document.querySelector('.scan-rings').getAttribute('aria-label')"),/^Pool 1/);
-  assert.equal(await evaluate("document.querySelector('#folders-content').hidden"),true);
-  assert.equal(await evaluate("document.querySelector('#account-content').hidden"),false);
+  assert.equal(await evaluate("document.querySelector('#folders-content')"),null);
+  assert.equal(await evaluate("document.querySelector('#usage-panel').hidden"),false);
   await click('#pool1-update');
   await until("!document.querySelector('#pool1-confirm').hidden");
   await click('#pool1-dismiss');
@@ -527,6 +530,32 @@ try {
   await click('#pool1-dismiss');
   assert.equal(await evaluate("document.activeElement.id"),'pool1-build');
   assert.equal(requests.filter(r=>r.url.endsWith('/api/inventory/pool1')).length,2);
+  // An old bookmark must reveal the compact table even if its panel was hidden.
+  fixture.preferences.hidden=['usage'];
+  const accounts=fixture.sections.quotas.data.usage_1;
+  accounts.requested=9;
+  accounts.used_bytes=String(4n*1024n**4n);
+  for(let i=0;i<6;i++) accounts.rows.push({id:310+i,name:'member'+i,
+    used_bytes:i===5 ? String(1024n**4n) : '0',delta:'0'});
+  await send('Page.navigate',{url:url+'/?accounts#account-sunburst'});
+  await until("location.hash==='#usage-panel' && document.querySelector('#usage-show-all') && !document.querySelector('#usage-panel').hidden");
+  assert.equal(await evaluate(reportedRows),6);
+  assert.equal(await evaluate("document.querySelector('#usage-accounts .usage-share').textContent"),'50.0%',
+    'Shares include reported owners beyond the first six');
+  assert.match(await evaluate("document.querySelector('#usage-accounts').innerText"),/8 of 9 accounts reported/);
+  assert.equal(await evaluate("document.querySelector('#usage-scopes').hidden"),true,'No comparison without a saved map');
+  await click('#usage-show-all');
+  assert.equal(await evaluate(reportedRows),8);
+  assert.match(await evaluate("document.querySelector('#usage-accounts tbody tr:last-child').textContent"),/member5.*25.0%/);
+  accounts.requested=10;
+  await click('#refresh');
+  await until("document.querySelector('#usage-accounts').innerText.includes('8 of 10 accounts reported')");
+  assert.equal(await evaluate(reportedRows),8,'Refreshing preserves the expanded table');
+  await click('#usage-show-all');
+  assert.equal(await evaluate(reportedRows),6);
+  await evaluate("location.hash='#folders-panel'");
+  await until("location.hash==='#pool1-inventory' && document.querySelector('#pool1-build')");
+  assert.equal(requests.filter(r=>r.url.endsWith('/api/inventory/pool1')).length,2,'Bookmarks do not submit scans');
   baseline.pool1_scan=null;
   fixture=freshFixture(baseline);
   const navigationStarted=performance.now();
@@ -565,20 +594,18 @@ try {
   await checkContrast();
   await screenshot('dashboard-dark');
   await send('Emulation.setEmulatedMedia',{features:[]});
-  await showAccountView();
-  const mapped=await evaluate("document.querySelector('#project-content .usage-totals strong').textContent");
-  assert.equal(await evaluate("document.querySelector('#folder-total').textContent"),mapped);
+  assert.equal(await evaluate(reportedRows),2);
+  assert.equal(await evaluate("document.querySelector('#usage-accounts .usage-totals strong').textContent"),'3.0 TiB');
   assert.match(await evaluate("document.querySelector('#usage-comparison').textContent"),/\b(more|less|equal)\b/i);
-  await evaluate("document.querySelector('#folders-panel').scrollIntoView()");
-  await screenshot('account-sunburst');
+  await evaluate("document.querySelector('#usage-panel').scrollIntoView()");
+  await screenshot('pool1-accounts');
   for(const width of [1024,768,320]) {
     await viewport(width,900);
-    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'),true,`Account chart overflows at ${width}px`);
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'),true,`Account table overflows at ${width}px`);
   }
   await viewport(1440,900);
-  await click('#view-folders');
   await until(folderViewVisible);
-  assert.equal(scanRequested(),false,'Switching charts must not initiate a scan');
+  assert.equal(scanRequested(),false,'Reading the account table must not initiate a scan');
   await click('#partition-picker-summary');
   await click('#partition-norm');
   assert.equal(await evaluate("document.querySelector('#partition-norm').checked"),false);
@@ -1477,15 +1504,16 @@ try {
   await click('#project-level-2');
   await until("document.querySelector('#project-content .folder-link')?.textContent==='projects/alpha'");
   assert.equal(requests.some(r=>r.url.endsWith('/api/folders/scan')),false);
-  assert.equal(await showAccountView(),'3.0 TiB');
+  assert.equal(await evaluate("document.querySelector('#usage-accounts .usage-totals strong').textContent"),'3.0 TiB');
+  await click('#usage-scopes summary');
+  await until("document.querySelector('#usage-scopes').open");
   assert.match(await evaluate("document.querySelector('#account-owner-reconciliation').textContent"),
     /Mapped to reported owners 1.0 TiB.*other owners 1.0 TiB.*owner unknown 1.0 TiB.*subset.*saved path data/);
-  assert.equal(await evaluate("document.querySelectorAll('#account-content .account-sector').length"),2,
-    'Show only the two reported accounts out of three');
-  assert.equal(await evaluate("document.querySelectorAll('#account-content .folder-link, #account-content .account-sector[role=button], #account-content [data-folder-path]').length"),0,
-    'Account sectors cannot open folders');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#usage-accounts .usage-share')].map(s=>s.textContent)"),
+    ['66.7%','33.3%'],'Only reported accounts contribute to the subtotal');
+  await evaluate("location.hash='#usage-panel'");
   await send('Page.reload');
-  await until("document.querySelector('#account-content .account-sector') && Math.abs(document.querySelector('#folders-panel').getBoundingClientRect().top)<12");
+  await until("document.querySelector('#usage-accounts tbody tr') && Math.abs(document.querySelector('#usage-panel').getBoundingClientRect().top)<12");
   await click('#project-level-2');
   await until("document.querySelector('#project-content .folder-link')?.textContent==='projects/alpha'");
   await click('#project-content .folder-link');
@@ -1597,7 +1625,7 @@ try {
     previewStage=0;
     await until("!document.querySelector('#folder-recent').disabled && document.querySelector('#folder-measurement')?.textContent.includes('Recent scan')",6500);
     assert.match(await evaluate("document.querySelector('#folder-measurement').textContent"),/15.0 TiB verified.*87.0 TiB from saved/);
-    await until("document.querySelector('#folder-total').textContent===document.querySelector('.sunburst-center-value')?.textContent");
+    await until("document.querySelector('#project-content .usage-totals strong')?.textContent===document.querySelector('.sunburst-center-value')?.textContent");
     assert.doesNotMatch(await evaluate("document.querySelector('#folder-results').innerText"),/Deeper folders were skipped|undefined/);
     for(const width of [320,768,1440]) {
       await viewport(width,950);
@@ -1857,11 +1885,10 @@ try {
     'No compute reading must remain unknown for both accounts');
   assert.equal(await evaluate("document.querySelector('#health-content').textContent.includes('not been established')"),true);
   await screenshot('dashboard-no-data');
-  await click('#view-accounts');
-  await until("document.querySelector('#account-content').textContent.includes('No account readings')");
+  assert.match(await evaluate("document.querySelector('#usage-accounts').textContent"),/Account readings unavailable/);
   assert.equal(await evaluate("document.querySelector('#usage-comparison').textContent"),'');
-  assert.equal(await evaluate("document.querySelector('#account-total').textContent"),'—');
-  await click('#view-folders');
+  assert.equal(await evaluate("document.querySelector('#usage-scopes').hidden"),true);
+  assert.equal(await evaluate(reportedRows),0);
 
   fixture=freshFixture(baseline);
   await click('#refresh');
@@ -1870,7 +1897,6 @@ try {
   await click('#refresh');
   await until("document.querySelector('#connection').textContent==='Local service offline'");
   assert.match(await evaluate("document.querySelector('#usage-cached').textContent"),/cached/i);
-  assert.match(await evaluate("document.querySelector('#account-cached').textContent"),/cached/i);
   await delay(1800);
   assert.equal(await evaluate("document.querySelector('#connection').textContent"),'Local service offline');
   assert.equal(await evaluate("document.querySelector('#notice').textContent.includes('cached')"),true);

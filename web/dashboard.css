@@ -75,8 +75,7 @@
 .sunburst-center-name {fill: var(--muted); font-size: 12px;}
 .sunburst-center-value {fill: var(--ink); font-size: 24px; font-weight: 650;}
 .sunburst-center-hint {fill: var(--muted); font-size: 11px;}
-.sunburst-sector,.account-sector {stroke: var(--surface); stroke-width: 1.5px;}
-.account-sector:hover,.account-sector:focus {stroke: var(--ink); stroke-width: 3px; outline: none;}
+.sunburst-sector {stroke: var(--surface); stroke-width: 1.5px;}
 .sunburst-sector[role=button] {cursor: pointer;}
 .sunburst-sector[role=button]:hover,.sunburst-sector[role=button]:focus {stroke: var(--ink); stroke-width: 3px; outline: none;}
 .sunburst-label {fill: #fff; font-size: 11px; font-weight: 550; pointer-events: none;}
@@ -104,7 +103,6 @@
 .folder-empty {display: flex; align-items: center; gap: 24px; padding: 40px 24px;}
 .folder-empty h3 {margin-bottom: 8px;}
 .folder-empty-ring {width: 120px; height: 120px; flex: 0 0 120px; border: 24px solid var(--line); border-radius: 50%; box-shadow: 0 0 0 12px var(--bg);}
-#folders-panel .panel-heading .help {margin-top: 4px;}
 @media(max-width:1024px) {
   .folder-explorer {grid-template-columns: 1fr; gap: 8px;}
   .folder-chart {max-width: 560px; width: 100%; margin: auto;}
@@ -316,24 +314,15 @@ main {
 .project-controls select,.level-picker button {padding: 4px 9px; font-size: 13px;}
 .level-picker {color: var(--muted); font-weight: 600;}
 .level-picker button[aria-pressed="true"] {background: var(--soft-blue); color: var(--blue); border-color: var(--blue);}
-.usage-views {display: grid; grid-template-columns: minmax(400px,1fr) minmax(0,1fr); gap: 24px; align-items: center;}
-.usage-views .level-picker {display: grid; grid-template-columns: 1fr 1fr; gap: 8px;}
-.usage-views button[hidden] {display: none;}
-.usage-views button {display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; align-items: baseline; padding: 12px 16px; text-align: left;}
-.usage-views button strong {font-size: 18px; font-variant-numeric: tabular-nums;}
-.usage-views .source-stamp {grid-column: 1/-1; font-weight: 400; text-align: left; white-space: normal;}
-.usage-views .help {overflow-wrap: anywhere; margin: 0;}
+#usage-accounts td {font-variant-numeric: tabular-nums; padding-block: 8px;}
+.usage-share {display: flex; justify-content: flex-end; align-items: center; gap: 8px; width: 114px; margin-left: auto;}
+.usage-share .usage-bar {margin-right: auto;}
+#usage-show-all {margin: 0 0 6px; font-size: 13px;}
+#usage-scopes {margin-top: 8px;}
+#usage-scopes summary {width: fit-content; color: var(--blue); font-weight: 550;}
+#usage-scopes summary:hover {text-decoration: underline;}
+#usage-scopes p {margin-top: 6px;}
 #usage-comparison {color: var(--ink);}
-#account-content .folder-ranking :is(td,th):not(:first-child) {text-align: right; white-space: nowrap;}
-.account-key {display: inline-block; height: 10px; width: 10px; margin-right: 8px; border-radius: 2px;}
-#account-content .folder-ranking td:first-child {overflow-wrap: anywhere; min-width: 108px;}
-@media(max-width:980px) {
-  .usage-views {grid-template-columns: minmax(0,1fr); gap: 12px;}
-}
-@media(max-width:560px) {
-  .usage-views button {grid-template-columns: minmax(0,1fr); padding: 8px;}
-  .usage-views button strong {font-size: 16px;}
-}
 .project-pages {margin-bottom: 8px; gap: 4px;}
 .project-pages button:disabled {cursor: default;}
 #project-content .usage-totals .help {overflow-wrap: anywhere;}
@@ -345,6 +334,10 @@ main {
 #project-hints:not(:empty) {border-top: 1px solid var(--line); padding-top: 9px; margin-top: 10px;}
 .hint-paths {gap: 2px 12px; overflow-wrap: anywhere; font-size: 12px;}
 .hint-paths time {white-space: nowrap;}
+@media(max-width:600px), (min-width:981px) and (max-width:1150px) {
+  .usage-share {width: auto;}
+  .usage-share .usage-bar {display: none;}
+}
 @media(max-width:980px) {
   #usage-panel {grid-template-columns: minmax(0,1fr);}
   .usage-column + .usage-column {border-left: 0; border-top: 1px solid var(--line);}
@@ -354,6 +347,12 @@ main {
   .usage-bar {display: none;}
   .usage-number {width: auto;}
   .usage-column :is(td,th):not(:first-child) {padding-left: 6px; padding-right: 0;}
+}
+
+@media(max-width:360px) {
+  .usage-column {padding-inline: 12px;}
+  #usage-accounts td {font-size: 12px;}
+  #usage-accounts :is(td,th):first-child {padding-right: 0;}
 }
 
 .source-stamp {

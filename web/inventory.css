@@ -6,8 +6,6 @@
   --folder-9:#a34f29;
   --scan-cols:minmax(0,1fr) minmax(112px, .62fr) 94px;
 }
-#inventory-jump {font-size:13px;text-decoration:none;align-self:center;}
-#inventory-jump:hover {text-decoration:underline;}
 #inventory-panel [hidden] {display:none;}
 #inventory-panel .panel-heading,.scan-heading,.scan-actions {display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;}
 .scan-intro {min-width:0;}

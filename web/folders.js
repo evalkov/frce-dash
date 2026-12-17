@@ -1,7 +1,7 @@
 import {hasService,labName,labRoot,profileKey} from './scope.js';
 import {el,bytes,count,dateTime,age,badge,muted,table,disclosure,observedTime,shortDate} from './ui.js';
 import {renderSunburst,signedBytes} from './sunburst.js';
-import {setFolderTotal,showUsageView} from './storage.js';
+import {setFolderTotal} from './storage.js';
 
 let folderScope={}, scopeVersion=0, scopeChanged;
 export function setFolderScope(status) {
@@ -463,10 +463,10 @@ export function startFolders() {
       const container=document.getElementById('project-content');
       const focus=container.contains(document.activeElement) && document.activeElement.id;
       container.replaceChildren(...projectSummary(report,async next=>{
-        if(location.hash==='#account-sunburst') history.replaceState(history.state,'','#folders-panel');
-        showUsageView(false);
+        const panel=document.getElementById('folders-panel');
+        panel.hidden=false;
         await select(next);
-        document.getElementById('folders-panel').scrollIntoView();
+        panel.scrollIntoView();
       },readProjects));
       if(focus) document.getElementById(focus)?.focus({preventScroll:true});
       projectSignature=signature;

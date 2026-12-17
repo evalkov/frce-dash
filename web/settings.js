@@ -4,7 +4,7 @@ const byId=id=>document.getElementById(id);
 const sections={lab:'Usage by account',jobs:'Jobs',cluster:'Cluster usage by user',
   compute:'CPU & GPU availability',history:'Compute history',efficiency:'Efficiency',planner:'Resource planner',
   trends:'Storage history',usage:'Pool 1 accounts & folders',pool:'Pool 1 capacity',
-  inventory:'BeeGFS folders',folders:'Pool 1 explorer',storage:'Network storage',health:'BeeGFS health'};
+  inventory:'BeeGFS folders',folders:'Pool 1 folder explorer',storage:'Network storage',health:'BeeGFS health'};
 const pages={layout:'Dashboard',look:'Appearance',defaults:'Defaults',profile:'Profile & lab',
   storage:'Storage',monitor:'Monitoring'};
 const wizard=['profile','storage','defaults'];
@@ -123,9 +123,12 @@ export function initSettings(getToken,getStatus) {
     const prefs=data.preferences;
     const list=el('div',{class:'panel-order'});
     function orderRows() {
-      list.replaceChildren(...prefs.order.map((name,i)=>{
+      // Keep the legacy folder slot in saved layouts without showing a
+      // control for an unavailable panel or making it an extra reorder step.
+      const visible=prefs.order.filter(name=>byId(name+'-panel'));
+      list.replaceChildren(...visible.map((name,index)=>{
         const move=(delta)=>{
-          const j=i+delta;
+          const i=prefs.order.indexOf(name), j=prefs.order.indexOf(visible[index+delta]);
           [prefs.order[i],prefs.order[j]]=[prefs.order[j],prefs.order[i]];
           orderRows();
           const next=byId('move-'+name+'-'+delta);
@@ -137,7 +140,7 @@ export function initSettings(getToken,getStatus) {
             if(!enabled) prefs.hidden.push(name);
           }),
           [-1,1].map(delta=>button('move-'+name+'-'+delta,delta===1?'↓':'↑',()=>move(delta),
-            {'aria-label':'Move '+sections[name]+(delta===1?' down':' up'),disabled:!prefs.order[i+delta]})));
+            {'aria-label':'Move '+sections[name]+(delta===1?' down':' up'),disabled:!visible[index+delta]})));
       }));
     }
     orderRows();

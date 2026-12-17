@@ -1,4 +1,4 @@
-import {bytes, el, percent} from './ui.js';
+import {bytes, el} from './ui.js';
 
 const TAU=2*Math.PI;
 const LEVEL_LIMIT=3;
@@ -116,61 +116,6 @@ export function renderSunburst(tree,onSelect,onOther,colors) {
       const text=node.name || node.path.split('/').at(-1);
       svg.append(svgNode('text',{x,y,transform:`rotate(${rotation} ${x} ${y})`,class:'sunburst-label','text-anchor':'middle','dominant-baseline':'middle','aria-hidden':'true'},
         text.length>available ? text.slice(0,available-1)+'…' : text));
-    }
-  }
-  figure.append(svg,caption);
-  return figure;
-}
-
-export function accountSunburstLayout(rows,total) {
-  const subtotal=BigInt(total), arcs=[];
-  if(subtotal<=0n) return arcs;
-  const precision=1_000_000_000_000n;
-  let cumulative=0n, start=0;
-  rows.forEach((row,index)=>{
-    const used=BigInt(row.used_bytes);
-    if(used<=0n) return;
-    cumulative+=used;
-    // Cumulative boundaries close the ring exactly when the reported rows
-    // reconcile to the subtotal, without rescaling them to a folder estimate.
-    const end=TAU*Number(cumulative*precision/subtotal)/Number(precision);
-    arcs.push({node:row,start,end,depth:1,rings:1,color:index%8});
-    start=end;
-  });
-  return arcs;
-}
-
-export function renderAccountSunburst(rows,total) {
-  const figure=el('figure',{class:'folder-chart account-chart'});
-  const svg=svgNode('svg',{viewBox:'0 0 560 560',class:'sunburst account-sunburst',
-    'aria-label':'Pool 1 usage by reported account'});
-  const caption=el('figcaption',{class:'folder-tooltip','aria-live':'polite'},
-    'Hover or focus an account to inspect its share of the reported subtotal.');
-  svg.append(svgNode('title',{},`Pool 1 reported account usage: ${bytes(total)}`),
-    svgNode('circle',{cx:280,cy:280,r:78,class:'sunburst-center'}),
-    svgNode('text',{x:280,y:265,'text-anchor':'middle',class:'sunburst-center-name'},'Pool 1'),
-    svgNode('text',{x:280,y:295,'text-anchor':'middle',class:'sunburst-center-value'},bytes(total)),
-    svgNode('text',{x:280,y:318,'text-anchor':'middle',class:'sunburst-center-hint'},'reported accounts'));
-  for(const arc of accountSunburstLayout(rows,total)) {
-    const {node,start,end,color}=arc;
-    const share=percent(node.used_bytes,total);
-    const label=`${node.name} · ${bytes(node.used_bytes)} · ${share.toFixed(1)}% of reported subtotal`;
-    const sector=svgNode('path',{d:arcPath(arc),class:`account-sector folder-color-${color}`,
-      id:`account-sector-${encodeURIComponent(node.name)}`,'data-account':node.name,role:'img',tabindex:'0','aria-label':label});
-    sector.append(svgNode('title',{},label));
-    const show=()=>{caption.textContent=label;};
-    sector.addEventListener('pointerenter',show);
-    sector.addEventListener('focus',show);
-    svg.append(sector);
-    if(end-start>.43) {
-      const angle=(start+end)/2, radius=167.5;
-      const x=280+radius*Math.sin(angle), y=280-radius*Math.cos(angle);
-      let rotation=angle*180/Math.PI;
-      if(rotation>90 && rotation<270) rotation+=180;
-      const available=Math.max(4,Math.min(18,Math.floor((end-start)*radius/7)));
-      svg.append(svgNode('text',{x,y,transform:`rotate(${rotation} ${x} ${y})`,class:'sunburst-label',
-        'text-anchor':'middle','dominant-baseline':'middle','aria-hidden':'true'},
-        node.name.length>available ? node.name.slice(0,available-1)+'…' : node.name));
     }
   }
   figure.append(svg,caption);

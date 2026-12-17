@@ -1,12 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {renderStorage,renderPool,renderHealth,updateScratchAge} from '../web/storage.js';
+import {renderStorage,renderPool,renderHealth,renderUsage,setFolderTotal,updateScratchAge} from '../web/storage.js';
 
 class Element {
   constructor(tag,text='') {this.tag=tag;this.text=text;this.children=[];this.style={};}
   setAttribute(key,value) {this[key]=String(value);}
   addEventListener() {}
   append(...children) {this.children.push(...children);}
+  replaceChildren(...children) {
+    this.children=children.map(child=>child instanceof Element ? child : new Element('#text',String(child)));
+  }
+  querySelectorAll(selector) {
+    assert.equal(selector,'tbody tr');
+    return this.find('tbody').children;
+  }
   set textContent(text) {this.text=text;this.children=[];}
   get textContent() {return this.text+this.children.map(c=>c.textContent).join(' ');}
   find(tag) {return this.tag===tag ? this : this.children.map(c=>c.find(tag)).find(Boolean);}
@@ -52,6 +59,44 @@ test('storage rows keep access, copy and available space visible and put host de
   assert.equal(meter.children[0].style.width,'78.125%');
   assert.match(meter['aria-label'],/200\.0 GiB used.*46\.0 GiB available.*10\.0 GiB reserved/);
   assert.equal(view(t,{...home,used_bytes:null}).byClass('capacity-meter'),undefined);
+});
+
+function usageView(t,rows,total) {
+  view(t,null);
+  const panel=new Element('section');
+  for(const id of ['usage-accounts','usage-title','usage-stamp','usage-comparison','usage-scopes','usage-owners','project-hints']) {
+    panel.append(Object.assign(new Element('div'),{id}));
+  }
+  document.getElementById=id=>panel.byId(id);
+  setFolderTotal('1024');
+  const usage_1={rows,used_bytes:total,source:'members_1',requested:4,observed_at:new Date().toISOString()};
+  renderUsage({account:'alice',beegfs_path:'/mnt/beegfs/example',pool1_scan:{state:'idle'},
+    sections:{quotas:{data:{usage_1}}}});
+  return panel;
+}
+
+test('compact account shares use all reported bytes and keep small nonzero amounts visible',t=>{
+  const panel=usageView(t,[{name:'alice',used_bytes:String(2n**54n)},
+    {name:'bob',used_bytes:String(2n**53n)},{name:'other',used_bytes:'1'}],String(3n*2n**53n+1n));
+  assert.match(panel.byId('usage-accounts').textContent,/3 of 4 accounts reported/);
+  assert.deepEqual(panel.find('tbody').children.map(row=>row.byClass('usage-share').textContent.trim()),
+    ['66.7%','33.3%','<0.1%']);
+  assert.equal(panel.byId('usage-scopes').hidden,false);
+  assert.equal(panel.byId('usage-show-all'),undefined);
+});
+
+test('an observed zero remains visible with no undefined percentage or invented change',t=>{
+  const panel=usageView(t,[{name:'alice',used_bytes:'0',delta:null}],'0');
+  assert.deepEqual(panel.find('tbody').find('tr').children.map(c=>c.textContent.trim()),['alice (you)','0 B','—','—']);
+  assert.equal(panel.byId('usage-comparison').textContent,'The folder map shows 1.0 KiB more.');
+});
+
+test('missing account readings retain the coverage count and suppress the comparison',t=>{
+  const panel=usageView(t,[],null);
+  assert.match(panel.byId('usage-accounts').textContent,/—.*0 of 4 accounts reported.*No account readings/);
+  assert.equal(panel.find('table'),undefined);
+  assert.equal(panel.byId('usage-scopes').hidden,true);
+  assert.equal(panel.byId('usage-comparison').textContent,'');
 });
 
 test('Pool 1 raw capacity uses a single used segment and keeps faults and quota warnings visible',t=>{

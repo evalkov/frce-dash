@@ -8,7 +8,7 @@ import {renderHistory, updateHistoryAge} from './history.js';
 import {renderLabEfficiency,updateEfficiencyAge} from './lab_efficiency.js';
 import {renderTrends, updateTrendsAge} from './trends.js';
 import {labModel, chartHistory, accountPicker, renderLab, updateLabAge} from './lab.js';
-import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, startUsageViews, updateUsageAge, updateScratchAge} from './storage.js';
+import {poolSummary, poolCapacityLabel, quotaLabel, healthPresentation, renderPool, renderStorage, renderHealth, renderUsage, updateUsageAge, updateScratchAge} from './storage.js';
 import {startFolders, setFolderScope} from './folders.js';
 import {syncInventory} from './inventory.js';
 import {initPoolScan} from './pool_scan.js';
@@ -24,6 +24,20 @@ const healthSummary = health => health.tone==='good' ? 'BeeGFS healthy' : 'BeeGF
 const computeAgeKey = () => [readingStatus(status.sections.compute,'nodes',serviceOnline).fresh,
   partitionLimits(status,'gpu',serviceOnline).fresh].join();
 
+// Keep bookmarks made when the account and folder charts shared a panel.
+function storageHash(hash) {
+  if(hash==='#account-sunburst') return '#usage-panel';
+  if(hash==='#folders-panel' && status) {
+    if(status.pool1_scan) return '#pool1-inventory';
+    if(!labRoot(status)) return '#usage-panel';
+  }
+  return hash;
+}
+window.addEventListener('hashchange',()=>{
+  const target=storageHash(location.hash);
+  if(target!==location.hash) location.replace(target);
+});
+
 function render(resetAccount=false) {
   if (!status) return;
   if (!view) {
@@ -31,11 +45,12 @@ function render(resetAccount=false) {
     view={partitions:new Set(status.default_partitions), model:preferredGpu(status), jobs:'all', focus:'',
       period:prefs.range || '3m', personal:status.personal_only || prefs.scope==='personal'};
     byId('auto-refresh').checked=prefs.auto_refresh!==false;
+    if(!labRoot(status) || status.pool1_scan) byId('folders-panel').remove();
+    const target=storageHash(location.hash);
+    if(target!==location.hash) history.replaceState(history.state,'',target);
     applyLayout(prefs);
   }
   byId('lab-name').textContent=labName(status);
-  byId('usage-root').textContent=labRoot(status);
-  byId('usage-service').textContent=hasService(status) ? ', including CryoSPARC' : '';
   if(labRoot(status) && !status.pool1_scan) setFolderScope(status);
   syncInventory(status);
   byId('lab-efficiency-title').textContent=status.personal_only ? 'My efficiency' : 'Lab efficiency';
@@ -268,7 +283,6 @@ initPlanner(async enabled=>{
   await readStatus();
 });
 const openSettings=initSettings(()=>token,()=>status);
-startUsageViews();
 initPoolScan(async()=>{
   if(reading) await reading;
   await readStatus();
@@ -279,16 +293,16 @@ const initialHash=location.hash;
 const cached=document.documentElement.hasAttribute('data-setup') ? null :
   readStatus().then(()=>Promise.all([labRoot(status) && !status.pool1_scan && startFolders(),syncInventory(status)])).catch(disconnected);
 const firstRender=Promise.all([cached,refresh(true,true)]);
-if(['#account-sunburst','#folders-panel','#inventory-panel','#pool1-inventory','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
+if(['#usage-panel','#account-sunburst','#folders-panel','#inventory-panel','#pool1-inventory','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
   // The initial readings expand the panels above the browser's fragment target.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {
     window.addEventListener(event,()=>interaction.abort(),{signal:interaction.signal,passive:true});
   }
   firstRender.then(()=>{
-    const id=initialHash==='#account-sunburst' ? 'folders-panel' :
-      initialHash==='#pool1-inventory' ? 'inventory-panel' : initialHash.slice(1);
-    if(!interaction.signal.aborted && location.hash===initialHash) byId(id).scrollIntoView();
+    const target=storageHash(initialHash);
+    const id=target==='#pool1-inventory' ? 'inventory-panel' : target.slice(1);
+    if(!interaction.signal.aborted && location.hash===target) byId(id)?.scrollIntoView();
     interaction.abort();
   });
 }

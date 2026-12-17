@@ -453,9 +453,10 @@ BeeGFS folder in **Profile & lab** to enable the folder map and inventory.
 reported, including CryoSPARC when available. It checks the configured owner's
 account, the service account and the lab group's listed members together.
 Former accounts are checked separately by UID. The count beside the
-subtotal shows coverage. An omitted account has
-unknown usage. If the member check fails, an independent current reading for
-the owner and service account can supply a narrower subtotal.
+subtotal shows how many accounts reported. Each share is a percentage of
+that subtotal. If more than six accounts reported, choose **Show all**
+to see the rest. Missing readings are unknown. If the member check fails,
+a separate reading can still show the owner and service account.
 
 This is an ownership estimate across the pool. It can include files outside
 the lab folder and miss files owned by others. The lab group quota overlaps
@@ -467,8 +468,8 @@ span of at least one hour. The date shown is the actual baseline.
 **Pool 1 · Folders** shows the largest top-level folders in the saved map.
 Choose a name to jump into that folder. The folder map counts files your
 login could check under the configured path, regardless of ownership.
-Account readings can include files elsewhere on the pool. The two totals
-overlap, so avoid adding them or assigning the difference to a folder.
+Open **How the totals compare** for the difference between the two readings.
+The totals overlap, so avoid adding them or assigning the difference to a folder.
 
 ## Pool 1 sunburst
 

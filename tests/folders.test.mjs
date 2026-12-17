@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sunburstLayout, arcPath, signedBytes, renderSunburst, accountSunburstLayout, renderAccountSunburst} from '../web/sunburst.js';
+import {sunburstLayout, arcPath, signedBytes, renderSunburst} from '../web/sunburst.js';
 import {measurementSummary} from '../web/folders.js';
 
 test('sunburst includes direct files and preserves parent proportions', () => {
@@ -147,62 +147,6 @@ test('level-three sectors retain accessible selection and explain the limit', ()
     assert.match(figure.children.at(-1).textContent,/earlier measurements from deeper folders/);
     sector.listeners.keydown({key:'Enter',preventDefault(){}});
     assert.deepEqual(selected,['/lab/child']);
-  });
-});
-
-test('account shares reconcile to their exact reported subtotal in one ring', () => {
-  const sizes=[2n**54n+123n,2n**53n+17n,42n];
-  const total=sizes.reduce((sum,size)=>sum+size,0n);
-  const rows=sizes.map((size,index)=>({name:`Account ${index}`,used_bytes:String(size)}));
-  rows.push({name:'Zero',used_bytes:'0'});
-  const arcs=accountSunburstLayout(rows,String(total));
-  assert.equal(arcs.length,3);
-  assert.equal(arcs.reduce((sum,arc)=>sum+BigInt(arc.node.used_bytes),0n),total);
-  assert.equal(arcs[0].start,0);
-  assert.equal(arcs.at(-1).end,2*Math.PI);
-  for(let i=0;i<arcs.length;i++) {
-    assert.equal(arcs[i].depth,1);
-    assert.equal(arcs[i].rings,1);
-    assert.equal(arcs[i].color,i%8);
-    assert(Math.abs((arcs[i].end-arcs[i].start)/(2*Math.PI)-Number(sizes[i])/Number(total))<1e-11);
-    assert(!/NaN|Infinity/.test(arcPath(arcs[i])));
-  }
-  assert(Math.abs(arcs.reduce((sum,arc)=>sum+arc.end-arc.start,0)-2*Math.PI)<1e-12);
-});
-
-test('account geometry uses the supplied subtotal without normalizing a subset', () => {
-  const arcs=accountSunburstLayout([{name:'A',used_bytes:'40'},{name:'B',used_bytes:'10'}],'100');
-  assert.equal(arcs.at(-1).end,Math.PI);
-  assert.deepEqual(accountSunburstLayout([{name:'Zero',used_bytes:'0'}],'0'),[]);
-  const many=accountSunburstLayout(Array.from({length:9},(_,i)=>({name:String(i),used_bytes:'10'})),'90');
-  assert.deepEqual(many.map(arc=>arc.color),[0,1,2,3,4,5,6,7,0]);
-});
-
-test('account sectors expose quota shares to keyboard focus without folder navigation', () => {
-  withDocument(()=>{
-    const figure=renderAccountSunburst([
-      {name:'CryoSPARC',used_bytes:'60'},{name:'Lab member',used_bytes:'40'},{name:'Zero',used_bytes:'0'}],'100');
-    const svg=figure.children.find(node=>node.tag==='svg');
-    const center=className=>svg.children.find(node=>node.attributes.class===className).textContent;
-    assert.equal(center('sunburst-center-name'),'Pool 1');
-    assert.equal(center('sunburst-center-value'),'100 B');
-    assert.equal(center('sunburst-center-hint'),'reported accounts');
-    const sectors=svg.children.filter(node=>node.tag==='path');
-    assert.equal(sectors.length,2);
-    assert.deepEqual(sectors.map(node=>node.attributes['data-account']),['CryoSPARC','Lab member']);
-    assert.equal(sectors[0].attributes.class,'account-sector folder-color-0');
-    for(const sector of sectors) {
-      assert.equal(sector.attributes.role,'img');
-      assert.equal(sector.attributes.tabindex,'0');
-      assert.equal(sector.attributes['data-folder-path'],undefined);
-      assert.equal(sector.listeners.click,undefined);
-      assert.equal(sector.listeners.keydown,undefined);
-    }
-    sectors[0].listeners.focus();
-    assert.match(figure.children.at(-1).textContent,/CryoSPARC.*60.0% of reported subtotal/);
-    assert.match(sectors[0].attributes['aria-label'],/60.0% of reported subtotal/);
-    sectors[1].listeners.pointerenter();
-    assert.match(figure.children.at(-1).textContent,/Lab member.*40.0% of reported subtotal/);
   });
 });
 

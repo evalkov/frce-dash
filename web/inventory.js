@@ -346,7 +346,6 @@ export function syncInventory(status) {
   for(const id of ['inventory-content','inventory-notice','inventory-stamp']) byId(id).replaceChildren();
   const enabled=available && !status.preferences?.hidden?.includes('inventory');
   byId('inventory-link').hidden=!enabled;
-  byId('inventory-jump').hidden=!enabled || !versions.all;
   byId('inventory-panel').hidden=!available || (!enabled && !['#inventory-panel','#pool1-inventory'].includes(location.hash));
   if(!available) return load=null;
   poolButton('all').hidden=!versions.all;

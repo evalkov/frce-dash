@@ -1,11 +1,11 @@
 import {hasService,labRoot} from './scope.js';
 import {el, bytes, count, percent, fresh, badge, empty, muted, table, disclosure, observedTime, dateTime, shortDate, age} from './ui.js';
-import {renderAccountSunburst, signedBytes} from './sunburst.js';
+import {signedBytes} from './sunburst.js';
 
 export function updateUsageAge(section, online) {
   const checks=section.data?.checks;
   const source=section.data?.usage_1?.source;
-  for(const [id,key] of [['usage-cached',source],['account-cached',source],['hints-cached','project_hints']]) {
+  for(const [id,key] of [['usage-cached',source],['hints-cached','project_hints']]) {
     const label=document.getElementById(id), check=checks?.[key];
     if(!label) continue;
     const current=online && section.collection_state!=='error' && check?.state==='ok' &&
@@ -45,36 +45,32 @@ function ownerSummary(rows) {
 
 // The map and the quota subtotal cover overlapping sets of files. Keep the
 // original totals independent even while the folder view is zoomed in.
-let accountSnapshot=null, folderTotal=null, folderOwnership=null, chartSignature='';
+let accountUsage=null, folderTotal=null, folderOwnership=null;
 function compareUsage() {
-  const accounts=accountSnapshot?.sections.quotas.data?.usage_1?.used_bytes;
-  document.getElementById('account-total').textContent=bytes(accounts);
-  document.getElementById('folder-total').textContent=bytes(folderTotal);
-  document.getElementById('usage-comparison').textContent=usageDifference(accounts,folderTotal);
+  const difference=usageDifference(accountUsage?.used_bytes,folderTotal);
+  document.getElementById('usage-scopes').hidden=!difference;
+  document.getElementById('usage-comparison').textContent=difference;
+  document.getElementById('usage-owners').replaceChildren(
+    ...(difference && folderOwnership ? [ownerSummary(accountUsage.rows)] : []));
 }
 
 export function setFolderTotal(value,ownership) {
   folderTotal=value;folderOwnership=ownership ?? null;
   compareUsage();
-  renderAccountView();
 }
 
 export function renderPool1Folders(data,openFolder,unavailable=false) {
   const section=document.getElementById('project-content');
-  const stamp=document.getElementById('folders-stamp');
   const header=el('div',{class:'usage-heading'},el('h2',{},'Pool 1 · Folders'));
   const link=el('a',{href:'#pool1-inventory'},data ? 'Explore Pool 1 folders' : 'Open Pool 1 map');
   setFolderTotal(data?.tree.size ?? null);
   if(!data) {
-    stamp.textContent=unavailable ? 'Snapshot unavailable' : 'No saved map';
     section.replaceChildren(header,muted(unavailable ? 'Could not load the saved Pool 1 scan.' :
       'The first Pool 1 scan will show which folders use the most space.'),link);
     return;
   }
   const {tree,snapshot,rows}=data;
-  const ageLabel=()=>observedTime(snapshot.finished);
-  stamp.replaceChildren(snapshot.partial?'Partial map · ':'Saved map · ',ageLabel());
-  header.append(el('span',{class:'source-stamp'},ageLabel()));
+  header.append(el('span',{class:'source-stamp'},observedTime(snapshot.finished)));
   const top=rows.slice(0,6).map(row=>[
     el('button',{type:'button',class:'folder-link',onclick:()=>openFolder(row.id)},row.name),
     el('div',{class:'usage-number'},el('span',{class:'usage-bar','aria-hidden':'true'},
@@ -87,40 +83,6 @@ export function renderPool1Folders(data,openFolder,unavailable=false) {
     el('p',{class:'help usage-source-note'},link));
 }
 
-export function showUsageView(accounts) {
-  if(accountSnapshot && (!labRoot(accountSnapshot) || accountSnapshot.pool1_scan)) accounts=true;
-  const content=document.getElementById('account-content');
-  content.hidden=!accounts;
-  document.getElementById('folders-content').hidden=accounts;
-  document.getElementById('view-accounts').setAttribute('aria-pressed',String(accounts));
-  document.getElementById('view-folders').setAttribute('aria-pressed',String(!accounts));
-  if(accounts) renderAccountView();
-  else {
-    content.replaceChildren();
-    chartSignature='';
-  }
-}
-
-export function startUsageViews() {
-  const sync=()=>showUsageView(location.hash==='#account-sunburst');
-  for(const [id,hash] of [['view-accounts','#account-sunburst'],['view-folders','#folders-panel']]) {
-    document.getElementById(id).addEventListener('click',()=>{
-      if(id==='view-folders' && accountSnapshot?.pool1_scan) {
-        location.hash='#pool1-inventory';
-        document.getElementById('inventory-panel').hidden=false;
-        document.getElementById('inventory-panel').scrollIntoView();
-        return;
-      }
-      history.replaceState(history.state,'',hash);
-      sync();
-    });
-  }
-  window.addEventListener('hashchange',()=>{
-    if(['#account-sunburst','#folders-panel'].includes(location.hash)) sync();
-  });
-  sync();
-}
-
 function ownerName(row,service,account) {
   return row.name===account ? `${row.name} (you)` : service && row.name===service ? 'CryoSPARC' : row.name;
 }
@@ -131,41 +93,32 @@ function usageCoverage(usage,status) {
     badge(`${usage.rows.length} of ${usage.requested} accounts reported`,usage.rows.length<usage.requested ? 'warning' : 'neutral');
 }
 
-function renderAccountView() {
-  const content=document.getElementById('account-content');
-  if(content.hidden) return;
-  const section=accountSnapshot?.sections.quotas;
-  const usage=section?.data?.usage_1;
-  const service=hasService(accountSnapshot) ? section?.data?.pools?.['1']?.service?.name : null;
-  const account=accountSnapshot?.account;
-  const signature=JSON.stringify([usage,account,service,folderOwnership,usage ? null : section?.refreshing]);
-  if(signature===chartSignature) return;
-  chartSignature=signature;
-  if(usage?.used_bytes==null || !usage.rows.length) {
-    content.replaceChildren(muted(!section || section.refreshing ? 'Checking account usage…' :
-      'No account readings available.'));
-    return;
+function accountTable(usage,account,service) {
+  const {rows,used_bytes,baseline_at}=usage;
+  const since=baseline_at ? `Since ${shortDate(baseline_at)}` : 'Change';
+  const grid=table(['Account','Used','Share',since],rows.map(row=>{
+    const share=percent(row.used_bytes,used_bytes);
+    return [
+      el('span',{title:row.name},ownerName(row,service,account)),
+      bytes(row.used_bytes),
+      el('div',{class:'usage-share'},
+        el('span',{class:'usage-bar','aria-hidden':'true'},el('span',{style:{width:(share ?? 0)+'%'}})),
+        share==null ? '—' : share>0 && share<0.1 ? '<0.1%' : share.toFixed(1)+'%'),
+      el('span',{class:BigInt(row.delta || 0)>0n ? 'usage-increase' : '',
+        title:row.delta==null ? 'No comparable reading' : dateTime(baseline_at)},signedBytes(row.delta))
+    ];
+  }),'Pool 1 account usage');
+  const extra=[...grid.querySelectorAll('tbody tr')].slice(6);
+  if(!extra.length) return [grid];
+  const more=el('button',{id:'usage-show-all',type:'button',class:'folder-link','aria-controls':grid.id});
+  function expand(open) {
+    for(const row of extra) row.hidden=!open;
+    more.setAttribute('aria-expanded',String(open));
+    more.textContent=open ? 'Show fewer accounts' : `Show all ${rows.length} accounts`;
   }
-  const {used_bytes,rows,baseline_at}=usage;
-  const owners=rows.map(row=>({...row,name:ownerName(row,service,account)}))
-    .sort((a,b)=>Number(BigInt(b.used_bytes)-BigInt(a.used_bytes)));
-  const heading=el('div',{class:'folder-ranking-heading'},el('h3',{},'Reported accounts'),usageCoverage(usage,accountSnapshot));
-  const ranking=el('div',{class:'folder-ranking'},heading,
-    muted(`BeeGFS account usage across Pool 1 · ${dateTime(usage.observed_at)}`),
-    table(['Account','Used','Share',baseline_at ? `Since ${shortDate(baseline_at)}` : 'Change'],
-      owners.map((row,i)=>[
-        el('span',{},el('span',{class:'account-key','aria-hidden':'true',style:{backgroundColor:`var(--folder-${i%8})`}}),row.name),
-        el('strong',{},bytes(row.used_bytes)),
-        BigInt(used_bytes)>0n ? `${percent(row.used_bytes,used_bytes).toFixed(1)}%` : '—',
-        signedBytes(row.delta)
-      ]),'Pool 1 usage by reported account'),
-    labRoot(accountSnapshot) && !accountSnapshot.pool1_scan ? ownerSummary(rows) : null,
-    accountSnapshot.personal_only ? null : muted('Only accounts with readings contribute to the total. The group quota overlaps these accounts and is excluded.'),
-    labRoot(accountSnapshot) ? el('p',{class:'folder-history'},accountSnapshot.pool1_scan ?
-      el('a',{href:'#pool1-inventory'},'Explore Pool 1 by folder') :
-      'Choose By folder to explore three levels of saved measurements.') : null);
-  const chart=BigInt(used_bytes)>0n ? renderAccountSunburst(owners,used_bytes) : muted('Reported usage is zero.');
-  content.replaceChildren(el('div',{class:'folder-explorer'},chart,ranking));
+  expand(document.getElementById(more.id)?.getAttribute('aria-expanded')==='true');
+  more.addEventListener('click',()=>expand(more.getAttribute('aria-expanded')!=='true'));
+  return [grid,more];
 }
 
 function projectHints(data) {
@@ -182,53 +135,37 @@ export function renderUsage(snapshot) {
   const section=snapshot.sections.quotas, data=section.data, usage=data?.usage_1;
   const accounts=document.getElementById('usage-accounts');
   const stamp=document.getElementById('usage-stamp');
-  accountSnapshot=snapshot;
   const folders=Boolean(labRoot(snapshot));
   const modern=Boolean(snapshot.pool1_scan);
   document.getElementById('usage-title').textContent=snapshot.personal_only ? 'Pool 1 · My account' : 'Pool 1 · Lab accounts';
-  document.getElementById('view-folders').hidden=!folders;
-  document.getElementById('view-folders').setAttribute('aria-controls',modern ? 'inventory-panel' : 'folders-content');
-  document.getElementById('folders-title').textContent=modern ? 'Pool 1 by account' : 'Pool 1 explorer';
-  if(modern) showUsageView(true);
-  document.getElementById('usage-root').closest('p').hidden=!folders;
   if(!folders) {
-    showUsageView(true);
     document.getElementById('project-content').replaceChildren(el('h2',{},'Folder sizes'),
       muted('Add a BeeGFS folder in Settings → Profile & lab to explore storage by folder.'));
   }
+  accountUsage=usage;
   compareUsage();
-  const time=document.getElementById('account-time');
-  if(usage) {
-    const coverage=usage.source==='users_1' ? hasService(snapshot) ? 'Personal + service' : 'Personal account' : `${usage.rows.length} of ${usage.requested} reported`;
-    time.replaceChildren(coverage,' · ',observedTime(usage.observed_at));
-  } else time.textContent=section.refreshing ? 'Checking accounts…' : 'Unavailable';
-  renderAccountView();
   document.getElementById('project-hints').replaceChildren(modern ? '' : projectHints(data));
   stamp.replaceChildren();
+  if(usage) stamp.append(el('span',{id:'usage-cached',class:'warning-text'}),observedTime(usage.observed_at,{id:'usage-time'}));
   if(!usage) {
     accounts.replaceChildren(muted(section.refreshing ? 'Checking BeeGFS account usage…' :
       'Account readings unavailable. See collection details for the latest checks.'));
     return;
   }
-  stamp.replaceChildren(el('span',{id:'usage-cached',class:'warning-text'}),observedTime(usage.observed_at,{id:'usage-time'}));
-  const {rows,used_bytes,baseline_at,matched,delta}=usage;
+  const {used_bytes,baseline_at,matched,delta}=usage;
   const service=hasService(snapshot) ? data.pools['1']?.service?.name : null;
-  const since=baseline_at ? `Since ${shortDate(baseline_at)}` : 'Change';
   const totals=el('div',{class:'usage-totals'},el('strong',{},bytes(used_bytes)),usageCoverage(usage,snapshot));
+  if(used_bytes==null || !usage.rows.length) {
+    accounts.replaceChildren(totals,muted('No account readings available.'));
+    return;
+  }
   const change=delta!=null ? el('p',{class:'usage-change',title:dateTime(baseline_at)},
     el('strong',{},signedBytes(delta)),` net since ${shortDate(baseline_at)} across ${matched} matched account${matched===1 ? '' : 's'}`) :
     muted(usage.history_error ? 'Account history unavailable.' : 'Waiting for comparable account readings.');
-  const view=rows.slice(0,6).map(row=>[
-    el('span',{title:row.name},ownerName(row,service,snapshot.account)),
-    el('div',{class:'usage-number'},el('span',{class:'usage-bar','aria-hidden':'true'},
-      el('span',{style:{width:`${percent(row.used_bytes,used_bytes) || 0}%`}})),bytes(row.used_bytes)),
-    el('span',{class:BigInt(row.delta || 0)>0n ? 'usage-increase' : '',title:row.delta==null ? 'No comparable reading' : dateTime(baseline_at)},signedBytes(row.delta))]);
-  accounts.replaceChildren(totals,change,
-    ...(view.length ? [table(['Account','Used',since],view,'Pool 1 account usage')] : []),
-    muted((rows.length>view.length ? 'Top six shown. ' : '')+'Usage by owner across Pool 1. Missing readings are unknown.'),
-    el('p',{class:'help usage-source-note'},el('a',{href:'#account-sunburst'},'View account sunburst'),
-      modern ? [' · ',el('a',{href:'#pool1-inventory'},'View Pool 1 sunburst')] :
-      folders ? [' · Refresh checks accounts. ',el('a',{href:'#folders-panel',id:'manual-scan-link'},'Scan 3 levels'),' updates the folder map.'] : null));
+  accounts.replaceChildren(totals,change,...accountTable(usage,snapshot.account,service),
+    muted('Shares include only accounts with a Pool 1 reading.'),
+    ...(folders && !modern ? [el('p',{class:'help usage-source-note'},'Refresh checks accounts. ',
+      el('a',{href:'#folders-panel',id:'manual-scan-link'},'Scan 3 levels'),' updates the folder map.')] : []));
 }
 
 export function poolSummary(snapshot) {
