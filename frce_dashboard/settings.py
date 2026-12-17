@@ -1,6 +1,8 @@
 """Private, per-installation dashboard preferences and verified user profiles."""
 
+from contextlib import contextmanager
 from copy import deepcopy
+import fcntl
 import json
 from pathlib import Path
 import re
@@ -208,9 +210,27 @@ class Profiles:
                      schedules=self.saved.get('schedules', {}))
         return config, row['preferences'], saved
 
-    def commit(self, config, prefs, saved):
+    @contextmanager
+    def _write_access(self):
+        # Another service can save between prepare() and commit(). Lock a
+        # stable sibling because atomic_json replaces the settings file.
+        self.file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with self.file.with_suffix('.lock').open('a') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError('Another dashboard is saving settings. Try again.') from None
+            if self.saved != self._read():
+                raise ValueError('Settings changed elsewhere. Reload before saving.')
+            yield
+
+    def _publish(self, config, prefs, saved):
         atomic_json(self.file, saved)
         self.saved, self.config, self.prefs, self.setup = saved, config, prefs, False
+
+    def commit(self, config, prefs, saved):
+        with self._write_access():
+            self._publish(config, prefs, saved)
 
     def schedule_enabled(self):
         if self.setup:
@@ -226,16 +246,17 @@ class Profiles:
         before = self.saved
         config, prefs, saved = self.prepare(dict(self._record(), revision=self.revision))
         saved['schedules'] = dict(saved['schedules'], **{config['account']:enabled})
-        self.commit(config, prefs, saved)
-        try:
-            scratch_daily.configure(enabled, config)
-        except Exception:
-            if before:
-                atomic_json(self.file, before)
-            else:
-                self.file.unlink(missing_ok=True)
-            self.saved = before
-            raise
+        with self._write_access():
+            self._publish(config, prefs, saved)
+            try:
+                scratch_daily.configure(enabled, config)
+            except Exception:
+                if before:
+                    atomic_json(self.file, before)
+                else:
+                    self.file.unlink(missing_ok=True)
+                self.saved = before
+                raise
 
 
 class _SetupDashboard:

@@ -128,6 +128,31 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(bad=bad),self.assertRaises(ValueError):
                 preferences(bad)
 
+    def test_two_services_cannot_both_commit_the_same_revision(self):
+        first, second = self.profiles(), self.profiles()
+        pending = second.prepare(self.payload(second))
+        changes = self.payload(first)
+        changes['preferences']['theme'] = 'dark'
+        first.commit(*first.prepare(changes))
+        with self.assertRaisesRegex(ValueError, 'changed elsewhere'):
+            second.commit(*pending)
+        self.assertEqual(self.profiles().prefs['theme'], 'dark')
+
+    def test_other_writer_cannot_save_during_schedule_rollback(self):
+        profiles = self.profiles()
+
+        def fail(*args):
+            other = self.profiles()
+            pending = other.prepare(self.payload(other))
+            with self.assertRaisesRegex(ValueError, 'saving'):
+                other.commit(*pending)
+            raise RuntimeError('No scheduler')
+
+        with patch('frce_dashboard.scratch_daily.configure', side_effect=fail):
+            with self.assertRaisesRegex(RuntimeError, 'No scheduler'):
+                profiles.set_schedule(False)
+        self.assertEqual(self.profiles().revision, profiles.revision)
+
     def test_old_custom_layout_adds_efficiency_once_after_history(self):
         previous=[name for name in reversed(PANELS) if name!='efficiency']
         current=preferences(dict(order=previous,hidden=['planner']))
