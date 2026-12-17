@@ -77,6 +77,60 @@ export function inventoryLayout(tree,metric,palette=new Map()) {
   return arcs.map(a=>({...a,rings}));
 }
 
+// The overview uses the same partition and palette as the full explorer.
+// Selecting any ring opens its top-level branch. The center opens the root.
+export function folderPreview({tree,rows},openFolder,palette) {
+  const arcs=inventoryLayout(tree,'size',palette);
+  if(!arcs.length) return el('p',{class:'help bee-empty'},'No allocated space recorded in this map.');
+  const top=arcs.filter(a=>a.depth===1);
+  const first=top.reduce((best,a)=>BigInt(a.node.size)>BigInt(best.node.size) ? a : best);
+  const byBranch=new Map(top.map(arc=>[arc.branch,arc]));
+  const name=svgNode('text',{x:280,y:310,class:'bee-mini-name'});
+  const value=svgNode('text',{x:280,y:275,class:'bee-mini-value'});
+  const svg=svgNode('svg',{viewBox:'20 20 520 520',class:'bee-mini','aria-hidden':true});
+  const chart=el('button',{type:'button',class:'bee-map-open','aria-label':'Open the full Pool 1 sunburst',
+    onclick:()=>openFolder(tree.id)},svg);
+  const paths=[], keys=[];
+  function highlight(arc=first,node=arc.node) {
+    name.textContent=node.name.length>10 ? node.name.slice(0,9)+'…' : node.name;
+    value.textContent=share(node.size,tree.size);
+    for(const [path,item] of paths) path.classList.toggle('is-muted',arc!==first && item.branch!==arc.branch);
+    for(const [key,item] of keys) key.classList.toggle('is-linked',item===node.id);
+  }
+  for(const arc of arcs) {
+    const branch=byBranch.get(arc.branch);
+    const path=svgNode('path',{d:arcPath(arc),fill:arc.color,'data-depth':arc.depth,'data-branch':branch.branch});
+    path.style.setProperty('--branch',arc.color);
+    path.append(svgNode('title',{},branch.node.name+' · '+amount(branch.node,'size')+' · '+share(branch.node.size,tree.size)));
+    path.addEventListener('pointerenter',()=>highlight(branch));
+    if(branch.node.id) path.addEventListener('click',event=>{
+      event.stopPropagation();
+      openFolder(branch.node.id);
+    });
+    paths.push([path,arc]);
+    svg.append(path);
+  }
+  svg.append(name,value);
+  svg.addEventListener('pointerleave',()=>highlight());
+  const legend=el('div',{class:'bee-folders'});
+  for(const row of rows.slice(0,5)) {
+    const branch=byBranch.get(row.id) || byBranch.get('other');
+    const summary=amount(row,'size')+' · '+share(row.size,tree.size)+' · '+quantity(row.files,'file');
+    const key=el('button',{type:'button',class:'folder-link',title:row.name+' · '+summary,
+      'aria-label':'Explore '+row.name+' · '+summary,onclick:()=>openFolder(row.id)},
+      el('span',{class:'bee-key','aria-hidden':'true',style:{backgroundColor:branch?.color || 'var(--scan-other)'}}),
+      el('span',{class:'bee-folder-name'},row.name),
+      el('span',{class:'bee-folder-share'},share(row.size,tree.size)),el('strong',{},amount(row,'size')));
+    for(const event of ['pointerenter','focus']) key.addEventListener(event,()=>highlight(branch,row));
+    for(const event of ['pointerleave','blur']) key.addEventListener(event,()=>highlight());
+    keys.push([key,row.id]);
+    legend.append(key);
+  }
+  if(!rows.length) legend.append(el('p',{class:'help'},'All recorded space is in direct files.'));
+  highlight();
+  return el('div',{class:'bee-preview'},chart,legend);
+}
+
 function arcLabel(svg,arc,index) {
   const {start,end,node,depth,rings}=arc;
   const [inside,outside]=ringRadii(depth,rings);

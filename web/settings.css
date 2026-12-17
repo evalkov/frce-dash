@@ -73,6 +73,9 @@ body:has(#settings[open]) {overflow:hidden;}
 #settings-content .settings-link:hover {text-decoration:underline;}
 .order-row {border-bottom:1px solid var(--line);padding:4px 0;}
 .order-row .settings-check {flex:1;min-height:30px;}
+.bee-settings {min-width:0;border:0;padding:0;margin:4px 0;flex:1;display:flex;align-items:center;gap:2px 14px;flex-wrap:wrap;}
+.bee-settings legend {font-size:13px;font-weight:600;padding:0;}
+.bee-settings .settings-check {flex:0 1 auto;white-space:nowrap;}
 .settings-check {cursor:pointer;font-size:13px;font-weight:500;}
 .settings-check input {width:15px;height:15px;cursor:pointer;margin:0;flex:none;}
 #settings .order-row button {width:29px;height:29px;padding:0;line-height:1;font-size:16px;color:var(--muted);border-color:transparent;}

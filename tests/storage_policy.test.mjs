@@ -81,6 +81,10 @@ test('compact account shares use all reported bytes and keep small nonzero amoun
   assert.match(panel.byId('usage-accounts').textContent,/3 of 4 accounts reported/);
   assert.deepEqual(panel.find('tbody').children.map(row=>row.byClass('usage-share').textContent.trim()),
     ['66.7%','33.3%','<0.1%']);
+  const band=panel.byClass('bee-band');
+  assert.equal(band.children.length,3);
+  assert.ok(band.children[2].title.includes('<0.1%'));
+  assert.ok(Math.abs(band.children.reduce((sum,item)=>sum+parseFloat(item.style.width),0)-100)<1e-8);
   assert.equal(panel.byId('usage-scopes').hidden,false);
   assert.equal(panel.byId('usage-show-all'),undefined);
 });
@@ -88,6 +92,7 @@ test('compact account shares use all reported bytes and keep small nonzero amoun
 test('an observed zero remains visible with no undefined percentage or invented change',t=>{
   const panel=usageView(t,[{name:'alice',used_bytes:'0',delta:null}],'0');
   assert.deepEqual(panel.find('tbody').find('tr').children.map(c=>c.textContent.trim()),['alice (you)','0 B','—','—']);
+  assert.equal(panel.byClass('bee-band'),undefined);
   assert.equal(panel.byId('usage-comparison').textContent,'The folder map shows 1.0 KiB more.');
 });
 
@@ -99,7 +104,7 @@ test('missing account readings retain the coverage count and suppress the compar
   assert.equal(panel.byId('usage-comparison').textContent,'');
 });
 
-test('Pool 1 raw capacity uses a single used segment and keeps faults and quota warnings visible',t=>{
+test('Pool 1 raw capacity labels the free fraction and keeps faults and quota warnings visible',t=>{
   view(t,null);
   const pool={id:1,complete:true,total_bytes:gib(100),free_bytes:gib(32),used_bytes:gib(68),usable_free_bytes:null,
     expected_count:1,reported_count:1,capacity_scope:'reported target capacity',free_percent:32};
@@ -109,10 +114,10 @@ test('Pool 1 raw capacity uses a single used segment and keeps faults and quota 
   const snapshot={account:'alice',sections:{beegfs:{data},quotas:{data:{pools:{'1':{you}}}}},
     capacity_thresholds:{warning_free_percent:15,critical_free_percent:5}};
   const result=renderPool(snapshot);
-  const meter=result.byClass('capacity-meter');
-  assert.equal(meter.children.length,1);
-  assert.equal(meter.children[0].style.width,'68%');
-  assert.match(meter['aria-label'],/raw/i);
+  const meter=result.byClass('bee-gauge');
+  assert.match(meter.style.backgroundImage,/32%/);
+  assert.match(meter['aria-label'],/raw target capacity.*32.0% free/i);
+  assert.match(result.textContent,/Usable capacity unknown/);
   assert.match(result.byClass('personal-storage').textContent,/Over quota.*0 B quota headroom/);
   assert.ok(result.byId('quota-observed'));
   const health=renderHealth(snapshot);
@@ -120,6 +125,45 @@ test('Pool 1 raw capacity uses a single used segment and keeps faults and quota 
   assert.match(health.byClass('fault-list').textContent,/Offline/);
   assert.match(health.byClass('health-intro').textContent,/1 capacity alert/);
   assert.match(health.byId('health-targets').textContent,/15%.*5%/);
+});
+
+test('pool rings distinguish shared, empty, incomplete and exhausted capacity',t=>{
+  view(t,null);
+  const pools=[
+    {id:1,complete:true,free_bytes:'12',total_bytes:'16',usable_free_bytes:'12',used_bytes:'4'},
+    {id:2,complete:true,free_bytes:'0',total_bytes:'0',state:'empty'},
+    {id:3,complete:false,reported_count:1,expected_count:2,reported_free_bytes:'999'},
+    {id:4,complete:true,free_bytes:'0',total_bytes:'16',usable_free_bytes:'0',used_bytes:'16',pressure:'critical'}
+  ];
+  const result=renderPool({sections:{beegfs:{data:{pools}},quotas:{data:null}}});
+  const [shared,empty,partial,full]=result.byClass('bee-capacity').children;
+  assert.match(shared.byClass('bee-gauge')['aria-label'],/Shared capacity.*75.0% free/);
+  assert.match(empty.textContent,/No targets/);
+  assert.equal(empty.byClass('bee-gauge').style.backgroundImage,'none');
+  assert.equal(partial.byClass('bee-gauge').style.backgroundImage,'none');
+  assert.match(partial.textContent,/Capacity unknown.*1 of 2 targets/);
+  assert.doesNotMatch(partial.textContent,/999/);
+  assert.match(full.textContent,/0.0%.*Low free space/);
+  assert.ok(full.byClass('critical'));
+});
+
+test('target map keeps storage and metadata independent and selects the least known free space',t=>{
+  view(t,null);
+  const target=(id,free_percent,pool_id=1)=>({id,node_id:100+id,pool_id,free_percent,
+    reachability:'Online',consistency:'Good',inode_free_percent:30});
+  const data={health:'unknown',pools:[],faults:[],
+    targets:[target(1,null),target(3,70),target(2,10)],metadata:[target(2,60,null)],
+    pressure:[{kind:'storage',target_id:2,pool_id:1,level:'warning',metric:'space',free_percent:10},
+      {kind:'metadata',target_id:2,level:'critical',metric:'inodes',free_percent:2},
+      {kind:'metadata',target_id:2,level:'warning',metric:'space',free_percent:10}]};
+  const health=renderHealth({sections:{beegfs:{data}},capacity_thresholds:{warning_free_percent:15,critical_free_percent:5}});
+  assert.match(health.byId('bee-target-1-1')['aria-label'],/Space unknown/);
+  assert.match(health.byId('bee-target-1-2').className,/warning/);
+  assert.equal(health.byId('bee-target-1-2')['aria-pressed'],'true');
+  assert.equal(health.byId('bee-target-1-3')['aria-pressed'],'false');
+  assert.match(health.byId('bee-target-metadata-2').className,/critical/);
+  assert.match(health.byClass('bee-target-reading').textContent,/Target 2.*10.0% free/);
+  assert.match(health.byClass('health-intro').textContent,/3 capacity alerts/);
 });
 
 test('profiles without a service account omit service quota placeholders',t=>{

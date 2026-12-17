@@ -286,13 +286,13 @@ main {
   padding: 0 24px 20px;
 }
 
-#usage-panel {
+#usage-breakdown {
   display: grid;
   grid-template-columns: minmax(0,1fr) minmax(0,1.25fr);
 }
 .usage-column {min-width: 0; padding: 18px 24px;}
 .usage-column + .usage-column {border-left: 1px solid var(--line);}
-.usage-heading,.usage-totals,.project-stamp,.usage-number,.hint-paths {
+.usage-heading,.usage-totals,.project-stamp,.hint-paths {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -315,8 +315,6 @@ main {
 .level-picker {color: var(--muted); font-weight: 600;}
 .level-picker button[aria-pressed="true"] {background: var(--soft-blue); color: var(--blue); border-color: var(--blue);}
 #usage-accounts td {font-variant-numeric: tabular-nums; padding-block: 8px;}
-.usage-share {display: flex; justify-content: flex-end; align-items: center; gap: 8px; width: 114px; margin-left: auto;}
-.usage-share .usage-bar {margin-right: auto;}
 #usage-show-all {margin: 0 0 6px; font-size: 13px;}
 #usage-scopes {margin-top: 8px;}
 #usage-scopes summary {width: fit-content; color: var(--blue); font-weight: 550;}
@@ -327,25 +325,15 @@ main {
 .project-pages button:disabled {cursor: default;}
 #project-content .usage-totals .help {overflow-wrap: anywhere;}
 #project-content th:first-child {min-width: 105px;}
-.usage-number {justify-content: flex-end; gap: 0; width: 138px; margin-left: auto;}
-.usage-number .usage-bar {margin-right: auto;}
-.usage-bar {width: 55px; background: var(--usage-track); height: 5px; border-radius: 4px;}
-.usage-bar span {display: block; background: var(--usage-fill); height: 100%; border-radius: inherit;}
 #project-hints:not(:empty) {border-top: 1px solid var(--line); padding-top: 9px; margin-top: 10px;}
 .hint-paths {gap: 2px 12px; overflow-wrap: anywhere; font-size: 12px;}
 .hint-paths time {white-space: nowrap;}
-@media(max-width:600px), (min-width:981px) and (max-width:1150px) {
-  .usage-share {width: auto;}
-  .usage-share .usage-bar {display: none;}
-}
 @media(max-width:980px) {
-  #usage-panel {grid-template-columns: minmax(0,1fr);}
+  #usage-breakdown {grid-template-columns: minmax(0,1fr);}
   .usage-column + .usage-column {border-left: 0; border-top: 1px solid var(--line);}
 }
 @media(max-width:600px) {
   .usage-column {padding: 16px;}
-  .usage-bar {display: none;}
-  .usage-number {width: auto;}
   .usage-column :is(td,th):not(:first-child) {padding-left: 6px; padding-right: 0;}
 }
 
@@ -473,15 +461,27 @@ footer {
     --soft-red: #4b292b;
 }
 
-@media(max-width:1024px) {
+@media(min-width:1221px) and (max-width:1390px) {
+  .masthead {gap:20px;}
+  .masthead nav {gap:14px;}
+}
+@media(max-width:1220px) {
   .masthead {padding: 12px 24px 0; flex-wrap: wrap; gap: 4px;}
   .masthead nav {order: 3; width: 100%; justify-content: space-between; gap: 4px;}
+}
+@media(max-width:1024px) {
   main {padding-inline: 24px;}
 }
 
+@media(max-width:660px) {
+  .masthead nav {gap:0 14px;flex-wrap:wrap;justify-content:center;}
+  .masthead nav a {padding-block:6px;font-size:12px;}
+}
+@media(max-width:360px) {
+  .masthead nav {display:grid;grid-template-columns:repeat(3,1fr);gap:0 4px;text-align:center;}
+}
 @media(max-width:600px) {
   .masthead {padding-inline: 14px;}
-  .masthead nav a {font-size: clamp(10px,3.05vw,13px);}
   .brand {gap: 6px;}
   .brand::before {width: 26px; height: 26px;}
   h1 {font-size: 17px;}
@@ -554,8 +554,6 @@ footer {
 .metric-detail {font-size: 12px; color: var(--muted); text-wrap: balance;}
 @media(min-width:1025px) and (max-width:1230px) {
   .metric-detail {font-size: 11px;}
-  .masthead {gap: 24px;}
-  .masthead nav {gap: 16px;}
 }
 
 .subheading {
@@ -776,106 +774,9 @@ tbody tr:last-child td {
   padding: 2px 6px;
 }
 
-.capacity-headline {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin: 12px 0 15px;
-}
-
-.capacity-headline strong {
-  font-size: 36px;
-  letter-spacing: -1px;
-  font-weight: 650;
-}
-
-.capacity-headline>span {
-  color: var(--muted);
-}
-
 .capacity-meter {
   height: 8px;
   min-width: 90px;
-}
-
-.capacity-figures {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 13px;
-  color: var(--muted);
-  margin-top: 8px;
-}
-
-.capacity-caption {
-  margin-top: 5px;
-}
-
-.personal-storage {
-  background: var(--soft-blue);
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  margin-top: 22px;
-  padding: 16px;
-}
-
-.personal-storage .subheading {
-  margin: 0 0 8px;
-}
-
-.personal-usage {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 12px;
-}
-
-.personal-usage strong {
-  font-size: 29px;
-  letter-spacing: -.6px;
-}
-
-.personal-usage>span {
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.quota-message {
-  font-size: 14px;
-  font-weight: 600;
-  margin: 4px 0;
-}
-
-.personal-storage .help:last-child {
-  margin-top: 6px;
-}
-
-.context-heading {
-  margin-top: 22px;
-}
-
-.other-pools {
-  margin: 18px 0 8px;
-  border-top: 1px solid var(--line);
-  padding-top: 12px;
-}
-
-.pool-context {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-  font-size: 13px;
-  padding: 5px 0;
-}
-
-.pool-context>span {
-  color: var(--muted);
-}
-
-.pool-context strong {
-  font-size: 14px;
-  text-align: right;
 }
 
 .location-heading {display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px;}
@@ -967,43 +868,6 @@ tbody tr:last-child td {
   #table-storage-locations-and-capacity .backend-cell {color: var(--muted);}
 }
 
-.health-intro {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 18px;
-}
-
-.health-grid {
-  display: grid;
-  grid-template-columns: repeat(4,minmax(0,1fr));
-  gap: 16px;
-}
-
-.health-tile {
-  display: flex;
-  justify-content: space-between;
-  flex-direction: column;
-  gap: 4px;
-  border-left: 2px solid var(--line);
-  padding-left: 14px;
-}
-
-.health-tile>strong {
-  font-size: 24px;
-  letter-spacing: -.5px;
-  font-weight: 600;
-}
-
-.pressure-summary {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin: 20px 0 0;
-}
-
 .fault-list {
   color: var(--red);
   font-size: 14px;
@@ -1035,60 +899,13 @@ tbody tr:last-child td {
   text-decoration: none;
 }
 
-.health-intro .help {
-  max-width: 700px;
-}
-
 @media(max-width:1024px) {
-  .health-grid {
-    gap: 12px;
-  }
-  .metric-value {
-    font-size: 24px;
-  }
+  .metric-value {font-size: 24px;}
 }
-
 @media(max-width:600px) {
   .header-controls {gap: 9px;}
-
-  .health-grid {
-    grid-template-columns: repeat(2,minmax(0,1fr));
-    gap: 20px 10px;
-  }
-  .health-intro {
-    align-items: start;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .capacity-headline strong {
-    font-size: 30px;
-  }
-  .personal-storage {
-    padding: 12px;
-  }
-  .pool-context {
-    align-items: start;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .capacity-figures {
-    font-size: 12px;
-  }
-  .subheading>.help {
-    text-align: right;
-  }
-  .personal-storage .subheading {
-    align-items: start;
-  }
-  .personal-storage .badge {
-    font-size: 11px;
-  }
-  .health-tile>strong {
-    font-size: 22px;
-  }
-  .backend-cell {
-    max-width: 190px;
-  }
+  .subheading>.help {text-align: right;}
+  .backend-cell {max-width: 190px;}
 }
 
 /* Slurm job queues and per-node capacity */
@@ -1166,12 +983,6 @@ tbody tr:last-child td {
 #compute-policy th {white-space: normal;}
 #compute-content .detail-block {margin-top: 12px;}
 #compute-content .meter {height: 5px;}
-@media(min-width:1025px) {
-  #pool-content>div {display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); column-gap: 32px;}
-  #pool-content>div>* {grid-column: 1;}
-  #pool-content .personal-storage {grid-column: 2; grid-row: 1 / 6; margin: 0;}
-  #pool-content>div>:is(.other-pools,.detail-block,.context-heading,.context-heading ~ *) {grid-column: 1/-1;}
-}
 @media(max-width:1220px) {
   .availability-grid {grid-template-columns: minmax(0,1fr); gap: 4px;}
   .job-row {gap: 12px; grid-template-columns: minmax(0,1fr) 88px 95px minmax(125px,.8fr) minmax(0,2.05fr);}

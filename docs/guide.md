@@ -444,6 +444,18 @@ does not retrieve older data from the cluster. See the
 [storage history checks](verification.md#storage-and-folders) for reproducible
 checks with synthetic readings.
 
+## BeeGFS storage
+
+Choose **BeeGFS** in the top bar for a quick check. Each ring shows
+the percentage free in one shared pool, with the amount of free space
+beside it. A raw reading means usable space is uncertain.
+Open **Target map** to inspect individual targets with the arrow keys.
+Space and inode alerts stay visible when the map is closed.
+
+**All quotas** shows your byte and chunk limits alongside any configured
+group and service accounts. Shared capacity and your quota are separate.
+Use **Settings → Dashboard** to move the overview or hide individual parts.
+
 ## Pool 1 accounts and folders
 
 For a personal profile, **My account** shows your Pool 1 usage. Add a
@@ -453,10 +465,11 @@ BeeGFS folder in **Profile & lab** to enable the folder map and inventory.
 reported, including CryoSPARC when available. It checks the configured owner's
 account, the service account and the lab group's listed members together.
 Former accounts are checked separately by UID. The count beside the
-subtotal shows how many accounts reported. Each share is a percentage of
-that subtotal. If more than six accounts reported, choose **Show all**
-to see the rest. Missing readings are unknown. If the member check fails,
-a separate reading can still show the owner and service account.
+subtotal shows how many accounts reported. The colored bar splits that
+subtotal by owner, largest first. Hover over a segment to find the matching
+account. Choose **Show all** to see accounts beyond the first six. Missing
+readings are unknown. If the member check fails, a separate reading can
+still show the owner and service account.
 
 This is an ownership estimate across the pool. It can include files outside
 the lab folder and miss files owned by others. The lab group quota overlaps
@@ -465,9 +478,11 @@ and UID on both dates contribute to the net change. A dash means there is no
 comparable reading. The comparison favors a week-old reading, then a shorter
 span of at least one hour. The date shown is the actual baseline.
 
-**Pool 1 · Folders** shows the largest top-level folders in the saved map.
-Choose a name to jump into that folder. The folder map counts files your
-login could check under the configured path, regardless of ownership.
+**Pool 1 · Folders** previews the latest saved scan. The center shows the
+largest share. Choose a slice or a name to open that branch in the full
+sunburst, or choose the center to start at the root. Select the gap count
+to see what the scan missed. The map counts files your login could check
+under the configured path, regardless of ownership.
 Open **How the totals compare** for the difference between the two readings.
 The totals overlap, so avoid adding them or assigning the difference to a folder.
 

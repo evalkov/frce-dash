@@ -3,7 +3,7 @@ import {el} from './ui.js';
 const byId=id=>document.getElementById(id);
 const sections={lab:'Usage by account',jobs:'Jobs',cluster:'Cluster usage by user',
   compute:'CPU & GPU availability',history:'Compute history',efficiency:'Efficiency',planner:'Resource planner',
-  trends:'Storage history',usage:'Pool 1 accounts & folders',pool:'Pool 1 capacity',
+  trends:'Storage history',usage:'BeeGFS overview',pool:'Capacity & quotas',
   inventory:'BeeGFS folders',folders:'Pool 1 folder explorer',storage:'Network storage',health:'BeeGFS health'};
 const pages={layout:'Dashboard',look:'Appearance',defaults:'Defaults',profile:'Profile & lab',
   storage:'Storage',monitor:'Monitoring'};
@@ -23,8 +23,12 @@ media.addEventListener('change',()=>applyAppearance(appearance));
 applyAppearance({});
 
 function reveal(id) {
-  const panel=byId(id)?.closest('main > .panel');
-  if(panel) panel.hidden=false;
+  const target=byId(id);
+  const panel=target?.closest('main > .panel');
+  if(!panel) return;
+  const part=id==='usage-panel' && panel.hidden ? byId('usage-breakdown') : target.closest('[data-bee-part]');
+  panel.hidden=false;
+  if(part) part.hidden=false;
 }
 
 // A direct link or an alert can reveal a hidden section for this visit.
@@ -40,8 +44,14 @@ export function applyLayout(prefs) {
   const marker=byId('source-details');
   for(const key of prefs.order || Object.keys(sections)) {
     const panel=byId(key+'-panel');
-    if(!panel) continue;
-    panel.hidden=Boolean(prefs.hidden?.includes(key));
+    if(!panel || panel.hasAttribute('data-bee-part')) continue;
+    if(key==='usage') {
+      // The overview moves as one section. Older saved visibility choices
+      // still apply independently to the three readings inside it.
+      const parts=[...panel.querySelectorAll('[data-bee-part]')];
+      for(const part of parts) part.hidden=Boolean(prefs.hidden?.includes(part.dataset.beePart));
+      panel.hidden=parts.every(part=>part.hidden);
+    } else panel.hidden=Boolean(prefs.hidden?.includes(key));
     marker.before(panel);
   }
   for(const link of document.querySelectorAll('.masthead nav a')) link.hidden=byId(link.hash.slice(1)).hidden;
@@ -125,7 +135,7 @@ export function initSettings(getToken,getStatus) {
     function orderRows() {
       // Keep the legacy folder slot in saved layouts without showing a
       // control for an unavailable panel or making it an extra reorder step.
-      const visible=prefs.order.filter(name=>byId(name+'-panel'));
+      const visible=prefs.order.filter(name=>byId(name+'-panel')?.classList.contains('panel'));
       list.replaceChildren(...visible.map((name,index)=>{
         const move=(delta)=>{
           const i=prefs.order.indexOf(name), j=prefs.order.indexOf(visible[index+delta]);
@@ -134,11 +144,14 @@ export function initSettings(getToken,getStatus) {
           const next=byId('move-'+name+'-'+delta);
           (next.disabled ? byId('show-'+name) : next).focus();
         };
+        const toggle=(key,label)=>check('show-'+key,label,!prefs.hidden.includes(key),enabled=>{
+          prefs.hidden=prefs.hidden.filter(item=>item!==key);
+          if(!enabled) prefs.hidden.push(key);
+        });
         return el('div',{class:'order-row'},
-          check('show-'+name,sections[name],!prefs.hidden.includes(name),enabled=>{
-            prefs.hidden=prefs.hidden.filter(key=>key!==name);
-            if(!enabled) prefs.hidden.push(name);
-          }),
+          name==='usage' ? el('fieldset',{class:'bee-settings'},el('legend',{},sections[name]),
+            toggle('health','Health'),toggle('pool',sections.pool),toggle('usage','Accounts & folders')) :
+            toggle(name,sections[name]),
           [-1,1].map(delta=>button('move-'+name+'-'+delta,delta===1?'↓':'↑',()=>move(delta),
             {'aria-label':'Move '+sections[name]+(delta===1?' down':' up'),disabled:!visible[index+delta]})));
       }));

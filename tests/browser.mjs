@@ -262,8 +262,8 @@ async function checkContrast() {
     const meters=Array.from(document.querySelectorAll('.meter'));
     const backgrounds=selector=>[...new Set(Array.from(document.querySelectorAll(selector),e=>getComputedStyle(e).backgroundColor))];
     return {
-      fills:backgrounds('.meter .segment, .cluster-piece.assigned, .cluster-user-track i, .lab-track i, .hist-usage, .usage-bar span'),
-      tracks:backgrounds('.meter, .cluster-track, .cluster-user-track, .lab-track, .usage-bar'),
+      fills:backgrounds('.meter .segment, .cluster-piece.assigned, .cluster-user-track i, .lab-track i, .hist-usage'),
+      tracks:backgrounds('.meter, .cluster-track, .cluster-user-track, .lab-track'),
       valid:meters.length>0 && meters.every(m=>m.childElementCount===1 && m.firstElementChild.matches('.segment.allocated')
         && m.title && m.title===m.getAttribute('aria-label'))
     };
@@ -425,8 +425,66 @@ try {
   await until("document.querySelector('#project-content .usage-totals strong')?.textContent==='6.0 GiB'");
   assert.equal(await evaluate("document.querySelector('#folders-panel, #account-content, .account-sector, a[href=\"#account-sunburst\"]')"),null);
   assert.equal(await evaluate("document.querySelector('#project-content .usage-source-note a').hash"),'#pool1-inventory');
+  // The dashboard uses the same saved inventory for its preview and full map.
+  await click('#beegfs-link');
+  await until("location.hash==='#usage-panel' && document.querySelector('#usage-panel .bee-mini')");
+  assert.equal(await evaluate("document.querySelectorAll('#usage-panel .bee-gauge').length"),3);
+  assert.equal(await evaluate("document.querySelectorAll('#usage-panel .health-tile').length"),4);
+  assert.equal(await evaluate("document.querySelector('.bee-mini-value').textContent"),'83.3%');
+  assert.equal(await evaluate("document.querySelector('.bee-mini-name').textContent"),'a');
+  assert.equal(await evaluate("document.querySelector('#usage-panel .bee-quotas').open"),false);
+  assert.equal(await evaluate("document.querySelector('#health-targets').open"),false);
+  await screenshot('beegfs-overview');
+  await click('#quota-detail-summary');
+  await until("document.querySelector('#quota-detail').open");
+  assert.match(await evaluate("document.querySelector('#quota-detail').innerText"),/Byte limit/);
+  await click('#quota-detail-summary');
+  await click('#health-targets-summary');
+  await until("document.querySelector('#health-targets').open");
+  assert.equal(await evaluate("document.querySelectorAll('.bee-target').length"),13);
+  assert.equal(await evaluate("document.querySelectorAll('.bee-target[tabindex=\"0\"]').length"),3);
+  assert.equal(await evaluate("document.querySelector('#bee-target-1-101').tabIndex"),0);
+  await click('#bee-target-1-101');
+  await key('ArrowRight');
+  await until("document.activeElement.id==='bee-target-1-102'");
+  assert.match(await evaluate("document.querySelector('.bee-target-reading').textContent"),/Target 102.*50.0% free/);
+  await key('End');
+  assert.equal(await evaluate('document.activeElement.id'),'bee-target-1-106');
+  await key('Home');
+  assert.equal(await evaluate('document.activeElement.id'),'bee-target-1-101');
+  assert.equal(await evaluate("document.querySelector('#bee-target-list table')"),null);
+  await click('#bee-target-list-summary');
+  await until("document.querySelectorAll('#bee-target-list tbody tr').length===13");
+  await click('#bee-target-list-summary');
+  await click('#health-targets-summary');
+  await click('#project-content .bee-gaps');
+  await until("document.querySelector('#inventory-details').open && document.activeElement.id==='inventory-details-summary'");
+  assert.match(await evaluate("document.querySelector('#inventory-details').innerText"),/unverified placement/);
+  await click('#inventory-details-summary');
+  await evaluate("document.querySelector('#usage-panel').scrollIntoView()");
+  const pointInFirstSlice=await evaluate(`(()=>{
+    const r=document.querySelector('.bee-mini').getBoundingClientRect();
+    return {x:r.left+r.width*.71,y:r.top+r.height*.5};
+  })()`);
+  for(const type of ['mousePressed','mouseReleased']) await send('Input.dispatchMouseEvent',
+    {type,...pointInFirstSlice,button:'left',clickCount:1});
+  await until("document.querySelector('.scan-crumbs strong')?.textContent==='a'");
+  await click('#project-content .usage-source-note a');
+  await until("document.querySelector('.scan-crumbs strong')?.textContent==="+JSON.stringify(rootPath));
+  await click('#project-content .folder-link');
+  await until("document.querySelector('.scan-crumbs strong')?.textContent==='a' && document.querySelector('#pool1-inventory')?.getAttribute('aria-pressed')==='true'");
+  assert.equal(await evaluate("document.querySelector('.scan-totals strong').textContent"),'5.0 GiB');
+  await click('#inventory-files');
+  await until("document.querySelector('#inventory-files').getAttribute('aria-pressed')==='true'");
+  await click('#project-content .usage-source-note a');
+  await until("document.querySelector('.scan-center-value')?.textContent==='6.0 GiB'");
+  assert.equal(await evaluate("document.querySelector('.bee-mini path').getAttribute('fill')===document.querySelector('.scan-rings .scan-slice').getAttribute('fill')"),true);
+  await click('#inventory-pool-all');
+  await until("document.querySelector('.scan-center-value')?.textContent==='16.0 GiB'");
   await click('#open-settings');
   await until("document.querySelector('#show-inventory')");
+  assert.equal(await evaluate("document.querySelectorAll('.bee-settings input').length"),3);
+  assert.equal(await evaluate("document.querySelector('#move-health-1, #move-pool-1')"),null);
   assert.equal(await evaluate("document.querySelector('#show-folders')"),null,'No empty explorer setting');
   await click('#move-inventory-1');
   assert.equal(await evaluate("document.querySelector('#show-inventory').closest('.order-row').previousElementSibling.querySelector('input').id"),'show-storage');
@@ -447,9 +505,10 @@ try {
   assert(!requests.some(r=>r.url.endsWith('/api/inventory/pool1')));
   await evaluate("document.querySelector('#inventory-panel').scrollIntoView()");
   await screenshot('pool1-map');
-  for(const width of [320,768,1024,1440]) {
+  for(const width of [320,390,601,768,1024,1241,1440]) {
     await viewport(width,900);
     assert.equal(await evaluate("document.querySelector('#inventory-panel').scrollWidth<=document.querySelector('#inventory-panel').clientWidth"),true);
+    assert.equal(await evaluate("['#usage-panel','.bee-capacity','#usage-accounts','.bee-preview','.masthead'].every(sel=>{const e=document.querySelector(sel);return e.scrollWidth<=e.clientWidth})"),true,'BeeGFS fits '+width+'px');
   }
   await click('#inventory-files');
   await until("document.querySelector('.scan-row-name strong')?.textContent==='0-new'");
@@ -546,7 +605,8 @@ try {
   assert.equal(await evaluate("document.querySelector('#usage-scopes').hidden"),true,'No comparison without a saved map');
   await click('#usage-show-all');
   assert.equal(await evaluate(reportedRows),8);
-  assert.match(await evaluate("document.querySelector('#usage-accounts tbody tr:last-child').textContent"),/member5.*25.0%/);
+  assert.match(await evaluate("document.querySelector('#usage-accounts tbody tr:nth-child(3)').textContent"),/member5.*25.0%/);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.bee-band span')].map(s=>s.style.width)"),['50%','25%','25%']);
   accounts.requested=10;
   await click('#refresh');
   await until("document.querySelector('#usage-accounts').innerText.includes('8 of 10 accounts reported')");
@@ -1913,7 +1973,7 @@ try {
   assert.equal(await evaluate("document.querySelector('#auto-refresh').checked"),false);
   await delay(150);
   await click('#partition-picker-summary');
-  await click('#ssd-targets-summary');
+  await click('#health-targets-summary');
   const focus=await evaluate('document.activeElement.id'), scroll=await evaluate('scrollY');
   const posts=requests.filter(r=>r.method==='POST').length;
   folderResumeFixture='ready';
@@ -1923,7 +1983,7 @@ try {
   assert.equal(requests.filter(r=>r.method==='POST').length,posts,'Paused auto-refresh must not request remote collection');
   assert.equal(await evaluate('document.activeElement.id'),focus,'Automatic data updates preserve focus');
   assert(Math.abs(await evaluate('scrollY')-scroll)<3,'Automatic data updates preserve scroll');
-  assert.equal(await evaluate("document.querySelector('#ssd-targets').open"),true);
+  assert.equal(await evaluate("document.querySelector('#health-targets').open"),true);
   assert.equal(await evaluate("document.querySelector('#partition-picker').open"),true);
 
   fixture=freshFixture(baseline);
@@ -1972,7 +2032,7 @@ try {
   await click('#open-settings');
   await until("document.querySelector('#show-cluster')");
   await viewport(320,900);
-  for(const page of ['profile','storage','monitor','defaults','look']) {
+  for(const page of ['layout','profile','storage','monitor','defaults','look']) {
     await click('#settings-'+page);
     assert.equal(await evaluate("document.getElementById('settings-content').scrollWidth<=document.getElementById('settings-content').clientWidth"),true,
       'Settings must fit narrow screens on the '+page+' page');
@@ -2000,6 +2060,8 @@ try {
   const report={result:'passed',observedAt:new Date().toISOString(),buildId:baseline.build_id,widths:[1440,1024,768,320],selectedModel:selected,accessibleControls:true,cachedRenderMs,usageRenderMs,folderSummaryMs,
     fixtures:['first launch','personal profile','optional team, folder and shares','policy unavailable','partial failure','raw target capacity','finite/exceeded quota','literal remote HTML','missing pool inventory','no data','local offline','recovery','pause','focus and scroll preservation','relative time aging','keyboard controls','hidden tab pause and resume','sunburst drill-down','absolute sunburst depth','terminal folder keyboard and click navigation','manual three-level refresh','folder ranking request race','deleted subtree history','folder baseline missing','folder inventory missing','incremental estimates and dates','manual full verification','incremental reuse progress','three folder levels','weekly change and no baseline','manual deep scan only','pause and manual resume','no automatic scan on reload or return','background opt-in and due continuation','background stop while waiting and running','hidden-tab authentication race','stop during continuation authentication','verified and cached background measurements','saved owner reconciliation','personal and CryoSPARC job rows','job GPU devices and folder provenance','literal unsafe job names and paths','keyboard job state filters','empty versus unavailable job readings','job readings without node availability','cached and legacy job readings','responsive jobs layout'],
     historyFixtures:['92 consecutive personal days','three-month and shorter-range hour totals','weekly and daily buckets','one accessible shared date cursor','keyboard date and synchronized resource detail','cached history after failed refresh','unavailable history remains unknown','successful zero-hour reading','narrow weekly and daily graphics'],
+    beegfsFixtures:['shared free rings','target map keyboard controls','full quota details','account shares',
+      'scan gaps','preview slice and folder navigation','shared palette','no implicit scan','grouped settings'],
     storageHistoryFixtures:['seven Eastern calendar dates and older reading','range-specific first-to-last growth','independent owner and pool scopes','decreasing service usage','network shares','calendar cursor through missing day','cached source retains measured values','missing series stays unknown','320px storage history'],
     labFixtures:['isolated membership','nonduplicated lab compute and quota totals','independent lab history ranges','keyboard member selection','member jobs and history and storage','zero history versus missing member quota','former storage included without stale compute history','former UID selects its reported pool','all-member reset','responsive recovery'],
     clusterFixtures:['synthetic users only','aggregation across partitions','descending CPU sort','search independent totals','partition allocation and pending totals','lab filter independence','no job details in aggregate queue','cached failure and unknown first reading','recovery and 320px layout'],

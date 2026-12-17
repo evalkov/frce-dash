@@ -18,7 +18,7 @@ import {initSettings, applyLayout} from './settings.js';
 let token = null, status = null, pending = false, signature = '';
 let serviceOnline = false, reading = null;
 let view = null, displayedHistory = null, computeAge = '';
-let onboarding = false;
+let onboarding = false, healthSignature = '';
 const byId = id => document.getElementById(id);
 const healthSummary = health => health.tone==='good' ? 'BeeGFS healthy' : 'BeeGFS · '+health.label;
 const computeAgeKey = () => [readingStatus(status.sections.compute,'nodes',serviceOnline).fresh,
@@ -47,8 +47,10 @@ function render(resetAccount=false) {
     byId('auto-refresh').checked=prefs.auto_refresh!==false;
     if(!labRoot(status) || status.pool1_scan) byId('folders-panel').remove();
     const target=storageHash(location.hash);
+    const accountBookmark=location.hash==='#account-sunburst';
     if(target!==location.hash) history.replaceState(history.state,'',target);
     applyLayout(prefs);
+    if(accountBookmark) byId('usage-breakdown').hidden=false;
   }
   byId('lab-name').textContent=labName(status);
   if(labRoot(status) && !status.pool1_scan) setFolderScope(status);
@@ -102,7 +104,12 @@ function render(resetAccount=false) {
   renderUsage(status);
   byId('pool-content').replaceChildren(renderPool(status));
   byId('storage-content').replaceChildren(renderStorage(status));
-  byId('health-content').replaceChildren(renderHealth(status));
+  // Keep the inspected target and table scroll position on unrelated updates.
+  const healthKey=JSON.stringify([status.sections.beegfs,status.capacity_thresholds]);
+  if(healthSignature!==healthKey) {
+    byId('health-content').replaceChildren(renderHealth(status));
+    healthSignature=healthKey;
+  }
   const notices = [];
   if (summary && summary.cpuMaintenance + summary.gpuMaintenance + summary.unknownMaintenance) {
     const hardware=`${summary.cpuMaintenance} CPU-only · ${summary.gpuMaintenance} GPU nodes`+
@@ -162,9 +169,9 @@ function updateFreshness() {
     if(cached && !label.querySelector('small')) label.append(el('small',{class:'warning-text'},' · cached'));
     if(!cached) label.querySelector('small')?.remove();
   }
-  byId('pool-stamp').textContent = stamp(status.sections.beegfs);
+  byId('pool-stamp').textContent = serviceOnline ? stamp(status.sections.beegfs) : 'Offline · saved readings';
+  byId('health-content').classList.toggle('bee-stale',!serviceOnline || !fresh(status.sections.beegfs));
   byId('storage-stamp').textContent = stamp(status.sections.filesystems);
-  byId('health-stamp').textContent = stamp(status.sections.beegfs);
   document.querySelectorAll('time[data-relative-time]').forEach(node => { node.textContent=age(node.dateTime); });
   updateUsageAge(status.sections.quotas, serviceOnline);
   updateScratchAge(status, serviceOnline);
@@ -175,7 +182,7 @@ function updateFreshness() {
   updateTrendsAge(status,serviceOnline);
   const quotaAge = byId('quota-age-qualifier');
   if (quotaAge) quotaAge.textContent=serviceOnline && fresh(status.sections.quotas) ? '' : ' · incomplete or cached check';
-  for (const [panel, group] of [['pool','beegfs'],['storage','filesystems'],['health','beegfs']]) {
+  for (const [panel, group] of [['pool','beegfs'],['storage','filesystems']]) {
     byId(`${panel}-stamp`).classList.toggle('warning-text', !serviceOnline || !fresh(status.sections[group]));
   }
   const healthStatus = byId('beegfs-health-status');
@@ -293,7 +300,7 @@ const initialHash=location.hash;
 const cached=document.documentElement.hasAttribute('data-setup') ? null :
   readStatus().then(()=>Promise.all([labRoot(status) && !status.pool1_scan && startFolders(),syncInventory(status)])).catch(disconnected);
 const firstRender=Promise.all([cached,refresh(true,true)]);
-if(['#usage-panel','#account-sunburst','#folders-panel','#inventory-panel','#pool1-inventory','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
+if(['#usage-panel','#health-panel','#pool-panel','#account-sunburst','#folders-panel','#inventory-panel','#pool1-inventory','#jobs-panel','#cluster-panel','#compute-panel','#history-panel','#efficiency-panel','#planner-panel','#trends-panel','#lab-panel','#storage-panel'].includes(initialHash)) {
   // The initial readings expand the panels above the browser's fragment target.
   const interaction=new AbortController();
   for(const event of ['pointerdown','wheel','keydown','touchstart']) {
@@ -301,7 +308,8 @@ if(['#usage-panel','#account-sunburst','#folders-panel','#inventory-panel','#poo
   }
   firstRender.then(()=>{
     const target=storageHash(initialHash);
-    const id=target==='#pool1-inventory' ? 'inventory-panel' : target.slice(1);
+    const id=target==='#pool1-inventory' ? 'inventory-panel' :
+      ['#health-panel','#pool-panel'].includes(target) ? 'usage-panel' : target.slice(1);
     if(!interaction.signal.aborted && location.hash===target) byId(id)?.scrollIntoView();
     interaction.abort();
   });

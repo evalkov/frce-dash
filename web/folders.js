@@ -78,7 +78,7 @@ function coverageLabel(row) {
 }
 
 function projectSummary(report,select,change) {
-  const heading=el('div',{class:'usage-heading'},el('h2',{},'Pool 1 · Saved folder sizes'));
+  const heading=el('div',{class:'usage-heading'},el('h3',{},'Pool 1 · Saved folder sizes'));
   if(!report) return [heading,muted('Choose Scan recent or Scan 3 levels in the folder explorer to save a first estimate.')];
   const {root,partial,estimated,finished_at,baseline_at,recent_since,oldest_check,level,order,offset,total}=report;
   heading.append(el('span',{class:'project-stamp'},badge(partial ? 'Partial' : estimated ? 'Estimate' : 'Measured',partial ? 'warning' : 'neutral'),

@@ -28,7 +28,7 @@ ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'settings.js', 'setting
           'efficiency_trend.js', 'efficiency_trend.css',
           'runway.js', 'runway.css', 'failures.js', 'failures.css',
           'alerts.js', 'alert_rules.js', 'alerts.css', 'monthly.js', 'reports.js', 'reports.css',
-          'storage.js', 'trends.js', 'trends.css', 'lab.js', 'lab.css', 'folders.js', 'sunburst.js', 'favicon.svg',
+          'storage.js', 'beegfs.js', 'beegfs.css', 'trends.js', 'trends.css', 'lab.js', 'lab.css', 'folders.js', 'sunburst.js', 'favicon.svg',
           'inventory.js', 'inventory_chart.js', 'pool_scan.js', 'inventory.css'}
 
 

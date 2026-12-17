@@ -50,10 +50,6 @@
 .le-foot #le-method {flex:1 1 220px;}
 .le-foot p {font-size:13px; line-height:1.5; margin-top:8px; max-width:86ch;}
 .le-foot strong {color:var(--ink);}
-@media(min-width:1025px) and (max-width:1200px) {
-  .masthead {gap:20px;}
-  .masthead nav {gap:14px;}
-}
 @media(max-width:970px) {
   #le-accounts,:is(#le-accounts tbody) {display:block;}
   #le-accounts thead {position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden;}
@@ -81,8 +77,4 @@
   .le-totals > div:last-child {grid-column:span 2; display:flex; flex-wrap:wrap; gap:4px 10px; align-items:baseline;}
   .le-totals small,.le-totals span {font-size:12px;}
   .le-checks {gap:6px; padding-inline:8px;}
-}
-@media(max-width:395px) {
-  .masthead nav {flex-wrap:wrap; justify-content:flex-start; gap:0 14px;}
-  .masthead nav a {font-size:12px; padding-block:6px;}
 }

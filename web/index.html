@@ -25,6 +25,7 @@
   <link rel="stylesheet" href="/reports.css">
   <link rel="stylesheet" href="/settings.css">
   <link rel="stylesheet" href="/inventory.css">
+  <link rel="stylesheet" href="/beegfs.css">
   <script type="module" src="/dashboard.js"></script>
 </head>
 <body>
@@ -40,6 +41,7 @@
       <a href="#history-panel">History</a>
       <a href="#efficiency-panel">Efficiency</a>
       <a href="#planner-panel">Planner</a>
+      <a href="#usage-panel" id="beegfs-link">BeeGFS</a>
       <a href="#inventory-panel" id="inventory-link" hidden>Folders</a>
       <a href="#storage-panel">Storage</a>
     </nav>
@@ -154,23 +156,34 @@
         <div id="trends-content"><p class="empty">Reading saved storage measurements…</p></div>
       </div>
     </section>
-    <section class="panel" id="usage-panel" aria-labelledby="usage-title">
-      <div class="usage-column">
-        <div class="usage-heading"><h2 id="usage-title">Pool 1 · Accounts</h2><span id="usage-stamp" class="source-stamp"></span></div>
-        <div id="usage-accounts"><p class="help">Checking BeeGFS account usage…</p></div>
-        <details id="usage-scopes" class="help" hidden>
-          <summary>How the totals compare</summary>
-          <p><strong id="usage-comparison"></strong> Accounts include files anywhere on Pool 1. The map includes files the scan could check under your BeeGFS folder, whoever owns them. The totals overlap.</p>
-          <div id="usage-owners"></div>
-        </details>
+    <section class="panel" id="usage-panel" aria-labelledby="beegfs-title">
+      <div class="bee-heading">
+        <h2 id="beegfs-title">BeeGFS storage</h2>
+        <span id="pool-stamp" class="source-stamp">Not checked</span>
       </div>
-      <div class="usage-column">
-        <div id="project-content"><h2>Pool 1 · Saved folder sizes</h2><p class="help">Reading the latest folder snapshot…</p></div>
-        <p id="project-warning" class="help warning-text"></p>
-        <div id="project-hints" class="help"></div>
+      <div id="health-panel" data-bee-part="health" role="region" aria-label="BeeGFS health">
+        <div id="health-content"><p class="empty">Waiting for health checks…</p></div>
+      </div>
+      <div id="pool-panel" data-bee-part="pool" role="region" aria-label="Shared capacity and quotas">
+        <div id="pool-content"><p class="empty">Waiting for shared capacity…</p></div>
+      </div>
+      <div id="usage-breakdown" data-bee-part="usage">
+        <div class="usage-column">
+          <div class="usage-heading"><h3 id="usage-title">Pool 1 · Accounts</h3><span id="usage-stamp" class="source-stamp"></span></div>
+          <div id="usage-accounts"><p class="help">Checking BeeGFS account usage…</p></div>
+          <details id="usage-scopes" class="help" hidden>
+            <summary>How the totals compare</summary>
+            <p><strong id="usage-comparison"></strong> Accounts include files anywhere on Pool 1. The map includes files the scan could check under your BeeGFS folder, whoever owns them. The totals overlap.</p>
+            <div id="usage-owners"></div>
+          </details>
+        </div>
+        <div class="usage-column">
+          <div id="project-content"><h3>Pool 1 · Saved folder sizes</h3><p class="help">Reading the latest folder snapshot…</p></div>
+          <p id="project-warning" class="help warning-text"></p>
+          <div id="project-hints" class="help"></div>
+        </div>
       </div>
     </section>
-    <section class="panel" id="pool-panel" aria-labelledby="pool-title"><div class="panel-heading"><div><h2 id="pool-title">Pool 1 <span class="subtle">/ SSD</span></h2></div><span id="pool-stamp" class="source-stamp">Not checked</span></div><div id="pool-content" class="panel-content"><p class="empty">Waiting for BeeGFS readings.</p></div></section>
     <section class="panel" id="inventory-panel" aria-labelledby="inventory-title" hidden>
       <div class="panel-heading">
         <div class="scan-intro">
@@ -211,7 +224,6 @@
       <div id="folders-content" class="panel-content"></div>
     </section>
     <section class="panel" id="storage-panel" aria-labelledby="storage-title"><div class="panel-heading"><div><h2 id="storage-title">Storage across FRCE</h2></div><span id="storage-stamp" class="source-stamp">Not checked</span></div><div id="storage-content" class="panel-content"><p class="empty">Waiting for filesystem readings.</p></div></section>
-    <section class="panel" id="health-panel" aria-labelledby="health-title"><div class="panel-heading"><div><h2 id="health-title">BeeGFS health</h2></div><span id="health-stamp" class="source-stamp">Not checked</span></div><div id="health-content" class="panel-content"><p class="empty">Waiting for health checks.</p></div></section>
     <details class="sources" id="source-details"><summary id="source-details-summary">Collection details & freshness</summary><div id="sources-content"></div></details>
   </main>
   <footer><span>FRCE dashboard</span><span>Read-only · Source timestamps preserved · Folder inventories run separately</span></footer>

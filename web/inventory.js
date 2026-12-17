@@ -30,6 +30,13 @@ function updateHeading(pool,data) {
   }
 }
 
+function openCoverage() {
+  const details=byId('inventory-details');
+  details.open=true;
+  details.querySelector('summary').focus({preventScroll:true});
+  details.scrollIntoView({block:'nearest'});
+}
+
 function header(data,navigate,back) {
   const {snapshot,trail,tree}=data;
   const crumbs=el('nav',{class:'scan-crumbs','aria-label':'Snapshot folder path'});
@@ -47,12 +54,7 @@ function header(data,navigate,back) {
   const summary=el('div',{class:'scan-totals'},el('strong',{},amount(tree,'size')),
     el('span',{},quantity(tree.files,'file')),
     el('span',{},quantity(tree.descendants+1,'folder')),
-    tree.gaps>0 && button(quantity(tree.gaps,'gap'),()=>{
-      const details=byId('inventory-details');
-      details.open=true;
-      details.querySelector('summary').focus();
-      details.scrollIntoView({block:'nearest'});
-    },{class:'scan-gaps'}));
+    tree.gaps>0 && button(quantity(tree.gaps,'gap'),openCoverage,{class:'scan-gaps'}));
   return el('div',{class:'scan-location'},el('div',{class:'scan-path'},
     back && button('← Results',back,{id:'inventory-back'}),crumbs,copy),summary);
 }
@@ -170,8 +172,13 @@ function rankings(data,chart,navigate,update,other) {
     list,pages);
 }
 
-function explorer(versions,root,initial,restore) {
-  const palettes=restore?.palettes || new Map();
+function paletteFor(data,palettes) {
+  const path=data.trail.map(row=>row.name).join('/');
+  if(!palettes.has(path)) palettes.set(path,new Map());
+  return palettes.get(path);
+}
+
+function explorer(versions,root,initial,restore,palettes) {
   const content=byId('inventory-content'), notice=byId('inventory-notice');
   const reset={id:1,mode:'children',q:'',large:'0',offset:0};
   let state=restore?.state || {...reset,pool:initial,version:versions[initial],metric:'size'};
@@ -228,9 +235,7 @@ function explorer(versions,root,initial,restore) {
       if(!data || data.snapshot.root!==root || data.snapshot.pool!==next.pool) throw new Error();
       if(next.pool!==state.pool) results=null;
       alternate=data.alternate;
-      const path=data.trail.map(row=>row.name).join('/');
-      if(!palettes.has(path)) palettes.set(path,new Map());
-      const chart=inventoryChart(data,navigate,palettes.get(path));
+      const chart=inventoryChart(data,navigate,paletteFor(data,palettes));
       const section=header(data,navigate,results && back);
       section.id='inventory-path';
       section.tabIndex=-1;
@@ -259,6 +264,7 @@ function explorer(versions,root,initial,restore) {
         if(focus==='inventory-path' && section.getBoundingClientRect().top<0)
           byId('inventory-panel').scrollIntoView({block:'start'});
       }
+      return true;
     } catch {
       if(!signal.aborted) {
         requested=state;
@@ -284,7 +290,8 @@ function explorer(versions,root,initial,restore) {
     const message=fallback ? folder+' has no reading in '+poolLabel(pool)+'. Showing its nearest recorded parent.' : '';
     const selection=id==null && (same || match?.exact) ?
       {mode:state.mode,large:state.large,q:byId('inventory-search')?.value ?? state.q} : {};
-    return update({...reset,...selection,pool,version:versions[pool],id:target,metric:state.metric},
+    if(id!=null) results=null;
+    return update({...reset,...selection,pool,version:versions[pool],id:target,metric:id==null ? state.metric : 'size'},
       id!=null?'inventory-path':undefined,false,message);
   };
   for(const key of ['all','1']) poolButton(key).onclick=()=>{
@@ -305,7 +312,7 @@ window.addEventListener('hashchange',()=>{
   }
 });
 
-async function loadSummary(key,root,version) {
+async function loadSummary(key,root,version,palettes) {
   if(!version) return renderPool1Folders(null);
   try {
     const response=await fetch('/api/inventory?'+new URLSearchParams({pool:'1',version}),{cache:'no-store'});
@@ -313,14 +320,16 @@ async function loadSummary(key,root,version) {
     const data=await response.json();
     if(current!==key) return;
     if(data?.snapshot.pool!=='1' || data.snapshot.root!==root) throw new Error();
-    renderPool1Folders(data,id=>{
-      history.replaceState(history.state,'','#pool1-inventory');
+    renderPool1Folders(data,async (id,showGaps=false)=>{
+      if(current!==key) return;
+      if(location.hash!=='#pool1-inventory') history.pushState(history.state,'','#pool1-inventory');
       byId('inventory-panel').hidden=false;
       byId('inventory-panel').scrollIntoView();
-      selectPool('1',id);
-    });
+      const opened=await selectPool('1',id);
+      if(opened && current===key && showGaps) openCoverage();
+    },{palette:paletteFor(data,palettes)});
   } catch {
-    if(current===key) renderPool1Folders(null,null,true);
+    if(current===key) renderPool1Folders(null,null,{unavailable:true});
   }
 }
 
@@ -355,6 +364,8 @@ export function syncInventory(status) {
   const restore=previous?.root===root && previous.profile===profileKey(status) &&
     previous.state.pool===activePool && previous.state.version===versions[activePool] ? {...previous,scroll} : null;
   updateHeading(activePool);
-  load=Promise.all([explorer(versions,root,activePool,restore),status.pool1_scan && loadSummary(key,root,versions['1'])]);
+  const palettes=restore?.palettes || new Map();
+  load=Promise.all([explorer(versions,root,activePool,restore,palettes),
+    status.pool1_scan && loadSummary(key,root,versions['1'],palettes)]);
   return load;
 }

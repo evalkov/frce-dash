@@ -1,5 +1,5 @@
 /* Saved BeeGFS snapshots. Shared dashboard tokens adapt to the selected theme. */
-#inventory-panel {
+#inventory-panel, #usage-panel {
   --scan-other:#63748a;
   --scan-own:#536ea0;
   --folder-8:#7b5286;
@@ -114,12 +114,6 @@
   .scan-list {max-height:350px;}
   .scan-row-share {justify-content:flex-end;}
   .scan-body {align-items:center;}
-  .masthead:has(#inventory-link:not([hidden])) {gap:16px;}
-  .masthead:has(#inventory-link:not([hidden])) nav {gap:12px;}
-}
-@media(max-width:1120px) and (min-width:1025px) {
-  .masthead:has(#inventory-link:not([hidden])) {padding:12px 24px 0;flex-wrap:wrap;gap:4px;}
-  .masthead:has(#inventory-link:not([hidden])) nav {order:3;width:100%;justify-content:space-between;gap:4px;}
 }
 @media(max-width:920px) {
   .scan-body {grid-template-columns:minmax(0,1fr);}
@@ -130,8 +124,6 @@
   .scan-row-share {justify-content:space-between;}
 }
 @media(max-width:600px) {
-  .masthead:has(#inventory-link:not([hidden])) {gap:4px;}
-  .masthead:has(#inventory-link:not([hidden])) nav {gap:3px;flex-wrap:wrap;}
   #inventory-panel {--scan-cols:minmax(0,1fr) 78px;}
   .scan-intro,.scan-actions,.scan-switch {width:100%;}
   .scan-actions {gap:8px;}
