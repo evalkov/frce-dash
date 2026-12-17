@@ -37,9 +37,8 @@
     <nav aria-label="Jump to">
       <a href="#accounts-panel">Accounts</a>
       <a href="#jobs-panel">Jobs</a>
-      <a href="#compute-panel">Availability</a>
+      <a href="#planner-panel" id="planner-link">Planner</a>
       <a href="#history-panel">Utilization</a>
-      <a href="#planner-panel">Planner</a>
       <a href="#usage-panel" id="beegfs-link">BeeGFS</a>
       <a href="#inventory-panel" id="inventory-link" hidden>Folders</a>
       <a href="#storage-panel">Storage</a>
@@ -89,12 +88,42 @@
     <section class="panel" id="jobs-panel" aria-labelledby="jobs-title">
       <div id="jobs-content"><h2 id="jobs-title" class="empty">Checking jobs…</h2></div>
     </section>
-    <section class="panel" id="compute-panel" aria-labelledby="compute-title">
+    <section class="panel" id="planner-panel" aria-labelledby="planner-title" tabindex="-1">
       <div class="panel-heading">
-        <h2 id="compute-title">CPU &amp; GPU availability</h2>
-        <span id="compute-stamp" class="source-stamp">Not checked</span>
+        <h2 id="planner-title">Resource planner</h2>
+        <div class="job-options" id="planner-options" role="group" aria-label="Planning view">
+          <button type="button" id="plan-fit" aria-controls="planner-content" aria-pressed="true">Availability &amp; fit</button>
+          <button type="button" id="plan-queue" aria-controls="planner-content" aria-pressed="false">Queue waits</button>
+          <button type="button" id="plan-efficiency" aria-controls="planner-content" aria-pressed="false">Efficiency</button>
+          <button type="button" id="plan-availability" aria-controls="planner-content" aria-pressed="false">GPU patterns</button>
+          <button type="button" id="plan-runway" aria-controls="planner-content" aria-pressed="false">Storage runway</button>
+          <button type="button" id="plan-failures" aria-controls="planner-content" aria-pressed="false">Job failures</button>
+          <button type="button" id="plan-alerts" aria-controls="planner-content" aria-pressed="false">Alerts</button>
+          <button type="button" id="plan-reports" aria-controls="planner-content" aria-pressed="false">Reports</button>
+        </div>
       </div>
-      <div id="compute-content" class="panel-content"><p class="empty">Waiting for Slurm readings.</p></div>
+      <div id="planner-content" class="panel-content" role="region" aria-labelledby="plan-fit">
+        <div id="planner-start">
+          <div id="capacity-toolbar">
+            <div id="compute-filters" class="availability-filters"></div>
+            <span id="compute-stamp" class="source-stamp">Not checked</span>
+            <button type="button" id="jump-fit" aria-controls="planner-fit">Check job fit ↓</button>
+          </div>
+          <div class="planner-columns">
+            <div id="compute-panel" role="region" aria-label="CPU and GPU availability">
+              <div id="compute-content"><p class="empty">Waiting for Slurm readings.</p></div>
+            </div>
+            <div id="planner-fit"></div>
+          </div>
+          <div id="compute-details"></div>
+        </div>
+        <div id="planner-other" hidden></div>
+      </div>
+      <div id="sampling-controls" hidden>
+        <label><input id="sampling-enabled" type="checkbox"> Sample while the page is closed</label>
+        <p class="help" id="sampling-info">Every 15 minutes · GPU availability and BeeGFS pool capacity only. Keeps this service running until switched off or restarted. No folder scans.</p>
+        <p class="help" id="sampling-status" role="status"></p>
+      </div>
     </section>
     <section class="panel" id="history-panel" aria-labelledby="history-title">
       <div class="panel-heading">
@@ -135,27 +164,6 @@
         </div>
         <div id="history-breakdown"></div>
         <div id="efficiency-extras"></div>
-      </div>
-    </section>
-    <section class="panel" id="planner-panel" aria-labelledby="planner-title">
-      <div class="panel-heading">
-        <h2 id="planner-title">Resource planner</h2>
-        <div class="job-options" id="planner-options" role="group" aria-label="Planning view">
-          <button type="button" id="plan-fit" aria-controls="planner-content" aria-pressed="true">Job fit</button>
-          <button type="button" id="plan-queue" aria-controls="planner-content" aria-pressed="false">Queue waits</button>
-          <button type="button" id="plan-efficiency" aria-controls="planner-content" aria-pressed="false">Efficiency</button>
-          <button type="button" id="plan-availability" aria-controls="planner-content" aria-pressed="false">GPU patterns</button>
-          <button type="button" id="plan-runway" aria-controls="planner-content" aria-pressed="false">Storage runway</button>
-          <button type="button" id="plan-failures" aria-controls="planner-content" aria-pressed="false">Job failures</button>
-          <button type="button" id="plan-alerts" aria-controls="planner-content" aria-pressed="false">Alerts</button>
-          <button type="button" id="plan-reports" aria-controls="planner-content" aria-pressed="false">Reports</button>
-        </div>
-      </div>
-      <div id="planner-content" class="panel-content" role="region" aria-labelledby="plan-fit"><p class="empty">Checking resources…</p></div>
-      <div id="sampling-controls" hidden>
-        <label><input id="sampling-enabled" type="checkbox"> Sample while the page is closed</label>
-        <p class="help" id="sampling-info">Every 15 minutes · GPU availability and BeeGFS pool capacity only. Keeps this service running until switched off or restarted. No folder scans.</p>
-        <p class="help" id="sampling-status" role="status"></p>
       </div>
     </section>
     <section class="panel" id="usage-panel" aria-labelledby="beegfs-title">

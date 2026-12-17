@@ -109,6 +109,9 @@ there too. The dashboard uses the folder to identify your lab’s jobs.
 Open **Accounts** to see your lab’s share of running jobs and allocations.
 Switch to **Cluster** to look up users across FRCE.
 
+In **Planner → Availability & fit**, select a GPU model or CPU partition
+to see which nodes can fit your job. Adjust the request to check again.
+
 In **Utilization**, choose an account and date range to compare allocated
 CPU and GPU hours with job efficiency.
 

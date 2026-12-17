@@ -76,7 +76,7 @@ It never collects SSH passwords or private keys.
 
 ## FRCE hardware and quotas
 
-**CPU & GPU availability** shows memory per GPU from the
+**Planner → Availability & fit** shows memory per GPU from the
 [FRCE hardware guide](https://ncifrederick.cancer.gov/staff/FRCE/Documentation/SystemInformation/FRCEHardwareCapabilities).
 Expand **FRCE hardware** to compare the published inventory with all GPU
 nodes visible to Slurm. The comparison includes occupied and maintenance
@@ -84,7 +84,7 @@ nodes, even when the availability table is filtered. A difference in counts
 alone cannot establish why a device is absent. Job fit uses Slurm's
 configured host memory and allocations.
 
-**GPU partition · Slurm QoS** and **Job fit** read the QoS assigned to the
+**Single-node fit** reads the Slurm QoS assigned to the selected
 partition. Expand **Slurm limits & partition access** for the per-user
 limits behind each ceiling. For a model-specific request, the smaller of
 the combined and model caps applies. For example, a combined cap of 22
@@ -212,14 +212,21 @@ lab directory evidence. Former members remain storage-only.
 
 ## Resource planner
 
-Choose **Resource planner** at the top of the page. The eight views keep
-their own filters while you move between them or the dashboard refreshes.
+Choose **Planner** or click the CPU or GPU count in the overview. In
+**Availability & fit**, choose a model under **GPUs by model** to check a
+GPU job. Choose a partition under **CPUs by partition** to check a CPU-only
+job. The two modes remember separate requests.
 
-- **Job fit** checks how many nodes have enough candidate GPUs of a single
-  model, CPUs and scheduler RAM together. Edit a GPU preset or enter
-  your own request. The four presets are examples. Review the partition and
-  personal policy limits before submitting. A match cannot guarantee a
-  start time, GPU memory, software compatibility or service-account access.
+**Single-node fit** checks whether the requested CPUs, scheduler RAM and
+any GPUs of one model are available together on a node in the chosen
+partition. Adjust the request to see the matching nodes. Filtering the
+availability tables leaves your request alone. A match cannot guarantee
+a start time, GPU memory, software compatibility or service-account access.
+
+In **Settings → Dashboard**, move the planner as one section or hide
+**CPU & GPU availability** or **Job fit & tools** independently.
+The other planner views keep their own filters.
+
 - **Queue waits** shows current lab requests and their reasons for waiting.
   Choose **Compare waits** on any pending job to select its partition,
   requested GPU type and count across the whole lab. Use the account
@@ -417,7 +424,8 @@ inventory retain their own observation times.
   folder, then the working directory. Expand the row to see a separate
   launch directory. All paths come from Slurm.
 
-**CPU & GPU availability** starts with the `norm` and `gpu` partitions.
+**Planner → Availability & fit** starts with the `norm` and `gpu` partitions
+unless you change them in **Settings → Defaults**.
 The overview counts each node once even when partition rows overlap.
 For each GPU model, **Max on one node** shows the largest number of free
 devices on a single node and one node with that capacity. The model selector

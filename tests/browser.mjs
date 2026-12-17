@@ -706,8 +706,11 @@ try {
   await until("document.querySelector('#connection')?.textContent === 'Sources current'",30000);
   assert.equal(await evaluate("document.querySelectorAll('#overview a.metric').length"),5);
   assert.equal(await evaluate("document.querySelector('#overview a.metric').getAttribute('href')"),'#jobs-panel');
-  assert.equal(await evaluate("Boolean(document.querySelector('#jobs-panel').compareDocumentPosition(document.querySelector('#compute-panel')) & Node.DOCUMENT_POSITION_FOLLOWING)"),true,
-    'Current jobs must precede availability');
+  assert.equal(await evaluate("document.getElementById('jobs-panel').nextElementSibling.id"),'planner-panel',
+    'Resource planner occupies the former availability position');
+  assert.equal(await evaluate("document.querySelectorAll('main > #compute-panel, main > #planner-panel').length"),1);
+  assert.equal(await evaluate("document.querySelectorAll('.masthead nav a:is([href=\"#compute-panel\"],[href=\"#planner-panel\"])').length"),1);
+  assert.equal(await evaluate("['compute-panel','fit-planner'].every(id=>document.getElementById(id).offsetWidth>0)"),true);
   assert.equal(await evaluate("document.querySelectorAll('main > #trends-panel, main > #storage-panel').length"),1);
   assert.equal(await evaluate("document.querySelectorAll('#storage-panel #storage-content .storage-source').length >= 5"),true);
   assert.equal(await evaluate("document.querySelectorAll('#storage-panel #trends-fs-home').length"),1);
@@ -740,6 +743,30 @@ try {
   await viewport(1440,900);
   await until(folderViewVisible);
   assert.equal(scanRequested(),false,'Reading the account table must not initiate a scan');
+  await click('#planner-link');
+  await until("Math.abs(document.getElementById('planner-panel').getBoundingClientRect().top)<24");
+  await screenshot('availability-and-fit');
+  await evaluate("document.querySelector('[data-fit-kind=model][value=h200]').focus()");
+  await key('Enter');
+  assert.deepEqual(await evaluate("['fit-model','fit-count','gpu-model'].map(id=>{const e=document.getElementById(id);return e.value||e.textContent})"),
+    ['h200','1','all'],'A GPU row checks its model without filtering inventory');
+  assert.equal(await evaluate("document.activeElement.id"),'fit-model');
+  await click('[data-fit-kind=partition][value=norm]');
+  assert.deepEqual(await evaluate("[document.getElementById('fit-partition').value,document.getElementById('fit-count').textContent,!!document.getElementById('fit-gpus')]"),
+    ['norm','2',false],'CPU-only jobs can fit a node with no GPUs');
+  await click('#fit-gpu');
+  assert.equal(await evaluate("document.getElementById('fit-model').value"),'h200');
+  await click('#plan-queue');
+  assert.equal(await evaluate("document.getElementById('compute-panel').offsetWidth"),0);
+  await click('#metric-cpus-available');
+  await until("document.getElementById('plan-fit').getAttribute('aria-pressed')==='true' && Math.abs(document.getElementById('planner-panel').getBoundingClientRect().top)<24");
+  assert.equal(await evaluate("document.getElementById('fit-model').value"),'h200','Returning from Queue waits keeps the request');
+  await viewport(320,900);
+  await click('#metric-gpus-available');
+  await until("Math.abs(document.getElementById('planner-panel').getBoundingClientRect().top)<24");
+  await click('#jump-fit');
+  assert.equal(await evaluate('document.activeElement.id'),'fit-gpu');
+  await viewport(1440,900);
   await click('#partition-picker-summary');
   await click('#partition-norm');
   assert.equal(await evaluate("document.querySelector('#partition-norm').checked"),false);
@@ -755,9 +782,12 @@ try {
   assert.notEqual(selected,'all');
   await click('#partition-gpu');
   assert.equal(await evaluate("document.querySelector('#gpu-model').value"),'all','Model filter resets when the selected partition has no such model');
+  assert.equal(await evaluate("document.querySelector('#fit-model').value"),'h200','Inventory filters never edit the fit request');
+  assert.match(await evaluate("document.getElementById('fit-scope').innerText"),/checks gpu.*hidden/);
   const partitionNodeCount=await evaluate("document.querySelector('#table-cpu-allocation-by-partition tbody tr td:nth-child(2)').textContent");
   assert.equal(await evaluate(`document.querySelector('#node-inventory-summary').textContent.includes(${JSON.stringify(partitionNodeCount+' nodes')})`),true);
   await click('#partition-gpu');
+  assert.equal(await evaluate("document.getElementById('fit-scope').innerText"),'');
   await click('#gpu-model');
   await key('Escape');
   await send('Input.dispatchKeyEvent',{type:'keyDown',key:'h',code:'KeyH',text:'h',windowsVirtualKeyCode:72});
@@ -787,6 +817,7 @@ try {
   await send('Page.reload');
   await until("document.querySelector('#account-label')?.textContent.includes('Browser test fixture')");
   await until("document.querySelector('#gpu-combined')?.textContent.includes('22 GPUs per user')");
+  assert.match(await evaluate("document.getElementById('fit-policy').innerText"),/22 GPUs/);
   assert.equal(await evaluate("document.querySelector('.gpu-ceilings').textContent.includes('L40S 22')"),true);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('#compute-policy tbody tr')[1].cells].map(cell=>cell.textContent)"),
     ['L40S','22','26','22']);
@@ -818,6 +849,7 @@ try {
   scratchRow.quota={state:'finite',hard_bytes:'123456789',headroom_bytes:'20000000'};
   await click('#refresh');
   await until("document.querySelector('#policy-freshness') && !document.querySelector('#gpu-combined')");
+  assert.match(await evaluate("document.getElementById('fit-policy').innerText"),/Policy unverified/);
   assert.equal(await evaluate("document.querySelector('#scratch-estimate')"),null);
   await click('#trends-pool-1');
   await until("document.querySelector('#trends-pool-1[aria-pressed=true]')");
@@ -854,8 +886,8 @@ try {
     assert.match(cryosparc,/A100/i);
     assert.equal(await evaluate("document.querySelectorAll('#jobs-content img, #jobs-content [onerror]').length"),0);
     assert.equal(await evaluate("typeof window.__frceJobInjection==='undefined' && typeof window.__frceJobPathInjection==='undefined'"),true);
-    assert.equal(await evaluate("['gpu-model','partition-picker','node-inventory'].every(id=>document.getElementById('compute-panel').contains(document.getElementById(id)))"),true,
-      'Availability controls remain in their own panel');
+    assert.equal(await evaluate("['gpu-model','partition-picker','node-inventory','fit-planner'].every(id=>document.getElementById('planner-panel').contains(document.getElementById(id)))"),true,
+      'Availability controls and job fit share the resource planner');
     assert.equal(await evaluate("document.querySelectorAll('#jobs-content .job-copy').length>0"),true,'Measured job folders have copy controls');
     // Intercept copying in the fixture so these checks never touch the system clipboard.
     await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.fixtureCopy=value;}}}) && true");
@@ -992,8 +1024,8 @@ try {
       await until(`document.getElementById('history-${id}').getAttribute('aria-pressed')==='true'`);
     };
     await until("document.querySelector('#history-cursor') && document.querySelector('#history-3m').getAttribute('aria-pressed')==='true'");
-    assert.equal(await evaluate("document.getElementById('compute-panel').nextElementSibling?.id"),'history-panel',
-      'Personal history belongs immediately after availability');
+    assert.equal(await evaluate("document.getElementById('planner-panel').nextElementSibling?.id"),'history-panel',
+      'Personal history belongs immediately after the planner');
     assert.equal(fixture.sections.history.data.days.length,92);
     const {gpu}=historyWindow(fixture.sections.history.data);
     await totals(gpu,gpu*2);
@@ -2214,6 +2246,8 @@ try {
   await until("document.querySelector('#show-cluster')");
   assert.equal(await evaluate("document.getElementById('show-cluster').closest('.order-row').contains(document.getElementById('show-lab'))"),true);
   assert.equal(await evaluate("document.getElementById('move-cluster-1')"),null,'Both views move together');
+  assert.equal(await evaluate("document.getElementById('show-planner').closest('.order-row').contains(document.getElementById('show-compute'))"),true);
+  assert.equal(await evaluate("document.getElementById('move-planner-1')"),null,'Availability and the planning tools move together');
   await viewport(320,900);
   for(const page of ['layout','profile','storage','monitor','defaults','look']) {
     await click('#settings-'+page);
@@ -2261,6 +2295,24 @@ try {
       await until("location.hash==='#accounts-panel' && !document.getElementById('cluster-panel').hidden");
     }
   }
+  for(const [hidden,bookmark,visible] of [
+    [['compute'],'',[true,false,true,true]],
+    [['planner'],'',[true,true,false,false]],
+    [['planner','compute'],'',[false,false,false,false]],
+    [['planner','compute'],'#compute-panel',[true,true,false,false]],
+    [['planner'],'#planner-panel',[true,true,true,true]],
+    [['compute'],'#compute-panel',[true,true,true,true]],
+    [[], '&planner=queue#compute-panel',[true,true,true,true]],
+    [[], '&planner=queue#planner-panel',[true,false,false,true]]
+  ]) {
+    fixture.preferences.hidden=hidden;
+    await send('Page.navigate',{url:url+'/?planner-layout='+hidden.join('-')+bookmark});
+    await until("document.getElementById('gpu-model')");
+    assert.deepEqual(await evaluate("['planner-panel','compute-panel','planner-fit','planner-options'].map(id=>!!document.getElementById(id).getClientRects().length)"),
+      visible,'Planner layout with hidden '+hidden.join(',')+' and bookmark '+bookmark);
+    if(bookmark) await until("Math.abs(document.getElementById('planner-panel').getBoundingClientRect().top)<24");
+    if(bookmark.endsWith('queue#planner-panel')) assert.equal(await evaluate("document.getElementById('plan-queue').getAttribute('aria-pressed')"),'true');
+  }
   // Existing per-chart preferences remain independent after the panels merge.
   for(const [hidden,hash,visible] of [
     [['efficiency'],'',[true,true,false]],
@@ -2284,7 +2336,7 @@ try {
     storageHistoryFixtures:['seven Eastern calendar dates and older reading','range-specific first-to-last growth','independent owner and pool scopes','decreasing service usage','network shares','calendar cursor through missing day','cached source retains measured values','missing series stays unknown','320px storage history'],
     labFixtures:['isolated membership','nonduplicated lab compute and quota totals','independent lab history ranges','keyboard member selection','member jobs and history and storage','zero history versus missing member quota','former storage included without stale compute history','former UID selects its reported pool','all-member reset','responsive recovery'],
     clusterFixtures:['synthetic users only','aggregation across partitions','descending CPU sort','search independent totals','partition allocation and pending totals','lab filter independence','no job details in aggregate queue','cached failure and unknown first reading','recovery and 320px layout','account share by roster and selection','keyboard scope switching','saved visibility and account bookmarks'],
-    plannerFixtures:['presets and saved settings','keyboard GPU heatmap','observed zero and gaps','model filter','session opt-in and off','storage growth and cached readings','current lab failures by end time','missing reports','responsive layouts'],
+    plannerFixtures:['availability and job fit','CPU-only and GPU shortcuts','saved layout and bookmarks','presets and saved settings','keyboard GPU heatmap','observed zero and gaps','model filter','session opt-in and off','storage growth and cached readings','current lab failures by end time','missing reports','responsive layouts'],
     queueEfficiencyFixtures:['pending ages','held request','RAM request','median and 90th percentile','eligibility vs submission','filter persistence','current member coverage','CPU and memory ratios','GPU telemetry gap','cached and absent planning history'],
     alertReportFixtures:['opt-in and disable','keyboard activation','threshold and banner','deduplication after clearing','legacy daily gaps','CSV download','monthly totals','storage-only former accounts','month selection'],
     requestFixtures:['per-account capacity','RAM limits below a share threshold','threshold changes','full CPU request','running vs completed','stale node inventory'],

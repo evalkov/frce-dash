@@ -840,7 +840,7 @@ tbody tr:last-child td {
 .job-options button {font-size: 13px; font-weight: 550; border-color: transparent; background: transparent; padding: 5px 14px; color: var(--muted);}
 .job-options button:hover {color: var(--blue); background: var(--soft-blue);}
 .job-options button[aria-pressed=true] {color: var(--blue); background: var(--surface); border-color: var(--line); box-shadow: var(--shadow);}
-.availability-filters {gap: 10px 24px; padding: 0 0 14px; border-bottom: 1px solid var(--line);}
+.availability-filters {gap: 8px 20px; min-width: 0;}
 .availability-filters .state-counts {margin: 0;}
 #partition-picker summary {color: var(--blue); font-weight: 550; font-size: 13px;}
 .availability-grid {display: grid; grid-template-columns: minmax(0,1.14fr) minmax(0,1fr); gap: 32px;}
@@ -862,7 +862,6 @@ tbody tr:last-child td {
 #hardware-inventory td {white-space: nowrap;}
 #hardware-inventory .help + .help {margin-top: 8px;}
 #compute-policy th {white-space: normal;}
-#compute-content .detail-block {margin-top: 12px;}
 #compute-content .meter {height: 5px;}
 @media(max-width:1220px) {
   .availability-grid {grid-template-columns: minmax(0,1fr); gap: 4px;}

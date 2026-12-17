@@ -1,10 +1,12 @@
 import {el} from './ui.js';
 import {setupAccountViews,revealAccountView} from './accounts.js';
+import {setupPlannerViews,revealPlannerView} from './planner.js';
 
 const byId=id=>document.getElementById(id);
-const layoutPanel=key=>byId(key==='lab' ? 'accounts-panel' : key+'-panel');
+// Keep the former availability position and both saved visibility choices.
+const layoutPanel=key=>key==='planner' ? null : byId(key==='lab' ? 'accounts-panel' : key==='compute' ? 'planner-panel' : key+'-panel');
 const sections={lab:'Usage by account',jobs:'Jobs',cluster:'Cluster usage by user',
-  compute:'CPU & GPU availability',history:'Utilization history',efficiency:'Job efficiency',planner:'Resource planner',
+  compute:'Resource planner',history:'Utilization history',efficiency:'Job efficiency',planner:'Job fit & tools',
   trends:'Storage history',usage:'BeeGFS overview',pool:'Capacity & quotas',
   inventory:'BeeGFS folders',folders:'Pool 1 folder explorer',storage:'Storage across FRCE',health:'BeeGFS health'};
 const pages={layout:'Dashboard',look:'Appearance',defaults:'Defaults',profile:'Profile & lab',
@@ -29,6 +31,7 @@ function reveal(id) {
   const panel=target?.closest('main > .panel');
   if(!panel) return;
   if(panel.id==='accounts-panel') return revealAccountView(id);
+  if(panel.id==='planner-panel') return revealPlannerView(id);
   const part=id==='usage-panel' && panel.hidden ? byId('usage-breakdown') :
     id==='history-panel' && panel.hidden ? byId('allocation-panel') : target.closest('[data-bee-part],[data-history-part]');
   panel.hidden=false;
@@ -39,6 +42,14 @@ function reveal(id) {
 document.addEventListener('click',event=>{
   const link=event.target.closest('a[href^="#"]');
   if(link) reveal(link.hash.slice(1));
+  // Clicking the other overview count can target the same fragment. In
+  // that case the browser scrolls to the table without firing hashchange.
+  if(link?.hash==='#compute-panel' && location.hash===link.hash &&
+     !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+    event.preventDefault();
+    byId('planner-panel').focus({preventScroll:true});
+    byId('planner-panel').scrollIntoView();
+  }
   if(event.target.closest('.queued-compare,#alerts-banner button')) reveal('planner-panel');
 },true);
 window.addEventListener('hashchange',()=>reveal(location.hash.slice(1)));
@@ -51,6 +62,8 @@ export function applyLayout(prefs,personalOnly) {
     if(!panel?.classList.contains('panel')) continue;
     if(key==='lab') {
       setupAccountViews(prefs.hidden || [],personalOnly);
+    } else if(key==='compute') {
+      setupPlannerViews(prefs.hidden || []);
     } else if(key==='usage' || key==='history') {
       // Move each section as a unit while honoring existing visibility choices.
       const parts=[...panel.querySelectorAll('[data-bee-part],[data-history-part]')];
@@ -158,6 +171,8 @@ export function initSettings(getToken,getStatus) {
         return el('div',{class:'order-row'},
           name==='lab' ? el('fieldset',{class:'accounts-settings'},el('legend',{},sections[name]),
             toggle('lab',getStatus()?.personal_only ? 'My account' : 'Lab'),toggle('cluster','Cluster')) :
+          name==='compute' ? el('fieldset',{class:'planner-settings'},el('legend',{},sections[name]),
+            toggle('compute','CPU & GPU availability'),toggle('planner',sections.planner)) :
           name==='history' ? el('fieldset',{class:'history-settings'},el('legend',{},sections[name]),
             toggle('history','Allocated hours'),toggle('efficiency',sections.efficiency)) :
           name==='storage' ? el('fieldset',{class:'storage-settings'},el('legend',{},sections[name]),
@@ -376,6 +391,11 @@ export function initSettings(getToken,getStatus) {
       const hideAccounts=hidden.includes('lab') && hidden.includes('cluster');
       if((scope && hidden.includes(scope)) || (location.hash==='#accounts-panel' && hideAccounts)) {
         history.replaceState(history.state,'',hideAccounts ? '#overview' : '#accounts-panel');
+      }
+      if((location.hash==='#compute-panel' && hidden.includes('compute')) ||
+         (location.hash==='#planner-panel' && hidden.includes('planner'))) {
+        history.replaceState(history.state,'',!hidden.includes('planner') ? '#planner-panel' :
+          !hidden.includes('compute') ? '#compute-panel' : '#overview');
       }
       location.reload();
     } catch(error) {lock(false);message.textContent=error.message;}

@@ -41,6 +41,7 @@ window.addEventListener('hashchange',()=>{
     byId('storage-panel').scrollIntoView();
   }
   if(target==='#efficiency-panel') byId('history-panel').scrollIntoView();
+  if(target==='#compute-panel') byId('planner-panel').scrollIntoView();
   if(['#lab-panel','#cluster-panel'].includes(target)) byId('accounts-panel').scrollIntoView();
 });
 
@@ -96,14 +97,13 @@ function render(resetAccount=false) {
   byId('jobs-content').replaceChildren(renderJobs(status,view,render,model,member,accountPicker('jobs-account',model,member,select)));
   renderCluster(status,updateFreshness);
   computeAge=computeAgeKey();
-  byId('compute-content').replaceChildren(renderCompute(status, view, render, serviceOnline));
+  renderPlanner(status,serviceOnline,renderCompute(status,view,render,serviceOnline));
   displayedHistory=chartHistory(status,model,member);
   const account=member?.name || (model.rows.length ? 'Whole lab' : status.account);
   byId('history-picker').replaceChildren(...(!status.personal_only && model.rows.length ? [accountPicker('history-account',model,member,select)] : []));
   const efficiencyAccount=status.personal_only ? '' : model.rows.length ? member?.name || '' : status.account;
   renderHistory(displayedHistory,account,status,(dates,inspection)=>
     renderLabEfficiency(status,serviceOnline,{dates,inspection,account:efficiencyAccount,select,members:model.rows}));
-  renderPlanner(status,serviceOnline);
   renderTrends(status,model,member,resetAccount===true);
   renderUsage(status);
   byId('pool-content').replaceChildren(renderPool(status));
@@ -313,6 +313,7 @@ if(['#usage-panel','#health-panel','#pool-panel','#account-sunburst','#folders-p
     const target=storageHash(initialHash);
     const id=target==='#pool1-inventory' ? 'inventory-panel' :
       ['#lab-panel','#cluster-panel'].includes(target) ? 'accounts-panel' :
+      target==='#compute-panel' ? 'planner-panel' :
       target==='#efficiency-panel' ? 'history-panel' :
       target==='#trends-panel' ? 'storage-panel' :
       ['#health-panel','#pool-panel'].includes(target) ? 'usage-panel' : target.slice(1);

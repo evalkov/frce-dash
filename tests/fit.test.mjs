@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fitAnalysis,fitPresets,renderFit, partitionLimits} from '../web/fit.js';
+import {fitAnalysis,fitPresets,renderFit,partitionLimits,chooseFitResource} from '../web/fit.js';
 
 const NOW=Date.now(), GIB=1024n**3n;
 const resource=(total,candidate=total)=>({total,allocated:total-candidate,candidate,unknown:0,unavailable:0});
@@ -34,6 +34,38 @@ test('fit requires CPUs, GPUs and RAM together on one eligible node',()=>{
   ]);
   assert.deepEqual(analyze(data).matches.map(row=>row.name),['fits']);
   assert.equal(analyze(snapshot(data.sections.compute.data.nodes.slice(0,3))).matches.length,0);
+});
+
+test('CPU-only fit checks the chosen partition, free CPUs and scheduler RAM independently of GPU readings',()=>{
+  const cpu=(name,changes={})=>node(name,{partitions:['norm'],gpu:null,gpus:[],...changes});
+  const both=cpu('both',{partitions:['norm','gpu']});
+  const s=snapshot([cpu('cpu-short',{cpu:resource(64,8)}),cpu('memory-short',{memory_allocated_bytes:String(129n*GIB)}),
+    both,both,cpu('busy',{category:'maintenance'}),node('wrong partition'),cpu('unmeasured',{memory_total_bytes:null})]);
+  const result=fitAnalysis(s,{cpuOnly:true,cpus:16,memory:128,partition:'norm'},true,NOW);
+  assert.equal(result.considered,5);
+  assert.deepEqual(result.matches.map(row=>row.name),['both']);
+  assert.deepEqual(result.matches[0].types,[]);
+  assert.deepEqual(result.unknown,['unmeasured']);
+  assert.equal(result.policy.verified,false);
+  assert.equal(analyze(s,{partition:'norm'}).matches.length,0,'The GPU mode still requires a measured GPU model');
+  for(const value of ['',0,-2,1.5,65537]) assert(analyze(s,{cpuOnly:true,cpus:value}).errors.length);
+});
+
+test('CPU-only fit enforces fresh CPU and access limits without GPU ceilings',()=>{
+  const s=snapshot(),policy=s.sections.policy.data;
+  policy.qos.gpu={gpu_limit:0,gpu_types:{l40s:0},cpu_limit:16};
+  const check=()=>analyze(s,{cpuOnly:true});
+  assert.equal(check().matches.length,1);
+  assert.doesNotMatch(check().policy.notes.join(' '),/GPU|L40S/);
+  policy.qos.gpu.cpu_limit=4;
+  assert.equal(check().matches.length,0);
+  assert.deepEqual(check().blocked,['cn001']);
+  policy.qos.gpu.cpu_limit=16;
+  policy.partitions[0].access='restricted';
+  assert.equal(check().matches.length,0);
+  s.sections.policy.collection_state='error';
+  assert.equal(check().policy.verified,false);
+  assert.equal(check().matches.length,1);
 });
 
 test('scheduler RAM uses exact total minus allocation, never the OS free reading',()=>{
@@ -223,6 +255,38 @@ test('model and partition choices survive disappearance, and remote names remain
   root=renderFit(snapshot(null),true);
   assert.equal(root.querySelector('#fit-count').textContent,'—');
   assert.match(root.textContent,/Node inventory unavailable/);
+}));
+
+test('capacity shortcuts and job modes preserve separate requests across redraws and profiles',()=>withDocument(()=>{
+  const s={...snapshot(),profile_id:'fit-toggle',default_partitions:['norm','gpu']};
+  let root=renderFit(s,true);
+  const control=id=>root.querySelector('#fit-'+id);
+  function change(key,value) {
+    const target=control(key);
+    target.value=value;
+    target.listeners.input({target});
+  }
+  change('cpus','28');
+  chooseFitResource(s,'partition','norm');
+  root=renderFit(s,true);
+  assert.equal(control('gpus'),null);
+  assert.equal(control('partition').value,'norm');
+  assert.equal(control('cpus').value,'8');
+  change('cpus','32');
+  change('memory','72');
+  chooseFitResource(s,'model','l40s');
+  root=renderFit(s,true);
+  assert.equal(control('cpus').value,'28');
+  assert.equal(control('model').value,'l40s');
+  assert.equal(control('partition').value,'gpu');
+  control('cpu').focus();
+  control('cpu').listeners.click();
+  assert.equal(document.activeElement.id,'fit-cpu');
+  assert.equal(control('memory').value,'72');
+  assert.equal(control('cpus').value,'32');
+  root=renderFit({...s,profile_id:'fit-toggle-other'},true);
+  assert.equal(control('model').value,'any');
+  assert.equal(control('cpus').value,'8');
 }));
 
 test('per-user ceilings follow the assigned QoS and include the combined GPU cap',()=>{
