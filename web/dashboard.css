@@ -570,6 +570,10 @@ tbody tr:last-child td {
 }
 
 @media (forced-colors:active) {
+  .masthead a[aria-current], button:is([aria-selected=true],[aria-pressed=true],[aria-current=page]) {
+    text-decoration: underline 2px;
+    text-underline-offset: 3px;
+  }
   .meter {outline: 1px solid CanvasText;}
   .segment.allocated {background: Highlight; forced-color-adjust: none;}
 }

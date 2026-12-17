@@ -149,8 +149,8 @@ function resourceChart(model,inspect) {
     el('div',{class:'cluster-toolbar'},el('h3',{},'Node capacity'),
       el('span',{class:'source-stamp','data-queue-check':'nodes'})),
     el('table',{'aria-label':'CPU and GPU capacity by model'},
-      el('thead',{},el('tr',{},el('th',{colSpan:2},'Resource'),el('th',{},'Used / total'),
-        el('th',{class:'cluster-percent'},'Used %'),el('th',{},'Blocked'),el('th',{},'Free'))),
+      el('thead',{},el('tr',{},el('th',{scope:'colgroup',colSpan:2},'Resource'),el('th',{scope:'col'},'Used / total'),
+        el('th',{scope:'col',class:'cluster-percent'},'Used %'),el('th',{scope:'col'},'Blocked'),el('th',{scope:'col'},'Free'))),
       el('tbody',{onpointerleave:()=>inspect('')},rendered)),
     detail,
     el('p',{class:'help'},'Bars show allocations. Free excludes blocked and unknown capacity. ',capacity.saturated ? count(capacity.saturated)+

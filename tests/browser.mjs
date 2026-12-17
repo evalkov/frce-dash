@@ -423,6 +423,11 @@ try {
   await click('#settings-save');
   await until("document.querySelector('#jobs-title')?.textContent==='My jobs' && document.querySelector('#usage-title')?.textContent==='Pool 1 · My account'");
   assert.equal(await evaluate("document.querySelectorAll('#lab-table tbody tr').length"),1);
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll('#lab-table tbody td')).every(cell=>{
+    const labels=cell.headers.split(' ').map(id=>document.getElementById(id));
+    return labels.length===3 && labels.every(label=>label?.tagName==='TH') && labels.includes(cell.parentElement.cells[0]);
+  })`),true,'Each account value identifies the row, column and group header');
+  assert.equal(await evaluate("document.querySelectorAll('.cluster-capacity th:not([scope])').length"),0);
   assert.equal(await evaluate("document.getElementById('accounts-lab').textContent"),'My account');
   assert.equal(await evaluate("document.getElementById('account-share-title').textContent"),'Your share of FRCE');
   assert.equal(await evaluate("document.querySelector('#folders-panel, #account-content, #view-folders')"),null);

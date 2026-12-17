@@ -159,6 +159,12 @@ function poolCell(value,i,total) {
 
 function memberTable(model,view,select) {
   const {rows,totals}=model;
+  const groups=[
+    ['lab-live','Live jobs',['Active','Pending','GPUs','CPUs']],
+    ['lab-hours','Compute hours',['GPU-hours','CPU-hours']],
+    ['lab-storage','BeeGFS usage & change',['Pool 1 · SSD','Pool 2 · Capacity']]
+  ];
+  const columns=groups.flatMap(([group,,titles])=>titles.map((title,i)=>({group,id:group+'-col-'+i,title})));
   const peak=key=>Math.max(1,...rows.map(row=>row[key] || 0));
   const gpuPeak=peak('gpu'),cpuPeak=peak('cpu');
   function row(item,all=false) {
@@ -169,19 +175,21 @@ function memberTable(model,view,select) {
       onclick:()=>select(all ? '' : item.name)},all ? 'Whole lab' : item.label,
       all ? null : item.owner ? el('small',{},'You') :
         item.service ? el('small',{},'Service') : null);
-    return el('tr',{class:(all ? 'lab-total ' : '')+(active ? 'lab-selected' : '')},
-      el('th',{scope:'row'},model.personalOnly ? item.label : button),
-      fields.map(k=>el('td',{class:item.jobs?.[k] ? 'lab-busy' : 'lab-idle'},count(item.jobs?.[k]))),
+    const header=all ? 'lab-total-header' : 'lab-row-'+item.name;
+    const cells=[
+      ...fields.map(k=>el('td',{class:item.jobs?.[k] ? 'lab-busy' : 'lab-idle'},count(item.jobs?.[k]))),
       hourCell(item,'gpu',gpuPeak,all),hourCell(item,'cpu',cpuPeak,all),
-      item.pools.map((v,i)=>poolCell(v,i,all)));
+      ...item.pools.map((v,i)=>poolCell(v,i,all))];
+    cells.forEach((cell,i)=>{cell.headers=[header,columns[i].group,columns[i].id].join(' ');});
+    return el('tr',{class:(all ? 'lab-total ' : '')+(active ? 'lab-selected' : '')},
+      el('th',{id:header,scope:'row'},model.personalOnly ? item.label : button),cells);
   }
-  const headings=['Account','Active','Pending','GPUs','CPUs','GPU-hours','CPU-hours','Pool 1 · SSD','Pool 2 · Capacity'];
   return el('div',{id:'lab-table',class:'table-scroll',tabindex:0,role:'region',
     'aria-label':model.personalOnly ? 'My jobs, compute hours and storage' : 'Lab jobs, compute hours and storage'},
     el('table',{},el('thead',{},
-      el('tr',{},el('td',{}),el('th',{colSpan:4,scope:'colgroup'},'Live jobs'),
-        el('th',{colSpan:2,scope:'colgroup'},'Compute hours'),el('th',{colSpan:2,scope:'colgroup'},'BeeGFS usage & change')),
-      el('tr',{},headings.map(title=>el('th',{scope:'col'},title)))),
+      el('tr',{},el('td',{'aria-hidden':'true',headers:'lab-account-column'}),groups.map(([id,title,names])=>
+        el('th',{id,colSpan:names.length,scope:'colgroup'},title))),
+      el('tr',{},el('th',{id:'lab-account-column',scope:'col'},'Account'),columns.map(({id,title})=>el('th',{id,scope:'col'},title)))),
       el('tbody',{},model.personalOnly ? null : row(totals,true),rows.map(item=>row(item)))));
 }
 
