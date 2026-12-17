@@ -226,11 +226,13 @@ function disconnected(error) {
   updateFreshness();
 }
 
-async function refresh(force=false, opening=false) {
+async function refresh(force=false, opening=false, resuming=false) {
   if (pending || onboarding) return;
   pending = true;
   try {
-    if (!token) {
+    // A bookmark can wake a new local process. Renew its session before
+    // sending any refresh, even when the tab was left open overnight.
+    if (!token || resuming) {
       const session = await fetch('/api/session', {cache:'no-store'});
       if (!session.ok) throw new Error('Could not connect to the local service.');
       const auth=await session.json();
@@ -242,6 +244,7 @@ async function refresh(force=false, opening=false) {
       }
     }
     if(!opening || !status) await readStatus();
+    if(resuming && (document.hidden || !byId('auto-refresh').checked)) return;
     const request={force};
     // Opening the page still asks for fresh live jobs and quotas. Respect
     // the much longer accounting interval when a recent series is cached.
@@ -268,7 +271,7 @@ async function refresh(force=false, opening=false) {
 
 byId('refresh').addEventListener('click', () => refresh(true));
 byId('auto-refresh').addEventListener('change', event => { if(event.target.checked) refresh(false); });
-document.addEventListener('visibilitychange', () => { if(!document.hidden && byId('auto-refresh').checked) refresh(false); });
+document.addEventListener('visibilitychange', () => { if(!document.hidden) refresh(false,false,true); });
 setInterval(() => {
   if(document.hidden || onboarding) return;
   if(status && Object.values(status.sections).some(s=>s.refreshing)) readStatus().catch(disconnected);

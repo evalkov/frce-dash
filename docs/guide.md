@@ -5,7 +5,7 @@ For help with a specific task, jump to [utilization history](#utilization-histor
 [resource planning](#resource-planner),
 [storage history](#storage-history) or [troubleshooting](#configuration-and-troubleshooting).
 
-Double-click **[Open FRCE Dashboard.command](../Open%20FRCE%20Dashboard.command)** to start the local service and open the dashboard in your browser. Use the launcher again after a long break.
+Double-click **[Open FRCE Dashboard.command](../Open%20FRCE%20Dashboard.command)** to start the local service and open the dashboard in your browser. Use the launcher again after a long break, or [open from a bookmark](#open-from-a-bookmark).
 
 The top bar stays in view as you scroll. Its account selector follows you
 through **Jobs** and **Utilization**. The bell opens alerts, and **Export**
@@ -32,6 +32,30 @@ panel or hide either view.
 Blue fills show allocated compute or used storage. The gray remainder
 can include blocked, reserved or unmeasured capacity. Use the **Free**
 counts and available space figures to see what you can use.
+
+## Open from a bookmark
+
+After setup, go to **Settings → Monitoring → Enable bookmark** and save
+`http://127.0.0.1:8765/` in your browser. This changes only the current Mac
+login. You can close Settings without saving other edits.
+
+macOS reserves that address for you while you’re signed in. Opening a bookmark
+starts the local server when needed. Hidden tabs can reconnect after it exits.
+You still need the NIH network or VPN for fresh FRCE readings. The bookmark
+leaves [background sampling](#resource-planner) and daily scratch checks alone.
+
+The option is available on the standard Mac installation using port 8765.
+Keep the dashboard folder in place. To move it, first choose **Disable bookmark**.
+That removes the login item right away. Close all dashboard tabs and allow the
+usual 15 minutes for the active service to release the port, or sign out.
+Open the launcher from the new location and enable the bookmark again.
+
+The per-user login item lives at
+`~/Library/LaunchAgents/local.frce-dashboard.bookmark.plist`. On the first
+idle shutdown the running dashboard hands its local address to macOS.
+On later logins macOS loads the item automatically. If access fails, reopen
+**Open FRCE Dashboard.command** and check the dashboard folder and macOS
+Login Items.
 
 ## Set up your own dashboard
 
@@ -64,7 +88,7 @@ changes SSH credentials, home directory, or personal quotas.
 | Defaults | Start on your account or the whole lab, choose a GPU model, history ranges and partitions, and set auto-refresh. |
 | Profile & lab | Verify the login, set the lab name, group, service account and BeeGFS path, and manage former members for storage. |
 | Storage | Check personal paths and add or remove additional network shares. |
-| Monitoring | Change source intervals and low-space thresholds. Manage the optional Mac scratch schedule or open alerts and background sampling. |
+| Monitoring | Enable bookmark access, set refresh intervals and adjust low-space thresholds. Manage the optional Mac scratch schedule or open alerts and background sampling. |
 
 **Save changes** reloads the dashboard. The daily scratch control applies
 separately and can start a due measurement. A Pool 1 job stays with the
@@ -695,7 +719,7 @@ Failed checks retain prior valid values and their original dates, including afte
 
 With planner sampling off, closing all dashboard tabs stops new page requests.
 A submitted Pool 1 job continues on FRCE. The local service normally exits
-after 15 minutes without page activity. Optional planner sampling suspends
+after 15 minutes without page activity. A bookmark can start it again. Optional planner sampling suspends
 that idle timeout. The separate personal scratch schedule continues until
 removed.
 

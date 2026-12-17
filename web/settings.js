@@ -275,6 +275,32 @@ export function initSettings(getToken,getStatus) {
       title('Network shares (optional)'),help('Add a display name and a path under /mnt for each share you use.'),
       rows(p.shares,'share',[['label','Name'],['path','Path']],12)];
   }
+  function bookmarkAccess() {
+    const access=data.bookmark;
+    if(!access) return null;
+    if(!access.supported) return [title('Open from a bookmark'),help(access.reason)];
+    const enabled=access.enabled;
+    const action=button('bookmark-access',enabled?'Disable bookmark':'Enable bookmark',async()=>{
+      lock(true);
+      message.textContent='';
+      try {
+        data.bookmark=await api('/bookmark',{enabled:!enabled,revision:data.revision});
+        show('monitor');
+      } catch(error) { message.textContent=error.message; }
+      finally {
+        lock(false);
+        byId('bookmark-access')?.focus({preventScroll:true});
+      }
+    },{'aria-describedby':'bookmark-help'});
+    return [title('Open from a bookmark'),
+      el('div',{class:'login-card bookmark-card'},
+        el('div',{},el('strong',{'role':'status'},enabled?'Enabled on this Mac':'Off on this Mac'),
+          el('code',{id:'bookmark-address'},'http://127.0.0.1:8765/')),
+        action),
+      el('p',{class:'help',id:'bookmark-help'},enabled ?
+        'Bookmark this address. macOS opens the dashboard on demand after you sign in. Keep the dashboard folder in place. Disabling removes the login item and leaves this session open.' :
+        'Add a macOS login item so this address works after a restart. The dashboard starts when you open it. This applies immediately and leaves background sampling unchanged.')];
+  }
   function monitor() {
     const p=data.profile, c=p.cadence, t=p.capacity_thresholds;
     const seconds={type:'number',min:15,max:86400,step:1};
@@ -287,7 +313,8 @@ export function initSettings(getToken,getStatus) {
       byId('sampling-controls').scrollIntoView({block:'center'});
       byId('sampling-enabled').focus({preventScroll:true});
     });
-    return [title('Refresh intervals'),help('Seconds between checks while auto-refresh is on. Use 15 to 86,400 seconds.'),
+    return [bookmarkAccess(),
+      title('Refresh intervals'),help('Seconds between checks while auto-refresh is on. Use 15 to 86,400 seconds.'),
       group(Object.entries({compute:'Jobs & availability',beegfs:'BeeGFS health',filesystems:'Network shares',
         quotas:'Quotas',policy:'Slurm limits'}).map(([key,label])=>field(c,key,label,seconds))),
       title('Low space warnings'),help('Alert when free BeeGFS space falls below these percentages.'),

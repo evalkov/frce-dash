@@ -33,7 +33,7 @@ ASSETS = {'index.html', 'dashboard.css', 'dashboard.js', 'settings.js', 'setting
           'inventory.js', 'inventory_chart.js', 'inventory_gaps.js', 'pool_scan.js', 'inventory.css'}
 
 
-def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer:
+def create_server(dashboard: Dashboard, port: int = 8765, *, listener=None, bookmark=None) -> ThreadingHTTPServer:
     token = secrets.token_urlsafe(32)
     profiles = getattr(dashboard, 'profiles', None)
     discover_lock = threading.Lock()
@@ -81,7 +81,10 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                                                 setup=bool(profiles and profiles.setup)))
             if path == '/api/settings' and profiles:
                 with changes:
-                    return self.send_json(200, dashboard.settings_info())
+                    info = dashboard.settings_info()
+                    if bookmark and not profiles.setup:
+                        info['bookmark'] = bookmark.status()
+                    return self.send_json(200, info)
             if profiles and profiles.setup and path.startswith('/api/'):
                 return self.send_json(409, dict(error='Complete FRCE setup first'))
             if path == '/api/status':
@@ -145,7 +148,8 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
             supplied = self.headers.get('X-Dashboard-Token', '')
             if not self.allowed_host() or origin not in valid_origins or not secrets.compare_digest(supplied, token):
                 return self.send_json(403, {'error': 'Refresh requires the local dashboard session'})
-            settings = profiles and self.path in ('/api/settings','/api/settings/detect','/api/settings/schedule')
+            settings = profiles and self.path in ('/api/settings','/api/settings/detect','/api/settings/schedule',
+                                                  '/api/settings/bookmark')
             if not settings and self.path not in ('/api/refresh', '/api/sampling', '/api/inventory/pool1', '/api/folders/scan',
                                                  '/api/folders/cancel', '/api/folders/levels', '/api/folders/recent',
                                                  '/api/folders/background'):
@@ -177,6 +181,14 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                         return self.send_json(200, result)
                     if profiles and profiles.setup:
                         return self.send_json(409, dict(error='Complete FRCE setup first'))
+                    if settings and self.path == '/api/settings/bookmark':
+                        if (not bookmark or not isinstance(data, dict) or set(data) != {'enabled', 'revision'}
+                                or type(data['enabled']) is not bool or data['revision'] != profiles.revision):
+                            raise ValueError('Bookmark access is unavailable. Reopen Settings and try again.')
+                        dashboard.touch()
+                        with profiles._write_access():
+                            result = bookmark.configure(data['enabled'])
+                        return self.send_json(200, result)
                     if settings:
                         return self.send_json(200, dashboard.schedule(data))
                     scan = getattr(dashboard, 'pool1_scan', None)
@@ -188,6 +200,8 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
                     return self.action(data)
             except (ValueError, TypeError, OverflowError, RecursionError) as exc:
                 self.send_json(400, {'error': str(exc)})
+            except subprocess.TimeoutExpired:
+                self.send_json(503, dict(error='macOS did not respond. Check Login Items and try again.'))
             except (OSError, sqlite3.Error) as exc:
                 self.send_json(503, dict(error='Could not apply the local settings. Check disk space and permissions.'))
 
@@ -262,7 +276,15 @@ def create_server(dashboard: Dashboard, port: int = 8765) -> ThreadingHTTPServer
             except (ValueError, TypeError) as exc:
                 self.send_json(400, {'error': str(exc)})
 
-    return ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    address = ('127.0.0.1', port)
+    if listener is None:
+        return ThreadingHTTPServer(address, Handler)
+    # launchd keeps its own descriptor and queues connections between workers.
+    server = ThreadingHTTPServer(address, Handler, bind_and_activate=False)
+    server.socket.close()
+    server.socket = listener
+    server.server_name, server.server_port = address
+    return server
 
 
 def run_server(server: ThreadingHTTPServer, dashboard: Dashboard, idle_seconds: float = 900) -> None:

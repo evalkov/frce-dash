@@ -116,6 +116,24 @@ class LaunchTests(unittest.TestCase):
             self.assertIsNone(found)
             self.assertEqual(available, 8767)
 
+    def test_open_waits_for_a_cold_bookmark_instead_of_starting_a_second_copy(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        profiles = Profiles(ROOT/'config.json', folder/'latest.json')
+        view = LocalDashboard(profiles)
+        self.addCleanup(view.close)
+        server = create_server(view, 0)
+        self.addCleanup(server.server_close)
+        server.timeout = 2
+        # The OS queues the request while Python loads the saved dashboard.
+        worker = threading.Timer(0.7, server.handle_request)
+        worker.start()
+        self.addCleanup(worker.join, 3)
+        with patch('frce_dashboard.bookmark.for_installation') as agent, \
+                patch('frce_dashboard.launch.subprocess.Popen', side_effect=AssertionError('Second copy')):
+            agent.return_value.status.return_value = dict(supported=True, enabled=True)
+            url = ensure_service(profiles.path, server.server_port, open_browser=False, cache_path=profiles.cache)
+        self.assertEqual(url, f'http://127.0.0.1:{server.server_port}')
+
     def test_idle_service_exits_but_recent_browser_reads_keep_it_alive(self):
         with tempfile.TemporaryDirectory() as directory:
             dashboard = Dashboard(load_config(ROOT / 'tests/fixtures/config.json'), Path(directory) / 'cache.json')

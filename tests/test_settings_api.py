@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from frce_dashboard.server import create_server
 from frce_dashboard.settings import LocalDashboard, Profiles, ROOT
@@ -31,7 +31,7 @@ def editable(settings):
 
 
 class SettingsAPITests(unittest.TestCase):
-    def start(self, fresh=False):
+    def start(self, fresh=False, bookmark=None):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.cache = directory/'latest.json'
         self.path = directory/'config.json'
@@ -48,7 +48,7 @@ class SettingsAPITests(unittest.TestCase):
         self.assertEqual(profiles.file.parent, directory)
         dashboard = LocalDashboard(profiles)
         self.addCleanup(dashboard.close)
-        self.server = self.enterContext(create_server(dashboard, 0))
+        self.server = self.enterContext(create_server(dashboard, 0, bookmark=bookmark))
         thread = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
         thread.start()
         self.addCleanup(thread.join)
@@ -87,6 +87,31 @@ class SettingsAPITests(unittest.TestCase):
                     self.request(path, body, headers=headers, expect=403)
         self.detect.assert_not_called()
         self.assertEqual(self.request(SETTINGS)['revision'], data['revision'])
+
+    def test_bookmark_requires_session_exact_action_and_current_profile(self):
+        agent = Mock()
+        agent.status.return_value = dict(supported=True, enabled=False)
+        data = self.start(bookmark=agent)
+        path = SETTINGS+'/bookmark'
+        self.assertEqual(self.request(SETTINGS)['bookmark'], agent.status.return_value)
+        enable = dict(enabled=True, revision=data['revision'])
+        for override in ({'Origin': 'https://example.org'}, {'X-Dashboard-Token':'other'}):
+            self.request(path, enable, headers={**self.headers, **override}, expect=403)
+        for bad in ({}, dict(enable, enabled=1), dict(enable, port=8080),
+                    dict(enable, path='/tmp/other'), dict(enable, revision='stale')):
+            self.request(path, bad, expect=400)
+        agent.configure.assert_not_called()
+        for enabled in (True, False):
+            agent.configure.return_value = dict(supported=True, enabled=enabled)
+            self.assertEqual(self.request(path, dict(enable, enabled=enabled)), agent.configure.return_value)
+            agent.configure.assert_called_with(enabled)
+        self.assertEqual(self.request(SETTINGS)['revision'], data['revision'])
+        self.assertFalse(self.request('/api/status')['sampling']['enabled'])
+
+    def test_custom_installation_cannot_register_a_login_item(self):
+        data = self.start()
+        self.assertIsNone(self.request(SETTINGS).get('bookmark'))
+        self.request(SETTINGS+'/bookmark', dict(enabled=True, revision=data['revision']), expect=400)
 
     def test_pool1_job_endpoint_allows_only_current_profile_and_explicit_actions(self):
         data=self.start()
@@ -155,6 +180,7 @@ class SettingsAPITests(unittest.TestCase):
         self.assertEqual(data['former_members'], [])
         self.request('/api/status', expect=409)
         self.request('/api/refresh', {}, expect=409)
+        self.request(SETTINGS+'/bookmark', dict(enabled=True, revision=data['revision']), expect=409)
         self.request(SETTINGS, data, expect=400)
         self.detect.return_value = dict(account='bob', home='/home/bob', scratch='/scratch/cluster_scratch/bob',
                                         groups=['beta'], locations=[], beegfs_path='/mnt/beegfs/beta')

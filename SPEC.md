@@ -115,6 +115,7 @@ Make this a first-class panel, visible without opening details:
 ### F5. Opening, refreshing, and failure handling
 
 - Opening via the launcher starts or reuses the local service, opens the page, displays any cached snapshot with its original timestamps, and requests fresh collection. Closely repeated opens/refreshes share an in-flight request and respect a 15-second minimum requery interval.
+- On a standard Mac installation, offer opt-in bookmark access on 127.0.0.1 port 8765. A per-user launchd socket can wake the server after the usual idle exit. Enabling this option must not opt into sampling, scans, or storage schedules. A returning tab renews its local session before requesting due data.
 - Default refresh while visible: Slurm allocations 60 seconds; BeeGFS target health/capacity and filesystem locations 120 seconds; ownership quotas 300 seconds; partition/access/QoS metadata 600 seconds. Initial opening checks all groups; Refresh requests all groups subject to the minimum interval.
 - Browser polling reads the local cache; it must not issue a remote command per panel or browser tab. Background/hidden pages pause periodic requests. Returning to the page checks whether data is due.
 - Give each collector an independent result and deadline. A slow storage host must not block compute rendering. Commands get bounded timeouts; a collection group completes or reports failure within 30 seconds. Stop its SSH/process group on deadline to avoid accumulation.

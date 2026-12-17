@@ -106,6 +106,18 @@ To explore folder sizes, add your folder under `/mnt/beegfs/` in
 **Profile & lab**. If your lab uses a shared CryoSPARC account, enter it
 there too. The dashboard uses the folder to identify your lab’s jobs.
 
+### Open from a bookmark (optional)
+
+1. Click the gear in the top bar and choose **Monitoring → Enable bookmark**.
+2. Press **Command-D** to bookmark `http://127.0.0.1:8765/` in your browser.
+
+After 15 minutes of inactivity, the dashboard goes to sleep. Opening the
+bookmark wakes it up, even after you restart your Mac and sign back in.
+This adds a macOS login item without adding any background checks on FRCE.
+
+Keep the dashboard folder in place. Before moving or deleting it, choose
+**Settings → Monitoring → Disable bookmark** to remove the login item.
+
 ## Finding your way around
 
 If you’ve set up a lab, choose a name in the top bar to follow that account
@@ -142,7 +154,7 @@ Click the gear in the top bar, make your changes, then click **Save changes**.
 | Defaults | Opening view, GPU model, partitions, history ranges, and auto-refresh |
 | Profile & lab | Lab details and CryoSPARC account. Use **Detect account** if your SSH login changes. |
 | Storage | Network shares shown alongside your home and scratch folders |
-| Monitoring | Refresh intervals, low-space warnings, and [daily scratch checks](docs/guide.md#daily-personal-scratch-estimate) |
+| Monitoring | [Bookmark access](docs/guide.md#open-from-a-bookmark), refresh intervals, low-space warnings, and [daily scratch checks](docs/guide.md#daily-personal-scratch-estimate) |
 
 Your settings stay on your Mac in `~/Library/Application Support/FRCE Dashboard/`.
 The repository contains only shared FRCE defaults. Leave `config.json` as it is.

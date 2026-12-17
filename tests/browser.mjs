@@ -184,7 +184,11 @@ socket.addEventListener('message', event => {
           fixture.preferences=settingsFixture.preferences;
           fixture.settings_revision='saved-in-browser-fixture';
         }
+        if(route==='/api/settings/bookmark') {
+          settingsFixture.bookmark.enabled=JSON.parse(message.params.request.postData).enabled;
+        }
         const body=route==='/api/settings' ? settingsFixture
+          : route==='/api/settings/bookmark' ? settingsFixture.bookmark
           : route==='/api/status' ? fixture : route==='/api/folders' ? folderFixture(message.params.request.url)
           : route==='/api/project-activity' ? projectResponse(message.params.request.url)
           : route==='/api/session' ? {token:'browser-fixture-token',app_id:'frce-dashboard-v1'}
@@ -2396,12 +2400,29 @@ try {
     const hiddenRequests=requests.length;
     await delay(16000);
     assert.equal(requests.length,hiddenRequests,'Hidden pages must stop polling and remote refresh requests');
-    const beforeReturn=requests.filter(r=>r.method==='POST').length;
+    // The idle server exited while this tab was hidden. Its replacement
+    // rejects the old session before accepting any refresh work.
+    await evaluate(`(()=>{
+      const original=window.fetch, token='browser-session-after-restart';
+      window.fetch=async (url,init)=>{
+        if(url==='/api/session') return Response.json({token,app_id:'frce-dashboard-v1'});
+        if(url!=='/api/refresh') return original(url,init);
+        if(new Headers(init.headers).get('X-Dashboard-Token')!==token)
+          return Response.json({error:'Refresh requires the local dashboard session'},{status:403});
+        const response=await original(url,init);
+        window.__wakeAccepted=response.ok;
+        return response;
+      };
+    })()`);
+    const beforeReturn=requests.length;
     const foldersBeforeReturn=folderPosts().length;
     await send('Target.activateTarget',{targetId},null);
     await until('!document.hidden');
-    for(let i=0;i<40 && requests.filter(r=>r.method==='POST').length===beforeReturn;i++) await delay(50);
-    assert(requests.filter(r=>r.method==='POST').length>beforeReturn,'Returning to the page checks for due data');
+    await until("window.__wakeAccepted || document.querySelector('#connection').textContent==='Local service offline'",2500);
+    assert.notEqual(await evaluate("document.querySelector('#connection').textContent"),'Local service offline',
+      'The first refresh after wake must recover from an expired session without waiting for the next poll');
+    assert.deepEqual(requests.slice(beforeReturn).filter(r=>r.method==='POST').map(r=>new URL(r.url).pathname),
+      ['/api/refresh'],'Wake must refresh once without replaying other actions');
     await until("document.querySelector('#folder-scan').textContent==='Resume deep scan'");
     await delay(250);
     assert.equal(folderPosts().length,foldersBeforeReturn,'Returning to a visible dashboard must not start a scan');
@@ -2410,6 +2431,7 @@ try {
   // All writes below are intercepted. Never change the user's actual preferences.
   fixture=freshFixture(baseline);
   settingsFixture={setup:false,revision:'browser-fixture',schedule:{supported:false},former_members:[],
+    bookmark:{supported:true,enabled:false},
     hosts:{compute:'frce',storage:'frce-xfer'},preferences:structuredClone(fixture.preferences),
     profile:{account:fixture.account,lab_group:'demo',lab_name:'Demo lab',service_account:fixture.service_account,
       beegfs_path:rootPath,home:'/home/demo',scratch:'/scratch/cluster_scratch/demo',
@@ -2424,6 +2446,19 @@ try {
   assert.equal(await evaluate("document.getElementById('move-cluster-1')"),null,'Both views move together');
   assert.equal(await evaluate("document.getElementById('show-planner').closest('.order-row').contains(document.getElementById('show-compute'))"),true);
   assert.equal(await evaluate("document.getElementById('move-planner-1')"),null,'Availability and the planning tools move together');
+  await click('#settings-monitor');
+  assert.equal(await evaluate("document.querySelector('#bookmark-access')?.textContent"),'Enable bookmark');
+  const beforeBookmark=requests.length;
+  await click('#bookmark-access');
+  await until("document.querySelector('#bookmark-access')?.textContent==='Disable bookmark'");
+  assert.equal(await evaluate("document.getElementById('bookmark-address').textContent"),'http://127.0.0.1:8765/');
+  await screenshot('bookmark-enabled');
+  await click('#bookmark-access');
+  await until("document.querySelector('#bookmark-access')?.textContent==='Enable bookmark'");
+  assert.deepEqual(requests.slice(beforeBookmark).filter(r=>r.method==='POST' && !r.url.endsWith('/api/refresh'))
+    .map(r=>[new URL(r.url).pathname,JSON.parse(r.postData)]),
+    [true,false].map(enabled=>['/api/settings/bookmark',{enabled,revision:'browser-fixture'}]),
+    'Bookmark access changes independently of sampling, saved preferences and scan settings');
   await viewport(320,900);
   for(const page of ['layout','profile','storage','monitor','defaults','look']) {
     await click('#settings-'+page);
@@ -2444,7 +2479,9 @@ try {
   await click('#pref-accent-indigo');
   await click('#pref-density-compact');
   await click('#settings-save');
-  await until("!document.querySelector('#settings').open && document.querySelector('#cluster-panel').hidden");
+  // The static HTML already has a closed dialog and hidden cluster panel.
+  // Wait for the first status render before checking restored preferences.
+  await until("document.querySelector('#gpu-model') && !document.querySelector('#settings').open && document.querySelector('#cluster-panel').hidden");
   assert.deepEqual(await evaluate("[document.querySelector('main > .panel').id,document.documentElement.dataset.mode,document.documentElement.dataset.accent,document.documentElement.dataset.density]"),
     ['jobs-panel','dark','indigo','compact'],'The saved layout and appearance return on reload');
   assert.equal(settingsFixture.preferences.hidden.includes('cluster'),true);

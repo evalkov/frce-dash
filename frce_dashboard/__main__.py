@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import webbrowser
 
+from . import bookmark
 from .collector import atomic_json
 from .launch import CACHE_DIR, ensure_service
 from .server import create_server, run_server
@@ -24,9 +25,12 @@ def main():
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--open', action='store_true')
     parser.add_argument('--no-open', action='store_true', help='Start/reuse the service without opening a browser')
+    parser.add_argument('--launchd', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--idle-seconds', type=float, default=900)
     parser.add_argument('--cache', type=Path, default=CACHE_DIR / 'latest.json')
     args = parser.parse_args()
+    if args.launchd and (args.command != 'serve' or args.open):
+        parser.error('The macOS listener is only available for a background server')
     if args.replace_ready is not None and args.command != 'scan-pool1':
         parser.error('--replace-ready applies only to scan-pool1')
     if args.idle_seconds <= 0:
@@ -69,7 +73,11 @@ def main():
             atomic_json(args.output, dashboard.snapshot())
             print(args.output)
             return
-        server = create_server(dashboard, args.port)
+        agent = bookmark.for_installation(profiles, args.port, activated=args.launchd)
+        if args.launchd and not agent:
+            parser.error('The macOS listener requires the standard dashboard installation')
+        listener = bookmark.listener(args.port) if args.launchd else None
+        server = create_server(dashboard, args.port, listener=listener, bookmark=agent)
         url = f'http://127.0.0.1:{server.server_port}'
         print(f'FRCE dashboard: {url}', flush=True)
         if args.open:
@@ -77,6 +85,8 @@ def main():
         run_server(server, dashboard, args.idle_seconds)
     finally:
         dashboard.close()
+    if agent:
+        agent.retire()
 
 
 if __name__ == '__main__':
